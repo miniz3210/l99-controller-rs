@@ -1,0 +1,12 @@
+[package]
+name = "l99-plugin"
+description = "OpenDeck plugin and web Designer for the AULA L99 (single executable)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+l99-core = { path = "../l99-core" }
+l99-render = { path = "../l99-render" }
+l99-fw = { path = "../l99-fw" }

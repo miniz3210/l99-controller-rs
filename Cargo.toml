@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/l99-core",
+    "crates/l99-render",
+    "crates/l99-fw",
+    "crates/l99-plugin",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/miniz3210/l99-controller-rs"
+publish = false

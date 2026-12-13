@@ -1,0 +1,10 @@
+[package]
+name = "l99-core"
+description = "Layout, 12-unit geometry, skin parameters and Skin Pack for the AULA L99 controller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"

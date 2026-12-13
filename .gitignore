@@ -1,0 +1,34 @@
+# build output
+/target/
+**/*.rs.bk
+
+# firmware, device images and captures must never be committed
+*.bin
+*.hex
+*.exe
+*.dll
+*.zip
+*.7z
+*.pcap
+*.pcapng
+*.etl
+*.dmp
+/firmware/
+/output/
+/local_analysis/
+
+# local settings and secrets
+designer.json
+*.env
+.env*
+*.key
+*.pem
+secrets*
+
+# tools and editors
+.venv*/
+__pycache__/
+.vscode/
+.idea/
+*.log
+Thumbs.db

@@ -1,0 +1,13 @@
+[package]
+name = "l99-render"
+description = "Preview renderer for the AULA L99 screen pages (no Python, no system fonts)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+l99-core = { path = "../l99-core" }
+fontdue = "0.9"
+png = "0.17"
+serde_json = "1"

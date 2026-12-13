@@ -1,0 +1,265 @@
+# L99 Rust-only plan: Stage 0 specification (DRAFT v0.4, 2026-12-13)
+
+Status: draft for approval. Nothing here is implemented, built, deployed or flashed.
+Items marked [DEFAULT] are proposals, not decisions. Items marked [NEEDS EVIDENCE] cannot be finalised from what has been seen.
+
+Changes from v0.3: the trust list is keyed by the original .bin only (the official EXE hash is an optional origin note); the user enters update mode by hand (FN+X+0+6) and the app detects the serial port; the flash transport is the owner's own l99_conditional_transport (to be ported to Rust, not yet inspected); recovery rewritten to restore screen resources only and to promise nothing more; open questions renumbered.
+
+## 1. Decisions taken by the owner
+
+| # | Decision |
+|---|---|
+| D1 | Rust only, single EXE, download and play. No Python, Pillow, system fonts or external tools at run time. |
+| D2 | The user builds and flashes the screen image on their own PC. |
+| D3 | The user supplies the original screen firmware (the .bin). The app verifies it by hash against a trust list. The app never ships the original firmware. |
+| D4 | The trust list is embedded with include_str! and is also editable by the user from Settings. |
+| D5 | One original .bin for now. More are added later by extending the trust list. The final list only needs a few hashes. |
+| D6 | Hash and checksum checks follow the current project method (SHA-256 of the whole file plus the screen CRC). Equivalence with gregbrunk is not confirmed (see section 9). |
+| D7 | Firmware files live under the plugin folder C:\Users\<user>\AppData\Roaming\opendeck\plugins\com.aula.l99.sdPlugin. |
+| D8 | No automatic flash. Flashing starts only from the Designer Firmware tab after verification and a typed confirmation. |
+| D9 | Existing Python scripts and the deployed D2, D3, D4 fixes stay as they are until the Rust renderer replaces them. |
+| D10 | The recovery file is the same trusted original .bin the user imported. It restores screen resources only (see 2.8). |
+| D11 | The Designer has one place where the user uploads the trusted .bin, verifies it, sees that the L99 is in flash mode (port detected), then flashes, with progress and a clear success or failure message. |
+| D12 | The user prepares the .bin. The app does not unpack any official EXE. The trust list is keyed by the .bin hash, not by the official EXE. |
+| D13 | Fonts: Inter and JetBrains Mono (the ones gregbrunk uses), embedded in the EXE. |
+| D14 | The user enters flash mode by hand (FN+X+0+6). The app detects that the L99 serial port (for example COM4 on the owner's PC) has appeared and treats that as "flash mode detected". |
+| D15 | The flash transport is the owner's own l99_conditional_transport (used for the earlier flashes, not the official updater). It is the basis of the Rust transport. |
+| D16 | Working rule: no more single fixes. All functions are integrated first, then fixed and verified as a batch. Firmware stays paused until the owner explicitly approves the one consolidated flash. |
+
+## 2. Firmware trust model
+
+### 2.1 Trust list: built-in plus user (reconciling D4)
+include_str! is compiled into the EXE, so on its own it cannot be edited at run time. Design:
+- Built-in list trust_builtin.json, embedded with include_str!. Entries have source "project". Not editable in the UI.
+- User list firmware\trust_user.json next to the imported files. Edited from Settings. Entries have source "user".
+- Effective list = built-in plus user. If a hash exists in both, the built-in entry wins.
+
+### 2.2 Why a user entry needs an extra gate
+A hash only proves that the file is the one the user named. It does not prove that our patch offsets, CRC regions and touch tables fit that firmware.
+
+| Entry source | Build offline image | Flash |
+|---|---|---|
+| project | allowed after hash and structure checks pass | typed confirmation |
+| user | allowed only if the structure check of its profile passes | typed confirmation plus the warning "version not verified by the project" |
+
+A user entry must name an existing profile (offsets and region map used by the patcher). A user cannot invent a profile in the UI. [DEFAULT]
+
+### 2.3 The first (and only) built-in entry
+```json
+{
+  "schema": "l99-trust-v1",
+  "entries": [
+    {
+      "id": "screen-uarttft-ii-flash-A",
+      "target": "screen",
+      "label": "UartTFT-II_Flash.bin (screen resources)",
+      "version": "unconfirmed",
+      "file_name": "UartTFT-II_Flash.bin",
+      "size_bytes": 127599044,
+      "sha256": "4CB3FA5C77EEA973A2B62CA61873F071692694F4C9A1832507FE2C8C9BA582B4",
+      "origin_note": {
+        "package": "L99 reset firmware 2026.5.25 (per a public research repository, not confirmed by the owner)",
+        "screen_reset_exe_sha256": "8D52849AFEFEADF3A5D28A5E226F2C7A372A9376E1286F35C286D9B820D1AE84",
+        "extracted_with": "evbunpack"
+      },
+      "profile": "screen-profile-A",
+      "source": "project"
+    }
+  ]
+}
+```
+- Measured on the owner's PC: C:\temp\aula-l99-controller\firmware\UartTFT-II_Flash.bin, 127,599,044 bytes, SHA-256 above.
+- The official screen reset EXE on the owner's PC measured SHA-256 8D52849A...AE84 (C:\temp\aula-l99-firmware-versions\screen_reset\screen_isp\L99 keyboard Screen reset firmware.exe). It is only an origin note; nothing is verified against it (D12).
+- A public research repository (softce/aula-l99-research, docs/recovery.md) lists the same two hashes for the screen reset EXE and for UartTFT-II_Flash.bin. That is external corroboration of the hashes, not proof that the file suits the owner's device.
+- version stays "unconfirmed" until the owner states it. The project baseline Chinese 1.0.1.4 came from the owner's notes and is not tied to this hash by any evidence seen.
+- target is "screen" or "keyboard". Screen and keyboard firmware are separate upgrade paths and must never be mixed. Only "screen" entries are accepted. Keyboard firmware is not supported in this version. [DEFAULT]
+- Adding a version later means one new entry (file name, size, SHA-256, label) plus a verified profile.
+
+### 2.4 Import flow (used by the Firmware tab, section 3)
+1. The user picks a .bin.
+2. Size is compared with the sizes in the effective list. No match: reject, nothing is hashed.
+3. SHA-256 is computed by streaming (no 120 MB read into memory), with progress.
+4. Hash in the effective list: continue. Not in the list: reject with "not in the trust list" and the computed hash.
+5. Structure check for the entry's profile: expected markers at expected offsets, record table readable, internal screen CRC matches. Failure rejects the file.
+6. The file is copied to firmware\<sha256>.bin, marked read-only. firmware\firmware_state.json records hash, size, import time and trust entry id.
+7. Before every build, and again immediately before a flash, the hash of the stored copy is computed. A mismatch blocks the action and offers re-import.
+The stored name is the hash, so an existing file is never overwritten with different content.
+
+### 2.5 Firmware states
+| State | Message (EN) | Build | Flash |
+|---|---|---|---|
+| NoFirmware | "No original firmware imported." | no | no |
+| SizeNotInList | "File size does not match any trusted version." | no | no |
+| HashNotInList | "Not in the trust list. SHA-256: ..." | no | no |
+| StructureFailed | "Hash matches but the structure check failed." | no | no |
+| Trusted(project) | "Verified: <label>" | yes | yes, with confirmation |
+| Trusted(user) | "Trusted by you, not verified by the project" | only if structure passes | yes, with warning |
+| StoredCopyChanged | "Stored firmware no longer matches its hash." | no | no |
+
+### 2.6 Output gate before an image is offered for flashing
+All must pass, otherwise the image is not offered as flashable:
+- Changed byte ranges are inside the allowed region map of the profile.
+- Screen CRC and whole-file SHA-256 are computed and shown.
+- Touch table: records valid, no overlap, untouched pages keep their records.
+- Mini Numpad and all untouched pages are byte-identical to the trusted original.
+- The image keeps NOT_FOR_FLASH in its name until the user passes the Firmware tab gate.
+
+### 2.7 Folder layout (inside the plugin folder)
+```
+com.aula.l99.sdPlugin\
+  firmware\
+    <sha256>.bin            imported original (read-only)
+    firmware_state.json     import record
+    trust_user.json         optional, user entries
+  output\                   generated offline images, reports, flash_events.jsonl
+```
+Risk not yet checked: OpenDeck may replace or clean the plugin folder when the plugin is updated, which would remove imported firmware. %APPDATA%\L99Live\firmware already holds user data and would be safer. [DEFAULT: follow D7; owner may switch]
+
+### 2.8 Recovery path (D10), corrected
+Recovery image = the verified, unmodified original .bin stored in firmware\, the same file every custom image is built from.
+- The Firmware tab has "Flash custom image" and "Restore original screen resources". Restore needs no build step. It is the same function as "Back to stock".
+- Both use the same checks: re-hash of the stored copy, state Trusted, flash mode detected, typed confirmation.
+- "Flash custom image" is disabled unless the stored original passes the re-hash at that moment, so a custom flash cannot start while the recovery file is missing or damaged.
+- The app never edits, moves or deletes the stored original.
+
+What this solves: the recovery file is always available whenever flashing is possible.
+What this does NOT promise:
+- It restores the screen resources (UartTFT-II_Flash.bin) only. It does not restore the keyboard firmware and it does not restore the screen MCU executable code.
+- It does not prove the device can be reflashed after a bad image. That depends on the device and its update mode.
+- A public research repository records that a full reset package is not a complete backup of a particular board and that universal hardware recovery is unverified, and that resetting the keyboard part did not undo a modified screen resource on its specimen. The UI must say that restoring depends on the device still entering flash mode.
+Recovery drill: only with the owner's explicit approval. [NEEDS EVIDENCE]
+
+## 3. Designer "Firmware" tab
+
+One tab, one linear flow. Nothing is written to the device until step 5.
+
+### 3.1 Layout
+```
+Firmware
+ 1  Original firmware      [Choose .bin]        status: Verified | not imported
+ 2  Image to flash         ( ) Custom image (latest build)   ( ) Restore original screen resources
+ 3  Flash mode             "Hold FN, then press X, 0, 6"      status: Waiting | Detected on COMx | Lost
+ 4  Safety                 [x] I understand: do not unplug or shut down during the update
+ 5  Flash                  [Flash]  (enabled only when 1, 2, 3 and 4 are all OK)
+    Progress bar, stage name, bytes written / total, elapsed time
+    Result box: success or failure message
+```
+
+### 3.2 Step 1: trusted .bin
+Uses section 2.4. The tab shows file name, size, computed SHA-256 and the matching trust entry. A rejected file shows the exact reason from the state table.
+
+### 3.3 Step 3: flash mode detection (D14)
+- The user presses FN+X+0+6 on the keyboard. The app does not send anything to put the device in flash mode.
+- The app watches the list of serial ports. When the L99 screen port appears it shows "Flash mode detected on COMx". The port name is detected, not fixed; COM4 is the owner's example.
+- Detection uses the USB VID and PID of the device in flash mode. [NEEDS EVIDENCE: VID and PID in flash mode. Public sources give VID EEEF PID 268A for the normal CDC-ACM screen controller; that is not necessarily flash mode.]
+- If the port disappears the status becomes "Lost" and Flash is disabled.
+- If several candidate ports exist, the user picks one.
+- If a handshake is needed beyond the port appearing, it follows what l99_conditional_transport does. [NEEDS EVIDENCE]
+- Detection opens no port for writing and writes nothing to flash.
+- If nothing appears the tab says: "Flash mode not detected. Hold FN, press X, 0, 6 (the official update procedure). If nothing happens, check your keyboard's own update instructions." Another public source reports that on one specimen FN+X+0+6 did not work and holding FN+Space about five seconds did; that is not verified on the owner's keyboard.
+
+### 3.4 Step 5: flash
+- Enabled only if: firmware state is Trusted, stored-copy hash re-verified within the last 60 s, image selected and its output gate passed (2.6), flash mode detected, safety box ticked.
+- The user types FLASH to confirm. Restore requires typing RESTORE.
+- During the flash: the Flash button and other write actions are disabled; the PC is asked to stay awake [DEFAULT]; the progress bar shows real progress (bytes acknowledged by the device), not a timer.
+- The vendor guide says the screen update takes about 10 minutes and must not be interrupted. The tab shows that as a hint, but the bar follows the actual transfer.
+
+### 3.5 Progress stages (names are placeholders until the transport is read)
+Preparing, Erasing, Writing (percent), Verifying, Finishing, Done. The stage names follow the real transport.
+
+### 3.6 Result messages
+| Outcome | Message (EN) | What the app does |
+|---|---|---|
+| Success | "Flash complete. Unplug and reconnect the USB cable, then check the screen." | Asks the user to confirm the screen result; only then writes the Last Flash Record (3.7). |
+| Device lost | "Connection lost during <stage> at <percent>%. Do not unplug the keyboard. Re-enter flash mode and flash again." | Records an event with stage, bytes and time. Offers Retry and Restore original. |
+| Verify failed | "Written data did not match the image." | Same as above. |
+| Rejected by device | "The device rejected the image: <device message>." | Same, and shows the device code. |
+| Cancelled by user | "Stopped. The device may be in an incomplete state. Flash again before leaving it." | Cancel is allowed only in stages where the transport says it is safe. [NEEDS EVIDENCE] |
+| App closed during flash | On next start: "A flash did not finish. Re-enter flash mode and flash again." | Detected from a flash_in_progress.json marker written at the start and removed at the end. |
+The app never reports success unless the device reported success. A failed or interrupted flash is never recorded as a completed flash.
+
+### 3.7 Last Flash Record
+Written only after success and the user's confirmation. Fields: image SHA-256, screen CRC, build id, trust entry id, port, start and end time, outcome. A draft image is never recorded as flashed. Existing history: the R4 all-pages image (SHA-256 10147E76763EFFC30E0428FB94243FEA6D7D8E59352E34DFD40B7D5CB196BDC7, screen CRC 211077A5) was flashed in run L99-R13-SKIN-ALLPAGES-FLASH-20261211-175007-01a2663a, per the project handover.
+
+### 3.8 Event log
+output\flash_events.jsonl: one line per stage change and per error. It never contains API keys. It is what the user attaches when asking for help.
+
+## 4. Other functions in the Rust batch
+
+### 4.1 Auto Refresh (Settings)
+- Controls: On/Off switch; number input; unit Seconds or Minutes.
+- Stored in designer.json as auto_refresh { enabled, interval_seconds }.
+- [DEFAULT] On, 30 s, minimum 5 s, maximum 3600 s. Out of range values are clamped with a message.
+- Off: no polling. The "Refresh OpenDeck actions" button still works.
+- Refresh updates the Checks panel and OpenDeck-driven labels only. It never overwrites a label the user typed and never discards unsaved edits.
+- Paused while the browser tab is hidden. Never more than one request in flight.
+- Checks panel shows "Auto refresh: every N s" and the last check time.
+- Acceptance: persists across restart; changing it needs no OpenDeck restart (to be verified); with Off, no poll requests appear for 60 s.
+- Current state: the Designer polls OpenDeck bindings every 3 s (project note R3-1); the poll code itself has not been read.
+
+### 4.2 Layout tab
+- Canvas uses 100/COLS percent per unit (fixed in EXE DBD2CC2A, carried into the Rust build).
+- All 4 rows visible at 100% browser zoom. [NEEDS EVIDENCE] owner result of the Ctrl+0 test; suspected cause is the 320 px minimum width.
+- Brick panel text no longer mentions per-brick Glass.
+- Saving through the new EXE must keep Btn IDs, labels, icons and actions of the legacy layout. [NOT YET TESTED]
+
+### 4.3 Skin tab
+- All five previews use one skin. Until "Save global skin" is pressed the heading says "Preview (not saved)". (Cause of today's confusion: the OpenDeck preview used the dropdown value, the other four used the saved value.)
+- One global Glass switch. Status bar and header never change with Glass.
+
+### 4.4 Skin Pack (import)
+- Skin = mode (flat, neon, gaming3d) plus seven colours bg, panel, rim, accent, secondary, text, sub. In the five existing skins rim equals accent.
+- File: {"schema":"l99-skin-pack-v1","name":"<=16 chars","mode":"...","bg":"#RRGGBB",...}.
+- Import validates schema, name, hex format and contrast (text on panel >= 7:1, sub on bg >= 4.5:1, accent on bg >= 4.5:1). The contrast limits are design values.
+- [DEFAULT] User skins are stored in skins\ as JSON and listed after the five built-in ones; a user skin cannot reuse a built-in name.
+
+### 4.5 Weather and Real-Time Data
+- Settings: provider, location, API key, update interval. The API key is masked in every API response and never logged.
+- The existing Rust live sender (clock, CPU and GPU usage, weather) and the Wired HID transport are reused.
+- CPU temperature: the fixed 47 value and the OpenHardwareMonitorServer AMD GPU crash remain separate open items.
+- Real-Time Data panels follow the global Glass in the preview. A firmware image only includes Page 19 changes after the Page 19 task.
+
+## 5. Fonts (D13)
+- Inter and JetBrains Mono, both under the SIL Open Font License 1.1. The OFL allows bundling and embedding the fonts in software, provided the licence text and copyright notice travel with them, the fonts are not sold on their own, and modified versions do not use the reserved font names.
+- Take the font files and licence texts from the upstream projects and ship both licence files with the app. The licence of gregbrunk's own repository was not checked.
+- The gregbrunk folder holds Inter-Variable.ttf and JetBrainsMono-Variable.ttf (variable fonts). [NEEDS EVIDENCE: whether the chosen Rust font crate can select weights from a variable font; if not, static instances are generated.]
+- Rendering will differ slightly from the Pillow output and from the R4 art already flashed. This only shows after the next flash.
+
+## 6. Rust renderer stages and acceptance
+
+| Stage | Scope | Acceptance |
+|---|---|---|
+| 1 | Page 22 preview in Rust: rounded panels, text with Inter and JetBrains Mono, icons, custom image icons, Glass, unified header | Side by side with the current Python output; owner approves visually. No byte-identical requirement. |
+| 2 | Home, Play, Numpad, Real-Time Data, Page 22 for all three skin modes and Glass | Same. Status bar and header unaffected by Glass. |
+| 3a | Firmware import and trust (section 2) | Tests: right hash, wrong hash, wrong size, structure failure, changed stored copy, user entry. |
+| 3b | Framebuffer codec, CRC, touch table, patcher | Byte for byte against the existing Python output as oracle. |
+| 3c | Output gate and recovery (2.6, 2.8) | A known good image passes; deliberately broken images are rejected; Restore original works from a cold start. |
+| 3d | Flash mode detection and flash (section 3), ported from l99_conditional_transport | Tested first against a simulated serial device; real hardware only with the owner's explicit approval. |
+| 4 | Remove every Python call, relative paths only | The whole app works with no python on PATH. |
+Stages 1 and 2 need no firmware file.
+
+## 7. Not in this version
+- Keyboard firmware.
+- Linux and macOS (architecture stays portable; Windows only is supported).
+- Live icon refresh on the physical screen (V2.0).
+- Any flash that starts without the typed confirmation.
+
+## 8. Closed by the owner
+- Origin of the first hash and the package hash (note only).
+- One .bin for now; the trust list is keyed by the .bin.
+- Recovery uses the same trusted .bin.
+- One Designer flow: upload, verify, flash mode detected, flash, progress, messages.
+- The user prepares the .bin; the user enters flash mode with FN+X+0+6 and the app detects the port.
+- Fonts from gregbrunk's set.
+- The earlier flashes used the owner's own l99_conditional_transport.
+
+## 9. Open questions and evidence list
+- Q1 (largest). The content of l99_conditional_transport: transport type, commands, chunking, acknowledgements, errors, what is safe to cancel, and what "conditional" means. Not inspected yet. A read-only collection script (flashproto) is the next step.
+- Q2. VID and PID of the screen controller in flash mode.
+- Q3. Version name of the first trust entry (owner to confirm).
+- Q4. gregbrunk's recovery approach: the owner asked to follow it; its source was not found among the files listed so far (tools\ holds Aula_L99_Linux-main, evbunpack-main, levetop_downloads, patch_engine_p1, softce-aula-l99-research, ProcessMonitor). Candidate notes to read: tools\patch_engine_p1\RECOVERY_REPORT.md, PATCH_SAFETY_REPORT.md, COMBINED_PATCH_DESIGN.md, and tools\softce-aula-l99-research\docs\recovery.md, protocol.md, validation.md.
+- Q5. Where the current method and gregbrunk compute and compare the screen CRC (algorithm and region).
+- Q6. Recovery drill (2.8).
+- Q7. Browser zoom result for the Layout height.
+- Q8. OpenDeck behaviour on plugin update (does it clean unknown folders).
+- Q9. Font crate and variable-font handling (section 5).

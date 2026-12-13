@@ -1,0 +1,17 @@
+{
+  "schema": "l99-trust-v1",
+  "entries": [
+    {
+      "id": "screen-uarttft-ii-flash-A",
+      "target": "screen",
+      "label": "UartTFT-II_Flash.bin (screen resources)",
+      "version": "unconfirmed",
+      "file_name": "UartTFT-II_Flash.bin",
+      "size_bytes": 127599044,
+      "sha256": "4CB3FA5C77EEA973A2B62CA61873F071692694F4C9A1832507FE2C8C9BA582B4",
+      "origin_note": "Measured on the maintainer's PC. A public research repository (softce/aula-l99-research, docs/recovery.md) lists the same SHA-256. Not verified against any device.",
+      "profile": "screen-profile-A",
+      "source": "project"
+    }
+  ]
+}
