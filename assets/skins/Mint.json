@@ -1,0 +1,12 @@
+{
+  "schema": "l99-skin-pack-v1",
+  "name": "Mint",
+  "mode": "flat",
+  "bg": "#0b1512",
+  "panel": "#14261f",
+  "rim": "#7ee0c1",
+  "accent": "#7ee0c1",
+  "secondary": "#bdf3e1",
+  "text": "#f2fffa",
+  "sub": "#9dc2b6"
+}

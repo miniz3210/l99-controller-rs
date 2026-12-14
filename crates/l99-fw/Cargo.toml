@@ -1,6 +1,6 @@
 [package]
 name = "l99-fw"
-description = "Firmware trust list, import checks and (later) image patching and flashing for the AULA L99 screen"
+description = "Firmware trust list, the screen image patcher and its checks for the AULA L99 screen (no flash code, no device access)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +8,4 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+sha2 = "0.10"

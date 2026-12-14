@@ -1,0 +1,13 @@
+{
+  "schema": "l99-skin-pack-v1",
+  "name": "Sunset",
+  "mode": "neon",
+  "bar": "chamfer",
+  "bg": "#140a14",
+  "panel": "#26142a",
+  "rim": "#ff7ac8",
+  "accent": "#ff7ac8",
+  "secondary": "#ffb86b",
+  "text": "#fff2fa",
+  "sub": "#c79bb8"
+}

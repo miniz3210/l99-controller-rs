@@ -1,6 +1,7 @@
 //! Variable-font text. With the `vfont` feature, outlines come from ttf-parser at weights 400 and 700 and are filled by
 //! `glyphfill`. Without the feature this module only provides an inert stand-in so the rest of the code needs no `cfg`.
 
+#[cfg(not(feature = "vfont"))]
 use crate::canvas::Mask;
 
 #[cfg(feature = "vfont")]

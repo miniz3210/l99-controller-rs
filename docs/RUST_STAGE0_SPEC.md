@@ -15,7 +15,7 @@ Changes from v0.3: the trust list is keyed by the original .bin only (the offici
 | D4 | The trust list is embedded with include_str! and is also editable by the user from Settings. |
 | D5 | One original .bin for now. More are added later by extending the trust list. The final list only needs a few hashes. |
 | D6 | Hash and checksum checks follow the current project method (SHA-256 of the whole file plus the screen CRC). Equivalence with gregbrunk is not confirmed (see section 9). |
-| D7 | Firmware files live under the plugin folder C:\Users\<user>\AppData\Roaming\opendeck\plugins\com.aula.l99.sdPlugin. |
+| D7 | Firmware files live under the plugin folder %APPDATA%\opendeck\plugins\com.aula.l99.sdPlugin. |
 | D8 | No automatic flash. Flashing starts only from the Designer Firmware tab after verification and a typed confirmation. |
 | D9 | Existing Python scripts and the deployed D2, D3, D4 fixes stay as they are until the Rust renderer replaces them. |
 | D10 | The recovery file is the same trusted original .bin the user imported. It restores screen resources only (see 2.8). |
@@ -263,3 +263,46 @@ Stages 1 and 2 need no firmware file.
 - Q7. Browser zoom result for the Layout height.
 - Q8. OpenDeck behaviour on plugin update (does it clean unknown folders).
 - Q9. Font crate and variable-font handling (section 5).
+
+
+## 11. Status bar (STATUSBAR-AB-R1)
+
+- Decision (2026-12-14): the top bar follows the skin. Step A (done): the preview draws the device's own sprite layout (clock digits, colon, percent, connection, Caps/Lock/OS chips, seven battery states) with shapes per skin mode. Details: docs/STATUSBAR.md.
+- Step B (REQUIRED, not done): write the same sprites into the screen image in the one consolidated flash. Prerequisites: read-only evidence of the indicator records and protected ranges in the user's own trusted .bin (project notes: NOT_ESTABLISHED), the sprite storage format, a patcher with an output gate, and a preview-equals-install test.
+- Source studied: gregbrunk/l99-control-center (MIT), `TopBarKit`, `topbar.swift`, `themes.swift`, `Skins.swift`, `SkinFonts.swift`. If code or the sprite layout is copied later, its MIT notice goes into THIRD_PARTY_NOTICES.md.
+- Also noted from that source: his top bar can use a different style from the page (`SkinSection.topBar`), with a contrast warning (ratio under 3 reads poorly). Not done here: this project has one global skin.
+- Also noted: Inter has an optical-size axis (opsz 14 to 32) that gregbrunk sets; this project uses only wght. A candidate for small text.
+
+
+
+## 12. Status bar decisions (STATUSBAR-A1-R1)
+
+- A1 (2026-12-14): the Rust preview is the reference for the top bar. The Python Designer preview is not changed; it is replaced when the Rust renderer takes over.
+- The connection indicator has five states in the screen's order: cable, receiver, BT1, BT2, BT3. The preview can show all of them (`Conn`). The BT names are the owner's wording; gregbrunk labels the channels 1 to 3 with signal arcs. Which one matches the device is read from the owner's firmware.
+- Step B (write the sprites into the firmware in the one consolidated flash) remains REQUIRED. It starts with the read-only survey of the trusted .bin (L99-SBSURVEY-R1.ps1). See docs/STATUSBAR.md.
+
+
+
+## 13. Status bar: the screen's own layout (STATUSBAR-A2-R1)
+
+- Evidence (read-only survey of the trusted .bin, 2026-12-14): the status bar is made of 8 records and 35 icons (1..21 and 30..43, ARGB4444) shared by 21 pages; positions and sizes are in docs/STATUSBAR.md. The earlier preview layout (gregbrunk's) is replaced by this one.
+- The connection indicator has five real states: USB, 2.4G, BT1, BT2, BT3 (BT1 to BT3 are text sprites in the firmware).
+- The project's own builder names the hash 4CB3FA5C...82B4 "the Chinese 1.0.1.4 stock screen image": the version label of the first trust entry is therefore "Chinese 1.0.1.4" (evidence: the builder's refusal message).
+- Step B (write the sprites into the firmware in the one consolidated flash) stays REQUIRED; the allowed change set is 35 icon descriptors in both language banks, 26,606 bytes of appended icon data and the project size field; the records do not change.
+
+
+
+## 14. Firmware patcher, first version (FWPATCH-R1)
+
+- `l99-fw` now opens the trusted original and patches it in a provable way (`InterfaceFile`: allowed ranges plus `validate()`; `place_icon`: append after the project end, repoint both language banks). The design is the one of the project's own Python builder and of gregbrunk's `InterfaceFile.swift` (MIT), re-implemented in Rust.
+- The status bar patch (step B) is implemented offline: 35 icons, 70 descriptors, 26,606 bytes of ARGB4444 data and the project size field; the records do not change. Tools: `sbprobe` (read only) and `sbpatch` (offline image, `--dry-run`). Output gate and checks: docs/FIRMWARE_PATCHER.md.
+- Still REQUIRED: the Firmware tab (the status bar as part of the one consolidated image, typed confirmation) and the supervised device check. No flash was made and none is allowed without the owner's explicit approval.
+- Open: the plate behind the status bar (see the page background pictures written by sbprobe); the on/off meaning of the Caps, Num and padlock icon pairs.
+
+
+
+## 15. Skin Pack (SKINS-R1)
+
+- Decision (2026-12-14): the status bar is drawn completely new for each skin (option X). Skins can be added later without code: Skin Pack JSON files (schema l99-skin-pack-v1) in %APPDATA%\L99Live\skins, checked by readability rules (docs/SKINS.md). A new shape family needs code (BarShape).
+- Skins are one global choice, the screen image is always built from the trusted original, a different skin means a new image and a flash through the Firmware tab.
+

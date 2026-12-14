@@ -1,11 +1,16 @@
 [package]
 name = "l99-plugin"
-description = "OpenDeck plugin and web Designer for the AULA L99 (single executable)"
+description = "OpenDeck plugin and web Designer for the AULA L99 (single executable) and the firmware tools sbprobe and sbpatch"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+[features]
+default = []
+# bold and regular weights of the sprite text from the variable font (forwards to l99-render)
+vfont = ["l99-render/vfont"]
 
 [dependencies]
 l99-core = { path = "../l99-core" }

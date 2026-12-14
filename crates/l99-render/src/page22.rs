@@ -8,7 +8,7 @@ use crate::glass::render_glass;
 use crate::icons::{flat_icon_alpha, icon_key, IconKind};
 use crate::raster::p_wide_line;
 use crate::resample::gaussian_blur;
-use crate::tiles::{outline_rrect, tile_layer};
+use crate::tiles::tile_layer;
 use l99_core::layout::{unit_rect, Brick, PageSpec, SCREEN_H, SCREEN_W};
 use l99_core::skin::{SkinMode, SkinParams};
 use std::collections::HashMap;
@@ -133,21 +133,6 @@ fn status_bar(cv: &mut Canvas, sk: &SkinParams) {
             cv.fill_rect_incl(0, 25, w, 25, sk.rim);
         }
     }
-}
-
-fn status_values(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams) {
-    draw_text_cv(cv, fonts, "12:45", 8.0, 13.0, 11.0, sk.text, Anchor::Left, true);
-    let mut x: i32 = 52;
-    for badge in ["2.4G", "CAPS", "LOCK", "WIN"].iter() {
-        let tw = fonts.width(badge, 7.0, true).floor() as i32 + 8;
-        outline_rrect(cv, x, 6, x + tw, 19, 3, 1, sk.sub);
-        draw_text_cv(cv, fonts, badge, x as f32 + tw as f32 / 2.0, 13.0, 7.0, sk.sub, Anchor::Middle, true);
-        x += tw + 4;
-    }
-    outline_rrect(cv, 280, 7, 304, 18, 2, 1, sk.accent);
-    cv.fill_rect_incl(305, 10, 307, 15, sk.accent);
-    cv.fill_rect_incl(282, 9, 298, 16, sk.accent);
-    draw_text_cv(cv, fonts, "82%", 276.0, 13.0, 9.0, sk.text, Anchor::Right, true);
 }
 
 fn header(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams, top: &str, title: &str, code: &str) {
@@ -329,7 +314,7 @@ pub fn render_page22(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &Ren
     let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
     status_bar(&mut cv, sk);
     if opts.status_values {
-        status_values(&mut cv, fonts, sk);
+        crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
     }
     header(&mut cv, fonts, sk, &spec.header_top, &spec.header_title, &spec.header_code);
     let rows = if spec.rows == 0 { 4 } else { spec.rows };

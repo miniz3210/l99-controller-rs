@@ -1,8 +1,8 @@
 //! l99-render: draws the screen preview pages from a layout and a skin, with no Python and no system fonts.
 //!
-//! Stage 1 of docs/RUST_STAGE0_SPEC.md: the Page 22 (OpenDeck) preview. The screen is 320 x 480 pixels.
-//! The drawing primitives, tile tables, icon instructions and the glass overlay reproduce the current renderer
-//! pixel for pixel; only text and the Gaming 3D skin differ (see docs/STAGE1.md).
+//! Stage 1: the Page 22 (OpenDeck) preview. Stage 2: Home, Play, Numpad and Real-Time Data (sample values).
+//! The drawing primitives, tile tables, panels with their glow, icon instructions and the glass overlay reproduce the current renderer
+//! pixel for pixel; only text and the Gaming 3D skin differ (see docs/STAGE1.md and docs/STAGE2.md).
 
 pub mod canvas;
 pub mod compare;
@@ -12,8 +12,12 @@ pub mod glyphfill;
 pub mod icondata;
 pub mod icons;
 pub mod page22;
+pub mod pages;
+pub mod panel;
 pub mod raster;
 pub mod resample;
+pub mod skins;
+pub mod statusbar;
 pub mod tiles;
 pub mod vfont;
 

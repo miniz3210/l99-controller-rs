@@ -4,7 +4,7 @@
 //!               [--clip-glass] [--status on|off] [--assets <dir>] [--reference <png>] [--name <file stem>]
 
 use l99_core::layout::{parse_layout, PageSpec};
-use l99_core::skin;
+
 use l99_render::canvas::Canvas;
 use l99_render::compare::{metrics, side_by_side};
 use l99_render::fonts::Fonts;
@@ -84,7 +84,7 @@ fn parse_args() -> Result<Args, String> {
 
 fn run() -> Result<i32, String> {
     let a = parse_args()?;
-    let sk = skin::by_name(&a.skin).ok_or_else(|| format!("unknown skin '{}'; known: Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D", a.skin))?;
+    let sk = l99_render::skins::find(&a.skin).ok_or_else(|| format!("unknown skin '{}'; known: Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D", a.skin))?;
     let fdir = a.fonts.clone().ok_or_else(|| "--fonts <folder with Inter*.ttf> is required".to_string())?;
     let fonts = Fonts::load_dir(&fdir)?;
     println!("FONT_UI={}", fonts.ui_path.display());

@@ -1,9 +1,11 @@
 //! l99-core: pure data and geometry. No device access, no rendering, no file access.
 //!
-//! * `layout`: the 12-unit grid, brick rectangles and a tolerant reader for the Designer's layout JSON.
+//! * `layout`: the 12-unit grid, brick rectangles and a tolerant reader for the Designer's Page 22 layout JSON.
+//! * `pages`: Home layout, Numpad keys and the fixed boxes of the Play and Real-Time Data pages.
 //! * `skin`: the five skins (drawing mode plus colours) used by the renderer.
 
 pub mod layout;
+pub mod pages;
 pub mod skin;
 
 /// Number of hidden horizontal units per row in the Home and Page 22 layouts.

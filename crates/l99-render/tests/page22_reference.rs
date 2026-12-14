@@ -34,7 +34,9 @@ fn setup() -> Option<(Canvas, Canvas, l99_core::layout::PageSpec)> {
     let mut spec = sample_page22_4x4();
     spec.bricks[0].icon = "asset:13f3cad1105d6db37d0bb85db94f63c0a3e81ddb9ae99f5469a8149440d04136.png".to_string();
     let sk = by_name("Preset 3").unwrap();
-    let (cv, rep) = render_page22(&spec, &fonts, &sk, &RenderOptions::new(false));
+    let mut ro = RenderOptions::new(false);
+    ro.status_values = false;
+    let (cv, rep) = render_page22(&spec, &fonts, &sk, &ro);
     assert_eq!(rep.tiles, 16);
     eprintln!("text engine: {}", fonts.engine());
     Some((reference, cv, spec))
