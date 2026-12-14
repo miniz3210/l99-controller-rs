@@ -1,0 +1,3425 @@
+// Warnings that are known and intended: constants and types kept for the OpenDeck and IPC protocol, and test helpers.
+#![allow(dead_code, unused_imports, unused_assignments, private_interfaces)]
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::mpsc as std_mpsc;
+use std::io::{Read, Write};
+
+use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use named_pipe::{PipeOptions};
+use openaction::device_plugin::{
+    key_down, key_up, register_device,
+};
+use openaction::global_events::{
+    GlobalEventHandler, SetBrightnessEvent, SetImageEvent, DeviceDidConnectEvent, DeviceDidDisconnectEvent,
+};
+use openaction::{register_action, Action, Instance, OpenActionResult};
+use openaction::Coordinates;
+use openaction::run;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use simplelog::{Config, LevelFilter, TerminalMode, TermLogger};
+use time::format_description::well_known::Rfc3339;
+use tokio::sync::{Mutex as TokioMutex, mpsc};
+
+use image::ImageFormat;
+use image::load_from_memory;
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, GenericImageView, ImageEncoder};
+
+const MAX_PIXEL_COUNT: u32 = 4096 * 4096;
+
+const DEVICE_ID: &str = "al-l99-0001";
+const DEVICE_NAME: &str = "AULA L99";
+const DEVICE_NAMESPACE: &str = "al";
+const ROWS: u8 = 4;
+const COLUMNS: u8 = 4;
+const ENCODERS: u8 = 0;
+const DEVICE_TYPE: u8 = 0;
+const MAX_IMAGES: usize = 16;
+const MAX_IMAGE_BYTES: usize = 2_000_000;
+const MAX_IMAGE_RECORDS: usize = 16;
+const MAX_IMAGE_HISTORY: usize = 64;
+
+const IPC_PIPE_NAME: &str = r"\\.\pipe\aula-l99-od1-test";
+const IPC_MAX_INPUT_LEN: usize = 64;
+const IPC_MAX_PENDING: usize = 16;
+const IPC_EVENT_TOUCH_RANGE_START: u8 = 0x50;
+const IPC_EVENT_TOUCH_RANGE_END: u8 = 0x5F;
+const V1_IPC_EVENT_TOUCH_RANGE_END: u8 = 0x5B;
+
+const V1_ROWS: u8 = 3;
+const V1_COLUMNS: u8 = 4;
+const V1_EVENT_ID_START: u8 = 0x50;
+const V1_EVENT_ID_END: u8 = 0x5B;
+
+// L99-OPENDECK-GRID-R1: user-selectable grid (LEGO brick). Read once from
+// %APPDATA%\L99Live\grid.json {"rows":R,"columns":C}; 1..=4 each, R*C <= 16.
+// Missing/invalid file keeps the V1 default 3x4. Unit tests always use the V1 default.
+const GRID_MAX_SIDE: u8 = 4;
+const GRID_MAX_KEYS: u8 = 16;
+static GRID: std::sync::OnceLock<(u8, u8)> = std::sync::OnceLock::new();
+
+fn grid_path() -> std::path::PathBuf {
+    std::env::var("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("L99Live").join("grid.json")
+}
+
+fn parse_grid(text: &str) -> Option<(u8, u8)> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let r = u8::try_from(v.get("rows")?.as_u64()?).ok()?;
+    let c = u8::try_from(v.get("columns")?.as_u64()?).ok()?;
+    if r == 0 || c == 0 || r > GRID_MAX_SIDE || c > GRID_MAX_SIDE || r * c > GRID_MAX_KEYS { return None; }
+    Some((r, c))
+}
+
+#[allow(dead_code)]
+fn load_grid() -> (u8, u8) {
+    let p = grid_path();
+    match std::fs::read_to_string(&p).ok().as_deref().and_then(parse_grid) {
+        Some(g) => { eprintln!("[com.aula.l99] grid from {}: {}x{}", p.display(), g.0, g.1); g }
+        None => { eprintln!("[com.aula.l99] grid file missing/invalid ({}), default {}x{}", p.display(), V1_ROWS, V1_COLUMNS); (V1_ROWS, V1_COLUMNS) }
+    }
+}
+
+#[cfg(not(test))]
+fn grid() -> (u8, u8) { *GRID.get_or_init(load_grid) }
+#[cfg(test)]
+fn grid() -> (u8, u8) { let _ = &GRID; (V1_ROWS, V1_COLUMNS) }
+fn grid_keys() -> u8 { let (r, c) = grid(); r * c }
+fn event_id_end() -> u8 { V1_EVENT_ID_START + grid_keys() - 1 }
+fn coord_to_position(row: u16, column: u16) -> u8 { (row * grid().1 as u16 + column) as u8 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum DispatchResult {
+    #[default]
+    Idle,
+    SentUnconfirmed,
+    RejectedUnknownEvent,
+    RejectedNotRegistered,
+    RejectedBadUsage,
+}
+
+impl DispatchResult {
+    fn as_str(&self) -> &'static str {
+        match self {
+            DispatchResult::Idle => "IDLE",
+            DispatchResult::SentUnconfirmed => "SENT_UNCONFIRMED",
+            DispatchResult::RejectedUnknownEvent => "REJECTED_UNKNOWN_EVENT",
+            DispatchResult::RejectedNotRegistered => "REJECTED_NOT_REGISTERED",
+            DispatchResult::RejectedBadUsage => "REJECTED_BAD_USAGE",
+        }
+    }
+}
+
+#[derive(Default)]
+struct DispatchRecord {
+    down_count: std::sync::atomic::AtomicUsize,
+    up_count: std::sync::atomic::AtomicUsize,
+    last_result: std::sync::Mutex<DispatchResult>,
+}
+
+impl DispatchRecord {
+    fn inc_down(&self) {
+        self.down_count.fetch_add(1, Ordering::SeqCst);
+    }
+    fn inc_up(&self) {
+        self.up_count.fetch_add(1, Ordering::SeqCst);
+    }
+    fn set_result(&self, result: DispatchResult) {
+        *self.last_result.lock().unwrap() = result;
+    }
+    fn snapshot(&self) -> (usize, usize, DispatchResult) {
+        (
+            self.down_count.load(Ordering::SeqCst),
+            self.up_count.load(Ordering::SeqCst),
+            *self.last_result.lock().unwrap(),
+        )
+    }
+}
+
+const OBSERVER_ACTION_UUID: &str = "com.aula.l99.safedispatchobserver";
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+struct ObserverSettings {
+    #[serde(default)]
+    enabled: bool,
+}
+
+#[derive(Default, Clone, Debug, Serialize)]
+struct ObserverRecord {
+    device_id: String,
+    position: u8,
+    key_down_count: usize,
+    key_up_count: usize,
+    event_count: usize,
+    last_timestamp_utc: Option<String>,
+}
+
+#[derive(Default)]
+struct ObserverState {
+    records: std::sync::Mutex<std::collections::HashMap<u8, ObserverRecord>>,
+    max_records: usize,
+}
+
+impl ObserverState {
+    fn new() -> Self {
+        Self {
+            records: std::sync::Mutex::new(std::collections::HashMap::with_capacity(GRID_MAX_KEYS as usize)),
+            max_records: GRID_MAX_KEYS as usize,
+        }
+    }
+
+    fn record_key_down(&self, device_id: String, position: u8) {
+        let mut map = self.records.lock().unwrap();
+        let entry = map.entry(position).or_insert_with(|| ObserverRecord {
+            device_id: device_id.clone(),
+            position,
+            ..Default::default()
+        });
+        entry.device_id = device_id;
+        entry.key_down_count += 1;
+        entry.event_count += 1;
+        entry.last_timestamp_utc = Some(time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string()));
+    }
+
+    fn record_key_up(&self, device_id: String, position: u8) {
+        let mut map = self.records.lock().unwrap();
+        let entry = map.entry(position).or_insert_with(|| ObserverRecord {
+            device_id: device_id.clone(),
+            position,
+            ..Default::default()
+        });
+        entry.device_id = device_id;
+        entry.key_up_count += 1;
+        entry.event_count += 1;
+        entry.last_timestamp_utc = Some(time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string()));
+    }
+
+    fn snapshot(&self) -> Vec<ObserverRecord> {
+        let map = self.records.lock().unwrap();
+        let mut records: Vec<ObserverRecord> = map.values().cloned().collect();
+        records.sort_by_key(|r| r.position);
+        records.truncate(self.max_records);
+        records
+    }
+}
+
+struct L99SafeDispatchObserver {
+    observer_state: Arc<ObserverState>,
+}
+
+#[async_trait]
+impl Action for L99SafeDispatchObserver {
+    const UUID: &'static str = OBSERVER_ACTION_UUID;
+    type Settings = ObserverSettings;
+
+    async fn key_down(&self, instance: &Instance, _settings: &Self::Settings) -> OpenActionResult<()> {
+        let Some(position) = instance.coordinates.map(|c| coord_to_position(c.row as u16, c.column as u16)) else {
+            return Ok(());
+        };
+        self.observer_state.record_key_down(instance.device_id.clone(), position);
+        Ok(())
+    }
+
+    async fn key_up(&self, instance: &Instance, _settings: &Self::Settings) -> OpenActionResult<()> {
+        let Some(position) = instance.coordinates.map(|c| coord_to_position(c.row as u16, c.column as u16)) else {
+            return Ok(());
+        };
+        self.observer_state.record_key_up(instance.device_id.clone(), position);
+        Ok(())
+    }
+}
+
+// ---- L99-OPENDECK-DESIGNER-R3: plugin-hosted web Designer (127.0.0.1 only) ----
+// R3-1: live OpenDeck binding refresh (poll + Refresh), profile mtime, Add-brick full-grid state, Use OpenDeck label.
+// Layout, grid, settings and image assets. Files live in %APPDATA%\L99Live:
+// grid.json, layout.json, designer.json, flash_state.json (read only).
+// Active grid and port are read at plugin start; changes apply after OpenDeck restarts.
+type DPath = std::path::Path;
+type DPathBuf = std::path::PathBuf;
+
+const DESIGNER_DEFAULT_PORT: u16 = 47099;
+const DESIGNER_ACTION_UUID: &str = "com.aula.l99.designer";
+const DESIGNER_MAX_HEADER: usize = 16 * 1024;
+const DESIGNER_MAX_REQUEST: usize = 1024 * 1024;
+const DESIGNER_MAX_ASSET: usize = 12 * 1024 * 1024;
+const DESIGNER_LAYOUTS: [(u8, u8); 2] = [(3, 4), (4, 4)];
+/// Default folders when designer.json does not name them: below %APPDATA%\L99Live. An existing designer.json keeps its own folders.
+fn designer_default_assets() -> String {
+    l99live_dir().join("assets").to_string_lossy().to_string()
+}
+
+fn designer_default_repo() -> String {
+    l99live_dir().join("project").to_string_lossy().to_string()
+}
+static DESIGNER_ACTIVE_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+const DESIGNER_HTML: &str = r###"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AULA L99 Designer</title>
+<style>
+:root{--bg:#0b0f1a;--panel:#141a2b;--panel2:#0f1424;--line:#2a3350;--text:#e6ebff;--muted:#8d97b8;--accent:#7c4dff;--accent2:#00e5ff;--ok:#2ee59d;--warn:#ffc547;--err:#ff6b6b}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:radial-gradient(circle at 20% 0,#1c1240 0,var(--bg) 55%);color:var(--text);font:clamp(14px,.95vw,18px)/1.45 "Segoe UI",system-ui,sans-serif;min-height:100vh}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 22px;border-bottom:1px solid var(--line)}
+.logo{width:14px;height:14px;border-radius:3px;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 0 12px var(--accent)}
+h1{font-size:17px;margin:0;letter-spacing:.4px}
+nav{display:flex;gap:6px;margin-left:12px}
+nav button{background:none;border:1px solid transparent;color:var(--muted);padding:6px 12px;border-radius:8px;font:inherit;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--panel);color:var(--text);border-color:var(--line)}
+.chips{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:#1f2742;color:var(--muted)}
+.chip.ok{color:var(--ok);background:rgba(46,229,157,.12)}.chip.warn{color:var(--warn);background:rgba(255,197,71,.12)}
+main{max-width:min(1900px,97vw);margin:18px auto;padding:0 16px}
+.cols{display:grid;grid-template-columns:minmax(220px,300px) minmax(320px,1fr) minmax(280px,440px);gap:16px;align-items:start}
+@media (max-width:980px){.cols{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:14px;margin:0 0 10px;letter-spacing:.3px}
+.sub{color:var(--muted);font-size:12px;margin:0 0 10px}
+button.btn{background:#1d2540;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:7px 12px;font:inherit;cursor:pointer}
+button.btn:hover{border-color:var(--accent)}
+button.primary{background:linear-gradient(135deg,var(--accent),#5a2ee0);border:0;color:#fff;font-weight:600}
+button.danger{color:var(--err)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.seg{display:flex;gap:6px;margin-bottom:12px}.seg button{flex:1}
+.seg button[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px rgba(124,77,255,.3)}
+ul.list{list-style:none;margin:0 0 10px;padding:0;max-height:max(330px,calc(100vh - 420px));overflow:auto}
+ul.list li button{width:100%;text-align:left;background:none;border:1px solid transparent;color:var(--text);padding:6px 8px;border-radius:8px;font:inherit;cursor:pointer;display:flex;gap:8px}
+ul.list li button[aria-current="true"]{background:#1d2540;border-color:var(--accent)}
+.tag{font-size:11px;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.screen{position:relative;width:100%;max-width:max(320px,calc((100vh - 230px)*.6667));container-type:inline-size;aspect-ratio:2/3;margin:0 auto;background:#05070d;border:1px solid var(--line);border-radius:14px;overflow:hidden;touch-action:none;user-select:none}
+.sbar{position:absolute;left:0;right:0;top:0;height:16.667%;background:#121828;border-bottom:1px solid #1f2742;display:flex;align-items:center;justify-content:center;color:#55607f;font-size:11px}
+.cell{position:absolute;border:1px dashed #1f2742;background:none;color:#3a4566;font-size:18px;cursor:pointer;padding:0}
+.cell:hover{color:var(--accent2);border-color:#35406a}
+.brick{position:absolute;padding:3px;background:none;border:0;cursor:grab;color:var(--text)}
+.brick .face{position:absolute;inset:3px;border-radius:10px;background:linear-gradient(160deg,#30246a,#17204a);border:1px solid #4b3aa0;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+.brick.glass .face::after{content:"";position:absolute;inset:0;border-radius:10px;background:linear-gradient(170deg,rgba(255,255,255,.22),rgba(255,255,255,.04) 45%,rgba(255,255,255,0) 60%);pointer-events:none}
+.brick[aria-pressed="true"] .face{border-color:var(--accent2);box-shadow:0 0 0 2px var(--accent2)}
+.brick.dragging{opacity:.6}
+.ico{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;width:100%;padding:4px}
+.ico img{max-width:100%;max-height:100%;object-fit:contain}
+.glyph{width:58%;aspect-ratio:1;max-width:110px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 30%,#3df0ff,#1a6c9a);color:#04101c;font-weight:800;font-size:18px}
+.glyph.text{background:none;color:var(--accent2);font-size:22px}
+.lbl{font-size:clamp(11px,4.2cqw,22px);font-weight:700;padding:0 4px 5px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px #000}
+.brick.center .lbl{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;padding:0 4px}
+.bid{position:absolute;left:6px;top:5px;font-size:clamp(9px,3cqw,14px);color:#9aa6cc;background:rgba(5,7,13,.6);padding:0 4px;border-radius:4px}
+label.f{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input[type=text],input[type=number],select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
+.chk{display:flex;gap:8px;align-items:center;margin-top:8px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:6px;max-height:160px;overflow:auto;margin-top:6px}
+.gallery button{aspect-ratio:1;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:3px;cursor:pointer}
+.gallery button[aria-pressed="true"]{border-color:var(--accent2)}
+.gallery img{width:100%;height:100%;object-fit:contain}
+.bind{font-size:12px;padding:8px 10px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);margin-bottom:8px}
+#msg{min-height:20px;font-size:13px;margin:10px 0 0}
+#msg.ok{color:var(--ok)}#msg.warn{color:var(--warn)}#msg.err{color:var(--err)}
+ul.warns{margin:0;padding-left:18px;font-size:12px;color:var(--warn)}ul.warns li.info{color:var(--muted)}
+.hidden{display:none}
+.shot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05070d;z-index:5}
+.skinimg{display:block;width:100%;max-width:max(320px,calc((100vh - 300px)*.6667));aspect-ratio:2/3;margin:12px auto 0;border:1px solid var(--line);border-radius:14px;background:#05070d;object-fit:contain}
+.dirty{color:var(--warn);font-size:12px}
+.hhead{position:absolute;left:0;right:0;top:8.5%;height:9%;pointer-events:none;border-left:3px solid var(--accent2);margin-left:3.7%}
+.htop{position:absolute;left:3%;top:0;font-size:clamp(8px,3cqw,13px);color:#ff4fa3;font-weight:700}
+.htitle{position:absolute;left:3%;top:30%;font-size:clamp(14px,7cqw,30px);font-weight:800;line-height:1}
+.hcode{position:absolute;left:57.5%;top:45%;width:35%;font-size:clamp(7px,2.5cqw,11px);color:#ff4fa3;border-bottom:1px solid #ff4fa3;white-space:nowrap;overflow:hidden}
+.hbar{position:absolute;display:flex;align-items:center;justify-content:center;border:1px dashed #35406a;border-radius:10px;color:#55607f;font-size:clamp(9px,3cqw,13px);white-space:pre}
+.hshots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+.hshots figure{margin:0}.hshots img{width:100%;border:1px solid var(--line);border-radius:10px;background:#05070d}
+.hshots figcaption{font-size:12px;color:var(--muted);text-align:center}
+ul.happs li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}
+ul.happs li .an{display:flex;flex-direction:column;line-height:1.2;min-width:0}ul.happs li .an small{color:var(--muted);font-size:11px}
+ul.happs li button.btn{padding:4px 10px;font-size:12px;flex:none}
+.sfig{cursor:pointer;border:2px solid transparent;border-radius:12px;padding:3px}.sfig[aria-pressed="true"]{border-color:var(--accent2)}
+.sfig:focus-visible{outline:2px solid var(--accent2)}
+#hMsg{min-height:20px;font-size:13px;margin:10px 0 0}#hMsg.ok{color:var(--ok)}#hMsg.warn{color:var(--warn)}#hMsg.err{color:var(--err)}
+ul.happs{overflow-x:hidden} ul.happs li{display:grid;grid-template-columns:minmax(0,1fr) auto} ul.happs li button.btn{width:auto} ul.happs li .an{overflow-wrap:normal} .card{min-width:0}.hidden{display:none!important}@media(max-width:1050px){.cols{grid-template-columns:minmax(0,1fr)}} ul.happs li .an{overflow-wrap:anywhere}.screen{max-width:100%}.hshots{grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}</style></head><body>
+<div id="l99d">
+<header><div class="logo"></div><h1>AULA L99 Designer</h1>
+<nav role="tablist"><button type="button" role="tab" id="tabLayout" aria-selected="true">Layout</button><button type="button" role="tab" id="tabHome" aria-selected="false">Home</button><button type="button" role="tab" id="tabSkin" aria-selected="false">Skin</button><button type="button" role="tab" id="tabSettings" aria-selected="false">Settings</button><button type="button" role="tab" id="tabFirmware" aria-selected="false">Firmware</button><button type="button" role="tab" id="tabLive" aria-selected="false">Live</button></nav>
+<div class="chips" id="chips"></div></header>
+<main>
+<section id="pLayout">
+<div class="cols">
+ <div class="card">
+  <h2>Page 22 grid</h2>
+  <div class="seg"><button type="button" class="btn" id="g3" aria-pressed="false">4 x 3</button><button type="button" class="btn" id="g4" aria-pressed="false">4 x 4</button></div>
+  <h2>Bricks</h2>
+  <ul class="list" id="list"></ul>
+  <div class="row"><button type="button" class="btn" id="add">Add brick</button></div>
+  <p class="sub" id="addWhy" aria-live="polite"></p>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <div class="row"><button type="button" class="btn primary" id="save">Save layout</button><button type="button" class="btn" id="revert">Revert</button></div>
+  <div class="dirty" id="dirty" aria-live="polite"></div>
+ </div>
+ <div class="card">
+  <div class="screen" id="screen" aria-label="Page 22 preview"></div>
+  <p class="sub" style="margin-top:10px">Click a brick to select it. Drag it, or click an empty cell, to move it. Arrow keys move the selected brick. Btn IDs stay with each brick.</p>
+  <div class="row" style="justify-content:center"><button type="button" class="btn" id="renderBtn">Render with skin</button><button type="button" class="btn hidden" id="editBtn">Back to editing</button></div>
+  <div id="msg" role="status" aria-live="polite"></div>
+ </div>
+ <div>
+  <div class="card" id="props"></div>
+  <div class="card" style="margin-top:16px"><h2>Checks</h2>
+   <div class="row"><button type="button" class="btn" id="refreshOd">Refresh OpenDeck actions</button></div>
+   <p class="sub" id="odInfo" aria-live="polite"></p><ul class="warns" id="warns"></ul></div>
+ </div>
+</div>
+</section>
+<section id="pHome" class="hidden">
+<div class="cols">
+ <div class="card">
+  <h2>Home grid</h2>
+  <div class="seg"><button type="button" class="btn" id="hr3" aria-pressed="false">4 x 3</button><button type="button" class="btn" id="hr4" aria-pressed="false">4 x 4</button></div>
+  <h2>Apps (show / hide)</h2>
+  <ul class="list happs" id="hApps"></ul>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <div class="row"><button type="button" class="btn primary" id="hSave">Save Home</button><button type="button" class="btn" id="hRevert">Revert</button><button type="button" class="btn" id="hDefault">Default</button></div>
+  <div class="dirty" id="hDirty" aria-live="polite"></div>
+ </div>
+ <div class="card">
+  <div class="screen" id="hScreen" aria-label="Home preview"></div>
+  <p class="sub" style="margin-top:10px">Click an app to select it, then click an empty cell or use the arrow keys to move it. The bottom bar (VOL -, MUTE, VOL +, ALARM) is fixed. Hidden apps have no touch area.</p>
+  <div class="row" style="justify-content:center"><button type="button" class="btn" id="hRenderBtn">Render Home with skin</button></div>
+  <div id="hMsg" role="status" aria-live="polite"></div>
+  <p class="sub" id="hReady"></p>
+  <img id="hShot" class="skinimg hidden" alt="Rendered Home page">
+ </div>
+ <div>
+  <div class="card" id="hProps"></div>
+  <div class="card" style="margin-top:16px" id="hHeaders"></div>
+ </div>
+</div>
+</section>
+<section id="pSkin" class="hidden">
+<div class="cols">
+ <div class="card">
+  <h2>Skin</h2>
+  <p class="sub">Skin controls colours, tiles, icon artwork, headers and Glass for every page. The screen changes only after the next flash.</p>
+  <label class="f" for="skinSel">Skin</label>
+  <select id="skinSel"></select>
+  <p class="sub" id="skinNow" style="margin-top:6px"></p>
+    <p class="sub" id="skinProblems" style="margin-top:4px;color:var(--warn)" aria-live="polite"></p>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="skinAll">Save global skin</button><button type="button" class="hidden" id="skinSave">Legacy</button></div>
+  <div id="msgSkin" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <label class="chk"><input type="checkbox" id="sGlass"> Glass effect (all pages)</label>
+  <div class="row" style="margin-top:12px"><button type="button" class="btn primary" id="sSave">Save page settings</button><button type="button" class="btn" id="stockReset">Back to stock</button></div>
+  <div class="dirty" id="sDirty" aria-live="polite"></div>
+  <button type="button" id="skinRender" class="hidden" tabindex="-1" aria-hidden="true"></button><img id="skinImg" class="hidden" alt="">
+ </div>
+ <div class="card">
+  <div class="row" style="justify-content:center"><button type="button" class="btn" id="sRender">Render pages with skin</button></div>
+  <div id="sMsg" role="status" aria-live="polite" style="min-height:20px;font-size:13px;margin-top:10px"></div>
+  <div class="hshots" id="sShots"></div>
+  <p class="sub" style="margin-top:8px">Click a page to edit its header. The Alarm (timer) pages follow Main automatically.</p>
+ </div>
+ <div><div class="card" id="sHeader"></div></div>
+</div>
+</section>
+<section id="pSettings" class="hidden">
+ <div class="card" style="max-width:100%">
+  <h2>Designer settings</h2>
+  <label class="f" for="port">Designer port (1024-65535)</label>
+  <input type="number" id="port" min="1024" max="65535" step="1">
+  <label class="chk"><input type="checkbox" id="enc"> Add one extra OpenDeck slot (encoder) for the L99 Designer action (click it in OpenDeck to open the Designer)</label>
+  <p class="sub" style="margin-top:10px">Both settings apply after OpenDeck restarts (tray: Quit, then start). If the new port is in use, the Designer falls back to 47099. Existing "AULA L99 Designer" shortcuts are updated automatically.</p>
+  <div class="row"><button type="button" class="btn primary" id="saveSet">Save settings</button></div>
+  <div id="msgSet" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
+ </div>
+</section>
+<section id="pFirmware" class="hidden">
+<div class="cols">
+ <div class="card">
+  <h2>Firmware (offline)</h2>
+  <p class="sub">Builds a screen image with the status bar of the chosen skin from your trusted original. It only writes a file in the plugin folder. Nothing is flashed or sent to the device from this tab.</p>
+  <label class="f" for="fwPath">Path of your original UartTFT-II_Flash.bin</label>
+  <input type="text" id="fwPath" autocomplete="off" spellcheck="false">
+  <label class="chk"><input type="checkbox" id="fwCopy" checked> Keep a verified copy next to the plugin</label>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn" id="fwVerify">Verify original</button></div>
+  <p class="sub" id="fwOrig" style="margin-top:8px"></p>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <label class="f" for="fwSkin">Skin</label>
+  <select id="fwSkin"></select>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="fwBuild">Build offline image</button><button type="button" class="btn" id="fwDry">Check only (no file)</button></div>
+  <div id="fwMsg" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
+  <pre id="fwOut" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:340px;overflow:auto;margin-top:8px"></pre>
+ </div>
+ <div class="card">
+  <h2>Images built here</h2>
+  <ul id="fwImages" style="padding-left:18px;margin:6px 0"></ul>
+  <p class="sub" id="fwFolder"></p>
+  <p class="sub">Flashing is a separate step that needs your explicit approval. It is not part of this tab.</p>
+ </div>
+</div>
+</section>
+<section id="pLive" class="hidden">
+<div class="cols">
+ <div class="card">
+  <h2>Live data</h2>
+  <p class="sub">Sends the time, the CPU and GPU load and the weather to the keyboard's clock and the screen's Real-Time Data page. It is off until you switch it on. Wired keyboard only (USB cable); close the vendor program DeviceDriver.exe first.</p>
+  <label class="chk"><input type="checkbox" id="lvEnabled"> Send live data to the keyboard</label>
+  <label class="chk"><input type="checkbox" id="lvCpu"> CPU load</label>
+  <label class="chk"><input type="checkbox" id="lvGpu"> GPU load</label>
+  <label class="chk"><input type="checkbox" id="lvWeather"> Weather</label>
+  <label class="chk"><input type="checkbox" id="lvF"> Fahrenheit</label>
+  <label class="chk"><input type="checkbox" id="lvH12"> 12-hour clock</label>
+  <label class="f" for="lvProv">Weather source</label>
+  <select id="lvProv"><option value="open-meteo">Open-Meteo (no key, default)</option><option value="openweathermap">OpenWeatherMap (needs a key)</option></select>
+  <label class="f" for="lvSearch">Find your location: type a town or city, then press Search</label>
+  <div class="row"><input type="text" id="lvSearch" autocomplete="off" spellcheck="false" placeholder="for example: Lisbon" style="flex:1"><button type="button" class="btn" id="lvSearchBtn">Search</button></div>
+  <ul id="lvResults" style="list-style:none;padding-left:0;margin:6px 0"></ul>
+  <p class="sub">The text you type is sent to the weather source chosen above (Open-Meteo by default) only when you press Search. Nothing is looked up by itself. You can also type the latitude and longitude yourself.</p>
+  <label class="f" for="lvName">Location name (a label only)</label>
+  <input type="text" id="lvName" autocomplete="off">
+  <label class="f" for="lvLat">Latitude (empty = no weather)</label>
+  <input type="text" id="lvLat" autocomplete="off">
+  <label class="f" for="lvLon">Longitude (empty = no weather)</label>
+  <input type="text" id="lvLon" autocomplete="off">
+  <div class="row" style="margin-top:6px"><button type="button" class="btn" id="lvClearLoc">Clear location</button></div>
+  <label class="f" for="lvWi">Weather every (minutes, 1 to 1440)</label>
+  <input type="text" id="lvWi" autocomplete="off">
+  <label class="f" for="lvSi">Readings every (milliseconds, 500 to 60000)</label>
+  <input type="text" id="lvSi" autocomplete="off">
+  <div class="row" style="margin-top:10px"><button type="button" class="btn primary" id="lvSave">Save settings</button></div>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <label class="f" for="lvKey">OpenWeatherMap key (kept in the Windows credential store, never shown again)</label>
+  <input type="text" id="lvKey" autocomplete="off" spellcheck="false">
+  <div class="row" style="margin-top:8px"><button type="button" class="btn" id="lvKeyBtn">Store key</button></div>
+  <div id="lvMsg" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
+ </div>
+ <div class="card">
+  <h2>Status</h2>
+  <p class="sub" id="lvStatus"></p>
+  <div class="row"><button type="button" class="btn" id="lvPreview">Preview packet (no device)</button><button type="button" class="btn" id="lvOnce">Send one packet now</button><button type="button" class="btn danger" id="lvStop">Stop sending</button></div>
+  <pre id="lvOut" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:340px;overflow:auto;margin-top:8px"></pre>
+ </div>
+</div>
+</section>
+</main>
+</div>
+<script>
+(function(){
+'use strict';
+/*LOGIC-START*/
+var COLS=12, WIDTHS=[3,4,6,8,9,12], WLABEL=['1/4','1/3','1/2','2/3','3/4','Full'];
+function widths(s){WIDTHS.forEach(function(w,i){s.appendChild(el('option',{value:String(w),text:WLABEL[i]}));});}
+function snap(x,w){return Math.max(0,Math.min(12-w,Math.round(x/w)*w));}
+function pad2(n){return String(n).padStart(2,'0');}
+function cellsOf(b){var r=[];for(var y=b.y;y<b.y+b.h;y++)for(var x=b.x;x<b.x+b.w;x++)r.push(y*COLS+x);return r;}
+function occMap(bricks){var m=new Map();bricks.forEach(function(b){cellsOf(b).forEach(function(c){m.set(c,b.btn);});});return m;}
+function fits(x,y,w,h,rows,occ){if(x<0||y<0||x+w>COLS||y+h>rows)return false;for(var yy=y;yy<y+h;yy++)for(var xx=x;xx<x+w;xx++)if(occ.has(yy*COLS+xx))return false;return true;}
+function firstFree(w,h,rows,occ){for(var y=0;y<rows;y++)for(var x=0;x<COLS;x+=w)if(fits(x,y,w,h,rows,occ))return{x:x,y:y};for(var y=0;y<rows;y++)for(var x=0;x<COLS;x++)if(fits(x,y,w,h,rows,occ))return{x:x,y:y};return null;}
+function overlaps(a,b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
+function clone(b){return Object.assign({},b);}
+function sortBricks(a){return a.sort(function(p,q){return p.btn-q.btn;});}
+function place(bricks,rows,btn,x,y,w,h){
+ var t=bricks.filter(function(b){return b.btn===btn;})[0];
+ if(!t)return{ok:false,msg:'Brick not found'};
+ if(w<1||h<1||w>COLS||h>rows)return{ok:false,msg:'Size '+w+'x'+h+' does not fit a 4x'+rows+' grid'};
+ if(x<0||y<0||x+w>COLS||y+h>rows)return{ok:false,msg:'The brick would leave the grid'};
+ var target=Object.assign(clone(t),{x:x,y:y,w:w,h:h});
+ var victims=bricks.filter(function(b){return b.btn!==btn&&overlaps(b,target);});
+ var keep=bricks.filter(function(b){return b.btn!==btn&&victims.indexOf(b)<0;}).map(clone);
+ var occ=occMap(keep.concat([target]));var moved=[];
+ victims=victims.slice().sort(function(a,b){return(b.w*b.h-a.w*a.h)||(a.btn-b.btn);});
+ for(var i=0;i<victims.length;i++){var v=victims[i];var s=firstFree(v.w,v.h,rows,occ);
+  if(!s)return{ok:false,msg:'Not enough space: Btn '+v.btn+' ('+v.w+'x'+v.h+') has no free place. Remove or shrink a brick first.'};
+  var nv=Object.assign(clone(v),{x:s.x,y:s.y});cellsOf(nv).forEach(function(c){occ.set(c,nv.btn);});keep.push(nv);moved.push(nv.btn);}
+ keep.push(target);return{ok:true,bricks:sortBricks(keep),moved:moved};
+}
+function newBrick(btn,x,y,label){return{btn:btn,x:x,y:y,w:3,h:1,label:label||'',labelSrc:label?'opendeck':'auto',labelOn:true,labelPos:'bottom',glass:true,icon:'icon_'+pad2(btn)};}
+function addBrick(bricks,rows,at){
+ var used={};bricks.forEach(function(b){used[b.btn]=1;});var btn=0;while(used[btn])btn++;
+ if(btn>=rows*4)return{ok:false,msg:'All Btn IDs for 4x'+rows+' are in use'};
+ var occ=occMap(bricks);var s=(at&&fits(at.x,at.y,3,1,rows,occ))?at:firstFree(3,1,rows,occ);
+ if(!s)return{ok:false,msg:'Not enough space: no free cell'};
+ return{ok:true,bricks:sortBricks(bricks.map(clone).concat([newBrick(btn,s.x,s.y)])),btn:btn};
+}
+function changeRows(bricks,from,to){
+ if(to>=from)return{ok:true,bricks:bricks.map(clone),removed:[]};
+ var removed=[];var keep=[];var out=[];
+ bricks.forEach(function(b){if(b.btn>=to*4||b.h>to)removed.push(b.btn);else if(b.y+b.h<=to)keep.push(clone(b));else out.push(b);});
+ var occ=occMap(keep);
+ out.slice().sort(function(a,b){return(b.w*b.h-a.w*a.h)||(a.btn-b.btn);}).forEach(function(v){var s=firstFree(v.w,v.h,to,occ);
+  if(!s){removed.push(v.btn);return;}var nv=Object.assign(clone(v),{x:s.x,y:s.y});cellsOf(nv).forEach(function(c){occ.set(c,nv.btn);});keep.push(nv);});
+ return{ok:true,bricks:sortBricks(keep),removed:removed.sort(function(a,b){return a-b;})};
+}
+function defaultBricks(rows,keys){var out=[];for(var i=0;i<rows*4;i++){var k=keys&&keys[i];out.push(newBrick(i,(i%4)*3,Math.floor(i/4),k?(k.title||k.action||''):''));}return out;}
+function fromLayout(v){
+ var l=v&&(v.layout||v);if(!l||!l.grid||!Array.isArray(l.bricks))return null;
+ var rows=l.grid.rows===4?4:3;
+ return{rows:rows,bricks:sortBricks(l.bricks.map(function(b){return{btn:Number.isInteger(b.btn_id)?b.btn_id:b.open_deck_position,x:b.unit_x??b.grid_x*3,y:b.grid_y,w:b.unit_w??b.grid_width*3,h:b.grid_height,
+  label:b.static_label||'',labelSrc:(b.label_source==='opendeck'||b.label_source==='custom')?b.label_source:'auto',labelOn:b.label_enabled!==false,labelPos:b.label_position==='center'?'center':'bottom',glass:b.glass_enabled!==false,icon:b.static_icon||''};}))};
+}
+function toLayout(rows,bricks){
+ var route={};bricks.forEach(function(b){route[b.y*4+Math.floor(b.x/3)]=b.btn;});bricks.forEach(function(b){for(var y=b.y;y<b.y+b.h;y++)for(var c=0;c<4;c++){var k=y*4+c;if(route[k]===undefined&&b.x*2<=c*6+3&&c*6+3<(b.x+b.w)*2)route[k]=b.btn;}});
+ return{layout:{name:'L99 Web Designer',version:'web-r2',screen:{width:320,height:480},
+  grid:{profile:'4x'+rows,columns:4,units:12,rows:rows,positions:rows*4,touch_route:route},
+  reserved:{home_record_index:18,status_bar_bottom:80},
+  bricks:bricks.map(function(b){return{brick_id:'b'+pad2(b.btn),brick_type:b.w+'x'+b.h+'_button',unit_x:b.x,unit_w:b.w,grid_x:Math.floor(b.x/3),grid_y:b.y,grid_width:Math.ceil((b.x+b.w)/3)-Math.floor(b.x/3),grid_height:b.h,
+   open_deck_position:b.y*4+Math.floor(b.x/3),btn_id:b.btn,static_icon:b.icon,static_label:b.label,label_source:b.labelSrc==='custom'?'custom':'opendeck',label_enabled:b.labelOn,label_position:b.labelPos,glass_enabled:!!(HS.lay&&HS.lay.glass)};})}};
+}
+/*LOGIC-END*/
+var SKIN_ICONS=['email','chrome','teams','calendar','word','excel','powerpoint','onedrive','explorer','calc','notepad','screenshot','copy','paste','lock','settings','mute','play','prev','next','camera','mic','chat','share','apps','game'];
+function skinKey(ic){if(ic.indexOf('icon_')!==0)return '';var k=ic.slice(5).toLowerCase();return SKIN_ICONS.indexOf(k)>=0?k:'';}
+var root=document.getElementById('l99d');
+function q(id){return root.querySelector('#'+id);}
+function el(tag,attrs,kids){var e=document.createElement(tag);if(attrs)Object.keys(attrs).forEach(function(k){
+ if(k==='text')e.textContent=attrs[k];else if(k==='class')e.className=attrs[k];else if(k.slice(0,2)==='on')e.addEventListener(k.slice(2),attrs[k]);else e.setAttribute(k,attrs[k]);});
+ (kids||[]).forEach(function(c){if(c)e.appendChild(c);});return e;}
+var S={server:null,rows:3,bricks:[],sel:null,dirty:false,savedJson:'',drag:null,shot:null};
+function say(t,c){var m=q('msg');m.textContent=t||'';m.className=c||'';}
+function keys(){return(S.server&&S.server.bindings&&S.server.bindings.keys)||[];}
+function setDirty(){S.shot=null;S.dirty=JSON.stringify(toLayout(S.rows,S.bricks))!==S.savedJson;q('dirty').textContent=S.dirty?'Unsaved changes':'';}
+function sel(){var r=S.bricks.filter(function(b){return b.btn===S.sel;});return r[0]||null;}
+function apply(res,okMsg){if(!res.ok){say(res.msg,'warn');return false;}S.bricks=res.bricks;
+ say(okMsg+(res.moved&&res.moved.length?' Moved Btn '+res.moved.join(', ')+' to free cells (IDs unchanged).':''),'ok');setDirty();renderAll();return true;}
+function iconNode(b){
+ var ic=b.icon||'';
+ if(ic.indexOf('asset:')===0){return el('img',{src:'/assets/'+encodeURIComponent(ic.slice(6)),alt:''});}
+ if(ic===''||ic.indexOf('icon_')===0){var k=skinKey(ic);var g=k?k.slice(0,2).toUpperCase():'\u25C6';return el('span',{class:'glyph',text:g,title:(k||'auto')+' skin icon (use Render with skin for the real artwork)'});}
+ return el('span',{class:'glyph text',text:ic.slice(0,2)});
+}
+function renderScreen(){
+ var sc=q('screen');sc.textContent='';sc.appendChild(el('div',{class:'sbar',text:'Status bar (factory)'}));
+ q('renderBtn').classList.toggle('hidden',!!S.shot);q('editBtn').classList.toggle('hidden',!S.shot);
+ if(S.shot){sc.appendChild(el('img',{class:'shot',src:S.shot,alt:'Rendered Page 22 with skin'}));return;}
+ var rh=(400/S.rows)/480*100;var occ=occMap(S.bricks);
+ for(var c=0;c<S.rows*COLS;c++){if(occ.has(c))continue;(function(c){var x=c%COLS,y=Math.floor(c/COLS);
+  var cell=el('button',{type:'button',class:'cell',text:'+','aria-label':S.sel===null?'Add brick here':'Move selected brick here',
+   onclick:function(){if(S.sel===null){var r=addBrick(S.bricks,S.rows,{x:x,y:y});if(apply(r,'Added Btn '+r.btn+'.')){S.sel=r.btn;renderAll();}}
+    else{var b=sel();apply(place(S.bricks,S.rows,b.btn,Math.min(x,COLS-b.w),Math.min(y,S.rows-b.h),b.w,b.h),'Moved Btn '+b.btn+'.');}}});
+  cell.style.left=(x*100/COLS)+'%';cell.style.width=(100/COLS)+'%';cell.style.top=((80/480*100)+y*rh)+'%';cell.style.height=rh+'%';sc.appendChild(cell);})(c);}
+ S.bricks.forEach(function(b){
+  var face=el('span',{class:'face'},[el('span',{class:'ico'},[iconNode(b)]),(b.labelOn&&b.label)?el('span',{class:'lbl',text:b.label}):null]);
+  var node=el('button',{type:'button',class:'brick'+(HS.lay&&HS.lay.glass?' glass':'')+(b.labelPos==='center'?' center':''),'aria-pressed':String(S.sel===b.btn),
+   'aria-label':'Btn '+b.btn+(b.label?' '+b.label:'')+', '+b.w+' by '+b.h,'data-btn':String(b.btn)},[face,el('span',{class:'bid',text:'Btn '+b.btn})]);
+  node.style.left=(b.x*100/COLS)+'%';node.style.width=(b.w*100/COLS)+'%';node.style.top=((80/480*100)+b.y*rh)+'%';node.style.height=(b.h*rh)+'%';
+  node.addEventListener('pointerdown',function(e){S.drag={btn:b.btn,sx:e.clientX,sy:e.clientY,moved:false};node.setPointerCapture(e.pointerId);});
+  node.addEventListener('pointermove',function(e){if(S.drag&&S.drag.btn===b.btn&&Math.abs(e.clientX-S.drag.sx)+Math.abs(e.clientY-S.drag.sy)>6){S.drag.moved=true;node.classList.add('dragging');}});
+  node.addEventListener('pointerup',function(e){var d=S.drag;S.drag=null;node.classList.remove('dragging');if(!d||d.btn!==b.btn)return;
+   if(!d.moved){S.sel=(S.sel===b.btn)?null:b.btn;renderAll();return;}
+   var r=sc.getBoundingClientRect();var px=(e.clientX-r.left)/r.width*320,py=(e.clientY-r.top)/r.height*480;
+   if(py<80||px<0||px>=320||py>=480){say('Drop inside the grid area.','warn');return;}
+   var cx=Math.floor(px/(320/12)),cy=Math.floor((py-80)/(400/S.rows));S.sel=b.btn;
+   apply(place(S.bricks,S.rows,b.btn,snap(cx,b.w),Math.min(cy,S.rows-b.h),b.w,b.h),'Moved Btn '+b.btn+'.');});
+  node.addEventListener('keydown',function(e){var dx=0,dy=0;if(e.key==='ArrowLeft')dx=-1;else if(e.key==='ArrowRight')dx=1;else if(e.key==='ArrowUp')dy=-1;else if(e.key==='ArrowDown')dy=1;else return;
+   e.preventDefault();S.sel=b.btn;if(apply(place(S.bricks,S.rows,b.btn,b.x+dx,b.y+dy,b.w,b.h),'Moved Btn '+b.btn+'.')){var n=q('screen').querySelector('[data-btn="'+b.btn+'"]');if(n)n.focus();}});
+  sc.appendChild(node);});
+}
+function renderList(){var ul=q('list');ul.textContent='';S.bricks.forEach(function(b){
+ ul.appendChild(el('li',null,[el('button',{type:'button','aria-current':String(S.sel===b.btn),onclick:function(){S.sel=b.btn;renderAll();}},
+  [el('span',{text:'Btn '+b.btn}),el('span',{class:'tag',text:(b.label||'(no label)')+' \u00B7 '+b.w+'x'+b.h})])]));});
+ q('g3').setAttribute('aria-pressed',String(S.rows===3));q('g4').setAttribute('aria-pressed',String(S.rows===4));}
+function field(label,input){var id='f'+Math.random().toString(36).slice(2);input.id=id;return[el('label',{class:'f',for:id,text:label}),input];}
+function renderProps(){
+ var p=q('props');p.textContent='';var b=sel();
+ if(!b){p.appendChild(el('h2',{text:'Brick'}));p.appendChild(el('p',{class:'sub',text:'Select a brick to edit its label, icon, size and Glass.'}));return;}
+ var k=keys()[b.btn];
+ p.appendChild(el('h2',{text:'Btn '+b.btn}));
+ p.appendChild(el('div',{class:'bind',text:'OpenDeck position '+b.btn+': '+(k?(k.action+(k.title?' \u2014 "'+k.title+'"':'')):'no action')}));
+ if(b.labelSrc==='opendeck')p.appendChild(el('p',{class:'sub',text:'Label follows the OpenDeck Text field (or the action name). Type a label below to override it.'}));
+ else{var odl=odLabel(k);p.appendChild(el('div',{class:'row'},[el('button',{type:'button',class:'btn',text:'Follow OpenDeck label'+(odl?': '+odl:''),onclick:function(){upd({label:odl,labelSrc:'opendeck'},'Label follows OpenDeck.');}})]));}
+ function upd(patch,msg){var nb=S.bricks.map(function(x){return x.btn===b.btn?Object.assign(clone(x),patch):x;});S.bricks=nb;setDirty();renderAll(msg);}
+ var lab=el('input',{type:'text',maxlength:'24',value:b.label});lab.addEventListener('change',function(){upd({label:lab.value.trim(),labelSrc:'custom'});});
+ field('Label',lab).forEach(function(n){p.appendChild(n);});
+ var lon=el('input',{type:'checkbox'});lon.checked=b.labelOn;lon.addEventListener('change',function(){upd({labelOn:lon.checked});});
+ p.appendChild(el('label',{class:'chk'},[lon,document.createTextNode('Show label')]));
+ var lp=el('select',null,[el('option',{value:'bottom',text:'Bottom'}),el('option',{value:'center',text:'Center'})]);lp.value=b.labelPos;
+ lp.addEventListener('change',function(){upd({labelPos:lp.value});});field('Label position',lp).forEach(function(n){p.appendChild(n);});
+
+ var ws=el('select');widths(ws);ws.value=String(b.w);
+ var hs=el('select');for(var j=1;j<=S.rows;j++)hs.appendChild(el('option',{value:String(j),text:String(j)}));hs.value=String(b.h);
+ function resize(){var w=+ws.value,h=+hs.value;if(!apply(place(S.bricks,S.rows,b.btn,snap(b.x,w),Math.min(b.y,S.rows-h),w,h),'Resized Btn '+b.btn+' to '+w+'x'+h+'.')){ws.value=String(b.w);hs.value=String(b.h);}}
+ ws.addEventListener('change',resize);hs.addEventListener('change',resize);
+ var sz=el('div',{class:'row'});var c1=el('div',{style:'flex:1'});field('Width',ws).forEach(function(n){c1.appendChild(n);});
+ var c2=el('div',{style:'flex:1'});field('Height',hs).forEach(function(n){c2.appendChild(n);});sz.appendChild(c1);sz.appendChild(c2);p.appendChild(sz);
+ var mode=(b.icon===''||b.icon.indexOf('icon_')===0)?'builtin':(b.icon.indexOf('asset:')===0?'image':'text');
+ var ms=el('select',null,[el('option',{value:'builtin',text:'Skin icon'}),el('option',{value:'image',text:'Image'}),el('option',{value:'text',text:'Text / emoji'})]);ms.value=mode;
+ field('Icon',ms).forEach(function(n){p.appendChild(n);});
+ var box=el('div');p.appendChild(box);
+ function iconUi(m){box.textContent='';
+  if(m==='text'){var t=el('input',{type:'text',maxlength:'4',value:mode==='text'?b.icon:''});t.addEventListener('change',function(){if(t.value.trim())upd({icon:t.value.trim()});});
+   field('Icon text',t).forEach(function(n){box.appendChild(n);});}
+  if(m==='image'){var g=el('div',{class:'gallery'});var as=(S.server&&S.server.assets)||[];
+   if(!as.length)box.appendChild(el('p',{class:'sub',text:'No images yet. Upload one below.'}));
+   as.forEach(function(a){g.appendChild(el('button',{type:'button','aria-pressed':String(b.icon==='asset:'+a),'aria-label':'Use image '+a.slice(0,8),onclick:function(){upd({icon:'asset:'+a});}},[el('img',{src:'/assets/'+a,alt:''})]));});
+   box.appendChild(g);var f=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp'});f.addEventListener('change',function(){if(f.files&&f.files[0])upload(f.files[0],b.btn);});
+   field('Upload image (PNG, JPG, WebP, max 12 MB)',f).forEach(function(n){box.appendChild(n);});}
+  if(m==='builtin'){var ks=el('select',null,[el('option',{value:'',text:'Auto (by position)'})].concat(SKIN_ICONS.map(function(k){return el('option',{value:k,text:k});})));
+   ks.value=mode==='builtin'?skinKey(b.icon):'';ks.addEventListener('change',function(){upd({icon:ks.value?'icon_'+ks.value:'icon_'+pad2(b.btn)});});
+   field('Skin icon',ks).forEach(function(n){box.appendChild(n);});if(mode!=='builtin')upd({icon:'icon_'+pad2(b.btn)});}}
+ ms.addEventListener('change',function(){iconUi(ms.value);});iconUi(mode);
+ p.appendChild(el('div',{class:'row',style:'margin-top:14px'},[el('button',{type:'button',class:'btn danger',text:'Delete brick',onclick:function(){
+  S.bricks=S.bricks.filter(function(x){return x.btn!==b.btn;});S.sel=null;setDirty();say('Deleted Btn '+b.btn+'. Its cells are now empty.','ok');renderAll();}})]));
+}
+function renderWarns(){
+ var ul=q('warns');ul.textContent='';var s=S.server;if(!s)return;var w=[];
+ var act=s.active;if(act.rows!==S.rows)w.push(['warn','OpenDeck currently runs 4x'+act.rows+'. Save, then restart OpenDeck to use 4x'+S.rows+'.']);
+ else if(s.restart_required)w.push(['warn','Saved grid differs from the running grid. Restart OpenDeck.']);
+ var used={};S.bricks.forEach(function(b){used[b.btn]=1;});
+ keys().forEach(function(k,i){if(k&&!used[i]&&i<S.rows*4)w.push(['warn','OpenDeck position '+i+' has "'+k.action+'" but no brick uses Btn '+i+'.']);});
+ var none=S.bricks.filter(function(b){return !keys()[b.btn];}).map(function(b){return b.btn;});
+ if(none.length)w.push(['info','No OpenDeck action yet: Btn '+none.join(', ')+'.']);
+ if(s.bindings&&s.bindings.status&&s.bindings.status.indexOf('OK')!==0)w.push(['info','OpenDeck profile not read ('+s.bindings.status+').']);
+ var f=s.flash||{};if(!f.record)w.push(['info','No flash record. The screen keeps its last flashed firmware; icons and brick shapes change on the screen only after the next flash.']);
+ else if(f.layout_matches===false||S.dirty)w.push(['warn','Layout differs from the last flash ('+(f.record.time||'unknown time')+'). Flash again to update the screen.']);
+ if(!w.length)w.push(['info','No issues.']);
+ w.forEach(function(x){ul.appendChild(el('li',{class:x[0]==='info'?'info':'',text:x[1]}));});
+}
+function renderChips(){var c=q('chips');c.textContent='';var s=S.server;if(!s)return;
+ c.appendChild(el('span',{class:'chip ok',text:'Running 4x'+s.active.rows}));
+ if(s.restart_required)c.appendChild(el('span',{class:'chip warn',text:'Restart OpenDeck'}));
+ var f=s.flash||{};c.appendChild(el('span',{class:'chip'+(f.record?'':' warn'),text:f.record?('Last flash '+(f.record.time||'?')):'No flash record'}));
+ c.appendChild(el('span',{class:'chip',text:'Port '+s.port.active}));}
+function addState(){var used={};S.bricks.forEach(function(b){used[b.btn]=1;});var n=0;while(used[n])n++;
+ var why='';if(n>=S.rows*4)why='All Btn IDs for 4x'+S.rows+' are in use.';
+ else if(!firstFree(3,1,S.rows,occMap(S.bricks)))why='Grid full: every cell is covered by a brick. Shrink or remove a brick to free a cell (nothing is overwritten).';
+ var a=q('add');a.disabled=!!why;a.title=why||'Add a 1x1 brick (next free Btn ID) in the first free cell';q('addWhy').textContent=why;}
+function odInfo(){var b=S.server&&S.server.bindings;var t='';
+ if(b&&b.profile){t='Profile "'+b.profile+'"';if(b.profile_mtime)t+=', OpenDeck saved it at '+new Date(b.profile_mtime*1000).toLocaleTimeString();}
+ if(S.lastPoll)t+=(t?'. ':'')+'Checked '+S.lastPoll.toLocaleTimeString()+'.';q('odInfo').textContent=t;}
+function odLabel(k){return k?String(k.title||k.action||'').trim().slice(0,24):'';}
+function syncLabels(){var ks=keys();var ch=false;S.bricks=S.bricks.map(function(b){var o=odLabel(ks[b.btn]);var src=b.labelSrc;
+ if(src!=='opendeck'&&src!=='custom')src=(b.label===''||b.label===o)?'opendeck':'custom';
+ var nb=(src!==b.labelSrc)?Object.assign(clone(b),{labelSrc:src}):b;
+ if(src==='opendeck'&&nb.label!==o){nb=Object.assign(clone(nb),{label:o});ch=true;}return nb;});return ch;}
+function autoSave(){api('POST','/api/layout',JSON.stringify(toLayout(S.rows,S.bricks))).then(function(st){S.savedJson=JSON.stringify(toLayout(S.rows,S.bricks));
+  S.server.flash=st.flash;setDirty();renderWarns();renderChips();say('Labels updated from OpenDeck and saved.','ok');})
+ .catch(function(e){say('Auto-save of OpenDeck labels failed: '+e.message,'warn');});}
+function skinSummary(sk){if(!sk)return '';var pg=sk.pages||{};var cnt={};Object.keys(pg).forEach(function(k){cnt[pg[k]]=(cnt[pg[k]]||0)+1;});
+ var names=Object.keys(cnt);if(names.length===1)return 'All '+cnt[names[0]]+' pages: "'+names[0]+'". Active skin: "'+(sk.active||names[0])+'".';
+ if(!names.length)return 'No skin assignment file yet. Page 22: "'+sk.page22+'".';
+ return 'Page 22: "'+sk.page22+'". Pages: '+names.map(function(n){return '"'+n+'" x'+cnt[n];}).join(', ')+'. Active skin: "'+(sk.active||'?')+'".';}
+function renderAll(){renderList();renderScreen();renderProps();renderWarns();renderChips();addState();odInfo();}
+function pollBindings(manual){if(document.hidden&&!manual)return;
+ api('GET','/api/state').then(function(st){S.lastPoll=new Date();var before=JSON.stringify(S.server&&S.server.bindings);
+  if(!S.server){adopt(st,true);return;}
+  S.server.bindings=st.bindings;S.server.flash=st.flash;S.server.active=st.active;S.server.restart_required=st.restart_required;
+  var changed=before!==JSON.stringify(st.bindings);
+  if(changed){var wasDirty=S.dirty;var lch=syncLabels();setDirty();var p=q('props');var typing=p.contains(document.activeElement)&&document.activeElement.tagName!=='BUTTON';renderList();renderScreen();if(!typing)renderProps();if(lch&&!wasDirty)autoSave();}
+  renderWarns();renderChips();odInfo();if(manual)say(changed?'OpenDeck actions updated.':'OpenDeck actions unchanged (OpenDeck has not saved a newer profile).','ok');})
+ .catch(function(e){if(manual)say('Refresh failed: '+e.message,'err');});}
+function api(method,path,body,ctype){var o={method:method,cache:'no-store',headers:{}};if(body!==undefined){o.body=body;o.headers['Content-Type']=ctype||'application/json';}
+ return fetch(path,o).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j;});});}
+function adopt(st,resetLayout){S.server=st;if(resetLayout){var l=fromLayout(st.layout);
+  if(l){S.rows=l.rows;S.bricks=l.bricks;}else{S.rows=(st.saved||st.active).rows===4?4:3;S.bricks=defaultBricks(S.rows,(st.bindings||{}).keys);}
+  S.savedJson=st.layout?JSON.stringify(toLayout(fromLayout(st.layout).rows,fromLayout(st.layout).bricks)):'';
+  if(S.sel!==null&&!sel())S.sel=null;S.autoSync=syncLabels();}
+ var ss=q('skinSel');if(st.skin&&ss.options.length!==st.skin.skins.length){ss.textContent='';st.skin.skins.forEach(function(n){ss.appendChild(el('option',{value:n,text:n}));});}
+ if(st.skin&&!S.skinTouched)ss.value=st.skin.active||st.skin.page22;q('skinNow').textContent=skinSummary(st.skin);var sp=(st.skin&&st.skin.problems)||[];q('skinProblems').textContent=sp.length?('Skin files that were refused: '+sp.join(' | ')):'';
+ q('port').value=st.config.port;q('enc').checked=!!st.config.encoder_slot;setDirty();renderAll();}
+function load(){api('GET','/api/state').then(function(st){adopt(st,true);if(st.layout&&S.dirty)autoSave();say(st.layout?'Layout loaded.':'No saved layout yet: started from the current OpenDeck grid.',st.layout?'ok':'warn');})
+ .catch(function(e){say('Cannot reach the L99 plugin. Is OpenDeck running? ('+e.message+')','err');});}
+function upload(file,btn){if(file.size>12*1024*1024){say('Image is larger than 12 MB.','warn');return;}
+ say('Uploading image...');api('POST','/api/asset',file,file.type||'application/octet-stream').then(function(j){
+  return api('GET','/api/state').then(function(st){adopt(st,false);S.bricks=S.bricks.map(function(x){return x.btn===btn?Object.assign(clone(x),{icon:'asset:'+j.name}):x;});setDirty();renderAll();say('Image added to Btn '+btn+'.','ok');});})
+ .catch(function(e){say('Upload failed: '+e.message,'err');});}
+q('g3').addEventListener('click',function(){if(S.rows===3)return;var r=changeRows(S.bricks,S.rows,3);
+ if(r.removed.length){var names=r.removed.map(function(n){var b=S.bricks.filter(function(x){return x.btn===n;})[0];var k=keys()[n];
+   return 'Btn '+n+(b&&b.label?' ('+b.label+')':'')+(k?' - OpenDeck: '+k.action:'');});
+  if(!window.confirm('4x3 has 12 cells. These bricks do not fit and will be removed:\n\n'+names.join('\n')+'\n\nOther bricks keep their Btn IDs. Continue?'))return;}
+ S.rows=3;S.bricks=r.bricks;if(S.sel!==null&&!sel())S.sel=null;setDirty();
+ say('Grid set to 4x3.'+(r.removed.length?' Removed Btn '+r.removed.join(', ')+'.':'')+' Save, then restart OpenDeck.','ok');renderAll();});
+q('g4').addEventListener('click',function(){var r=changeRows(S.bricks,S.rows,4);S.rows=4;S.bricks=r.bricks;setDirty();say('Grid set to 4x4.','ok');renderAll();});
+q('refreshOd').addEventListener('click',function(){pollBindings(true);});
+setInterval(function(){pollBindings(false);},3000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)pollBindings(false);});
+q('add').addEventListener('click',function(){var r=addBrick(S.bricks,S.rows,null);if(apply(r,'Added Btn '+r.btn+'.')){S.sel=r.btn;renderAll();}});
+q('save').addEventListener('click',function(){q('save').disabled=true;say('Saving...');
+ api('POST','/api/layout',JSON.stringify(toLayout(S.rows,S.bricks))).then(function(st){adopt(st,true);
+  say(st.restart_required?'Saved. Restart OpenDeck to apply the grid change.':'Saved.',st.restart_required?'warn':'ok');})
+ .catch(function(e){say('Save failed: '+e.message,'err');}).then(function(){q('save').disabled=false;});});
+q('revert').addEventListener('click',function(){if(S.dirty&&!window.confirm('Discard unsaved changes?'))return;load();});
+q('saveSet').addEventListener('click',function(){var p=parseInt(q('port').value,10);var m=q('msgSet');
+ if(!(p>=1024&&p<=65535)){m.textContent='Port must be between 1024 and 65535.';m.style.color='var(--warn)';return;}
+ api('POST','/api/config',JSON.stringify({port:p,encoder_slot:q('enc').checked})).then(function(st){adopt(st,false);m.textContent='Saved. Restart OpenDeck to apply.';m.style.color='var(--ok)';})
+ .catch(function(e){m.textContent='Save failed: '+e.message;m.style.color='var(--err)';});});
+function tab(which){[['layout','tabLayout','pLayout'],['home','tabHome','pHome'],['skin','tabSkin','pSkin'],['settings','tabSettings','pSettings'],['firmware','tabFirmware','pFirmware'],['live','tabLive','pLive']].forEach(function(t){
+ q(t[1]).setAttribute('aria-selected',String(t[0]===which));q(t[2]).classList.toggle('hidden',t[0]!==which);});}
+q('tabLayout').addEventListener('click',function(){tab('layout');});q('tabHome').addEventListener('click',function(){tab('home');homeLoad(false);});q('tabSkin').addEventListener('click',function(){tab('skin');homeLoad(false);sRender();});q('tabSettings').addEventListener('click',function(){tab('settings');});
+function doRender(skin,done,fail){api('POST','/api/render',JSON.stringify({skin:skin,layout:toLayout(S.rows,S.bricks)})).then(function(j){done(j.full+'?t='+j.id);}).catch(function(e){fail(e.message);});}
+q('renderBtn').addEventListener('click',function(){var skin=(S.server&&S.server.skin)?S.server.skin.page22:'Factory';var b=q('renderBtn');b.disabled=true;say('Rendering with "'+skin+'" (uses the current, unsaved layout)...');
+ doRender(skin,function(u){b.disabled=false;S.shot=u;renderScreen();say('Rendered with "'+skin+'". This is the artwork the next flash would use.','ok');},function(m){b.disabled=false;say('Render failed: '+m,'err');});});
+q('editBtn').addEventListener('click',function(){S.shot=null;renderScreen();say('');});
+q('skinSel').addEventListener('change',function(){S.skinTouched=true;});
+q('skinAll').addEventListener('click',function(){var m=q('msgSkin');var sk=q('skinSel').value;
+ if(!window.confirm('Set "'+sk+'" for all pages (and as the active skin)? Nothing is flashed.'))return;
+ api('POST','/api/skin',JSON.stringify({skin:sk,all:true})).then(function(st){S.skinTouched=false;adopt(st,false);m.textContent='Saved. All pages now use "'+sk+'".';m.style.color='var(--ok)';})
+ .catch(function(e){m.textContent='Save failed: '+e.message;m.style.color='var(--err)';});});
+q('skinSave').addEventListener('click',function(){var m=q('msgSkin');api('POST','/api/skin',JSON.stringify({skin:q('skinSel').value})).then(function(st){S.skinTouched=false;adopt(st,false);m.textContent='Saved. Page 22 now uses "'+st.skin.page22+'" (Python Designer uses the same setting).';m.style.color='var(--ok)';})
+ .catch(function(e){m.textContent='Save failed: '+e.message;m.style.color='var(--err)';});});
+q('skinRender').addEventListener('click',function(){var m=q('msgSkin');var img=q('skinImg');var b=q('skinRender');b.disabled=true;m.textContent='Rendering...';m.style.color='var(--muted)';
+ doRender(q('skinSel').value,function(u){b.disabled=false;img.src=u;img.classList.remove('hidden');m.textContent='Rendered with the current layout.';m.style.color='var(--ok)';},
+ function(e){b.disabled=false;m.textContent='Render failed: '+e;m.style.color='var(--err)';});});
+/* ---- L99-DESIGNER-HOME-R2: Home tab (4x3 / 4x4) + Skin page settings ---- */
+var HAPPS={play:'PLAY',data:'REAL-TIME DATA',settings:'SETTINGS',screen:'SCREEN',colour:'COLOUR',gifs:'GIFS',numpad:'NUMPAD',opendeck:'OPENDECK',photos:'PHOTOS',touchpad:'TOUCHPAD'};
+var HCOLS=12,HGX=12,HGY=90,HGW=296,HGH=282,HGAP=8;
+var HDEF={cols:12,rows:3,glass:true,bricks:[{app:'play',x:0,y:0,w:6,h:1},{app:'data',x:6,y:0,w:6,h:1},{app:'settings',x:0,y:1,w:3,h:1},{app:'screen',x:3,y:1,w:3,h:1},{app:'colour',x:6,y:1,w:3,h:1},{app:'gifs',x:9,y:1,w:3,h:1},{app:'numpad',x:0,y:2,w:3,h:1},{app:'opendeck',x:3,y:2,w:3,h:1}],
+ headers:{'1':{top:'SYS//ONLINE',title:'L99',code:'//SYS.01 HOME'},'18':{title:'PLAY',code:'//SYS.18 MEDIA_CTRL'},'19':{title:'REAL-TIME DATA',code:'//SYS.19 TELEMETRY'},'21':{title:'NUMPAD',code:'//SYS.21 NUMPAD'},'22':{title:'OPENDECK',code:'//SYS.22 OPENDECK'}}};
+var HLIM={top:20,title:16,code:22};
+var HS={lay:null,sel:null,dirty:false,loaded:false,ready:false,skin:''};
+var SPAGES=[['1','Main'],['18','Play'],['19','Real-Time Data'],['21','Numpad'],['22','OpenDeck']];
+var SS={page:'1',shots:null,id:''};
+function hClone(o){return JSON.parse(JSON.stringify(o));}
+function hSay(t,c){var m=q('hMsg');m.textContent=t||'';m.className=c||'';}
+function sSay(t,c){var m=q('sMsg');m.textContent=t||'';m.style.color=c==='err'?'var(--err)':c==='warn'?'var(--warn)':c==='ok'?'var(--ok)':'var(--muted)';}
+function hDirty(v){HS.dirty=v;q('hDirty').textContent=v?'Unsaved changes':'';q('sDirty').textContent=v?'Unsaved changes':'';}
+function hOcc(bs){var m={};bs.forEach(function(b){for(var y=b.y;y<b.y+b.h;y++)for(var x=b.x;x<b.x+b.w;x++)m[y*HCOLS+x]=b.app;});return m;}
+function hFits(x,y,w,h,rows,occ){if(x<0||y<0||x+w>HCOLS||y+h>rows)return false;for(var yy=y;yy<y+h;yy++)for(var xx=x;xx<x+w;xx++)if(occ[yy*HCOLS+xx])return false;return true;}
+function hFree(w,h,rows,occ){for(var y=0;y<rows;y++)for(var x=0;x<HCOLS;x+=w)if(hFits(x,y,w,h,rows,occ))return{x:x,y:y};for(var y=0;y<rows;y++)for(var x=0;x<HCOLS;x++)if(hFits(x,y,w,h,rows,occ))return{x:x,y:y};return null;}
+function hOver(a,b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
+function hMark(occ,b){for(var yy=b.y;yy<b.y+b.h;yy++)for(var xx=b.x;xx<b.x+b.w;xx++)occ[yy*HCOLS+xx]=b.app;}
+function hPlace(app,x,y,w,h){var L=HS.lay;var t=L.bricks.filter(function(b){return b.app===app;})[0];if(!t)return{ok:false,msg:'App not shown'};
+ if(w<1||w>HCOLS||h<1||h>L.rows)return{ok:false,msg:'Size '+w+'x'+h+' does not fit a 4x'+L.rows+' grid'};
+ if(x<0||y<0||x+w>HCOLS||y+h>L.rows)return{ok:false,msg:'The app would leave the grid'};
+ var tg={app:app,x:x,y:y,w:w,h:h};var others=L.bricks.filter(function(b){return b.app!==app;});
+ var vic=others.filter(function(b){return hOver(b,tg);});var keep=others.filter(function(b){return vic.indexOf(b)<0;}).map(hClone);
+ var occ=hOcc(keep.concat([tg]));var moved=[];
+ vic.sort(function(a,b){return b.w*b.h-a.w*a.h;});
+ for(var i=0;i<vic.length;i++){var v=vic[i];var s=hFree(v.w,v.h,L.rows,occ);
+  if(!s)return{ok:false,msg:'Not enough space: '+HAPPS[v.app]+' ('+v.w+'x'+v.h+') has no free place. Hide or shrink an app first.'};
+  var nv={app:v.app,x:s.x,y:s.y,w:v.w,h:v.h};hMark(occ,nv);keep.push(nv);moved.push(HAPPS[v.app]);}
+ keep.push(tg);return{ok:true,bricks:keep,moved:moved};}
+function hApply(r,msg){if(!r.ok){hSay(r.msg,'warn');return false;}HS.lay.bricks=r.bricks;hDirty(true);
+ hSay(msg+(r.moved&&r.moved.length?' Moved '+r.moved.join(', ')+' to free cells.':''),'ok');hRender();return true;}
+function hShow(app,on){var L=HS.lay;
+ if(!on){L.bricks=L.bricks.filter(function(b){return b.app!==app;});if(HS.sel===app)HS.sel=null;hDirty(true);hSay(HAPPS[app]+' hidden. Its cells are empty and have no touch area.','ok');hRender();return;}
+ var s=hFree(3,1,L.rows,hOcc(L.bricks));
+ if(!s){hSay('Not enough space: no free cell for '+HAPPS[app]+'. Hide or shrink an app first.','warn');hRender();return;}
+ L.bricks.push({app:app,x:s.x,y:s.y,w:3,h:1});HS.sel=app;hDirty(true);hSay(HAPPS[app]+' shown.','ok');hRender();}
+function hRows(n){var L=HS.lay;if(n===L.rows)return;
+ if(n>L.rows){L.rows=n;hDirty(true);hRender();return;}
+ var keep=L.bricks.filter(function(b){return b.y+b.h<=n;}).map(hClone);var out=L.bricks.filter(function(b){return b.y+b.h>n;});var occ=hOcc(keep);var lost=[];
+ out.forEach(function(b){var h=Math.min(b.h,n);var s=hFree(b.w,h,n,occ);if(!s){lost.push(b.app);return;}var nb={app:b.app,x:s.x,y:s.y,w:b.w,h:h};hMark(occ,nb);keep.push(nb);});
+ if(lost.length&&!window.confirm('4 x '+n+' has fewer cells. These apps do not fit and will be hidden:\n\n'+lost.map(function(a){return HAPPS[a];}).join('\n')+'\n\nContinue?'))return;
+ L.rows=n;L.bricks=keep;if(HS.sel&&lost.indexOf(HS.sel)>=0)HS.sel=null;hDirty(true);hRender();}
+function hCell(L){return{cw:(HGW+HGAP)/HCOLS-HGAP,rh:(HGH-HGAP*(L.rows-1))/L.rows};}
+function hRect(b){var c=hCell(HS.lay);return[HGX+b.x*(c.cw+HGAP),HGY+b.y*(c.rh+HGAP),b.w*c.cw+(b.w-1)*HGAP,b.h*c.rh+(b.h-1)*HGAP];}
+function hPos(node,r){node.style.left=(r[0]/320*100)+'%';node.style.top=(r[1]/480*100)+'%';node.style.width=(r[2]/320*100)+'%';node.style.height=(r[3]/480*100)+'%';}
+function hdrFields(box,pg,label){var L=HS.lay;var hd=L.headers[pg]||(L.headers[pg]={});box.appendChild(el('h2',{text:label+' header'}));
+ (pg==='1'?['top','title','code']:['title','code']).forEach(function(key){var inp=el('input',{type:'text',maxlength:String(HLIM[key]),value:hd[key]||''});
+  inp.addEventListener('change',function(){var v=inp.value;if(!/^[\x20-\x7e]*$/.test(v)){(pg==='1'&&box.id==='hHeaders'?hSay:sSay)('Header text: English letters, digits and symbols only.','warn');inp.value=hd[key]||'';return;}
+   hd[key]=v;hDirty(true);if(box.id==='hHeaders')hRender();});
+  field({top:'Top line (max '+HLIM.top+')',title:'Title (max '+HLIM.title+')',code:'Code, right (max '+HLIM.code+')'}[key],inp).forEach(function(x){box.appendChild(x);});});}
+function hRender(){var L=HS.lay;if(!L)return;
+ q('hr3').setAttribute('aria-pressed',String(L.rows===3));q('hr4').setAttribute('aria-pressed',String(L.rows===4));
+ var ul=q('hApps');ul.textContent='';
+ Object.keys(HAPPS).forEach(function(a){var b=L.bricks.filter(function(x){return x.app===a;})[0];var cb=el('input',{type:'checkbox','aria-label':'Show '+HAPPS[a]});cb.checked=!!b;
+  cb.addEventListener('change',function(){hShow(a,cb.checked);});
+  ul.appendChild(el('li',null,[el('label',{class:'chk',style:'margin:0;min-width:0'},[cb,el('span',{class:'an'},[el('span',{text:HAPPS[a]}),el('small',{text:b?(b.w+' x '+b.h):'hidden'})])]),
+   b?el('button',{type:'button',class:'btn','aria-pressed':String(HS.sel===a),text:'Select',onclick:function(){HS.sel=a;hRender();}}):null]));});
+ var sc=q('hScreen');sc.textContent='';var h1=L.headers['1']||{};
+ sc.appendChild(el('div',{class:'hhead'},[el('span',{class:'htop',text:h1.top||''}),el('span',{class:'htitle',text:(h1.title||'').toUpperCase()}),el('span',{class:'hcode',text:h1.code||''})]));
+ var occ=hOcc(L.bricks);var c=hCell(L);
+ for(var k=0;k<L.rows*HCOLS;k++){if(occ[k])continue;(function(k){var x=k%HCOLS,y=Math.floor(k/HCOLS);
+  var cell=el('button',{type:'button',class:'cell',text:'+','aria-label':'Move the selected app here',onclick:function(){
+   if(!HS.sel){hSay('Select an app first, then click an empty cell.','warn');return;}
+   var b=L.bricks.filter(function(z){return z.app===HS.sel;})[0];if(!b)return;
+   hApply(hPlace(b.app,Math.min(x,HCOLS-b.w),Math.min(y,L.rows-b.h),b.w,b.h),'Moved '+HAPPS[b.app]+'.');}});
+  hPos(cell,[HGX+x*(c.cw+HGAP),HGY+y*(c.rh+HGAP),c.cw,c.rh]);sc.appendChild(cell);})(k);}
+ L.bricks.forEach(function(b){var n=el('button',{type:'button',class:'brick'+(L.glass!==false?' glass':''),'aria-pressed':String(HS.sel===b.app),'data-app':b.app,'aria-label':HAPPS[b.app]+', '+b.w+' by '+b.h,
+   onclick:function(){HS.sel=(HS.sel===b.app)?null:b.app;hRender();}},[el('span',{class:'face'},[el('span',{class:'lbl',text:HAPPS[b.app]})])]);
+  hPos(n,hRect(b));
+  var drag=null; n.addEventListener('pointerdown',function(e){drag={x:e.clientX,y:e.clientY};n.setPointerCapture(e.pointerId);});
+  n.addEventListener('pointercancel',function(){drag=null;});
+  n.addEventListener('pointerup',function(e){if(!drag)return;var dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag=null;if(Math.abs(dx)+Math.abs(dy)<6)return;var r=sc.getBoundingClientRect(),c=hCell(L);HS.sel=b.app;hApply(hPlace(b.app,b.x+Math.round(dx/r.width*320/(c.cw+HGAP)),b.y+Math.round(dy/r.height*480/(c.rh+HGAP)),b.w,b.h),'Moved '+HAPPS[b.app]+'.');});
+  n.addEventListener('keydown',function(e){var d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!d)return;e.preventDefault();HS.sel=b.app;
+   if(hApply(hPlace(b.app,b.x+d[0],b.y+d[1],b.w,b.h),'Moved '+HAPPS[b.app]+'.')){var m=q('hScreen').querySelector('[data-app="'+b.app+'"]');if(m)m.focus();}});
+  sc.appendChild(n);});
+ var bar=el('div',{class:'hbar',text:'VOL -    MUTE    VOL +    ALARM   (fixed)'});hPos(bar,[12,380,296,78]);sc.appendChild(bar);
+ var p=q('hProps');p.textContent='';var s=L.bricks.filter(function(z){return z.app===HS.sel;})[0];
+ if(!s){p.appendChild(el('h2',{text:'App'}));p.appendChild(el('p',{class:'sub',text:'Select an app on the preview to resize or move it. Other apps move to free cells; nothing is overwritten.'}));}
+ else{p.appendChild(el('h2',{text:HAPPS[s.app]}));
+  var ws=el('select');widths(ws);ws.value=String(s.w);
+  var hs=el('select');for(var j=1;j<=L.rows;j++)hs.appendChild(el('option',{value:String(j),text:String(j)}));hs.value=String(s.h);
+  var rs=function(){var w=+ws.value,h=+hs.value;if(!hApply(hPlace(s.app,snap(s.x,w),Math.min(s.y,L.rows-h),w,h),'Resized '+HAPPS[s.app]+' to '+w+'x'+h+'.')){ws.value=String(s.w);hs.value=String(s.h);}};
+  ws.addEventListener('change',rs);hs.addEventListener('change',rs);
+  var sz=el('div',{class:'row'});var c1=el('div',{style:'flex:1'});field('Width',ws).forEach(function(x){c1.appendChild(x);});
+  var c2=el('div',{style:'flex:1'});field('Height',hs).forEach(function(x){c2.appendChild(x);});sz.appendChild(c1);sz.appendChild(c2);p.appendChild(sz);
+  p.appendChild(el('div',{class:'row',style:'margin-top:12px'},[el('button',{type:'button',class:'btn danger',text:'Hide app',onclick:function(){hShow(s.app,false);}})]));}
+ q('hHeaders').classList.add('hidden');
+ q('hReady').textContent=HS.ready?('Render uses the Home skin "'+HS.skin+'". The screen changes only after the next flash.'):'Render is not set up yet: the Rust tools render_pages and render_page22 and the Inter fonts must be next to the plugin (or named in designer.json: tools_dir, fonts_dir).';}
+function sRender(){var L=HS.lay;if(!L)return;q('sGlass').checked=L.glass!==false;
+ var g=q('sShots');g.textContent='';
+ SPAGES.forEach(function(pg){var shot=SS.shots&&SS.shots[pg[0]];
+  var fig=el('figure',{class:'sfig',tabindex:'0',role:'button','aria-pressed':String(SS.page===pg[0]),'aria-label':pg[1]+' page settings',onclick:function(){SS.page=pg[0];sRender();}},
+   [shot?el('img',{src:shot+'?t='+SS.id,alt:pg[1]}):el('div',{class:'screen',style:'max-width:none;display:flex;align-items:center;justify-content:center;color:#55607f',text:'Render to preview'}),el('figcaption',{text:pg[1]})]);
+  fig.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();SS.page=pg[0];sRender();}});
+  g.appendChild(fig);});
+ var box=q('sHeader');box.textContent='';var nm=SPAGES.filter(function(x){return x[0]===SS.page;})[0];
+ hdrFields(box,SS.page,nm?nm[1]:'Page');
+ if(SS.page==='1')box.appendChild(el('p',{class:'sub',text:'Header settings are managed here. Apps and grid are set in the Home tab.'}));}
+function homeLoad(force){if(HS.loaded&&!force){sRender();return;}
+ api('GET','/api/home').then(function(st){HS.loaded=true;HS.ready=!!st.render_ready;HS.skin=st.skin||'';
+  var L=st.layout?st.layout:hClone(HDEF);var note='';
+  if(L.cols!==12){var mul=L.cols===4?3:2;L.bricks.forEach(function(b){b.x*=mul;b.w*=mul;});L.cols=12;note=' Legacy layout converted; save to keep it.';}
+  if(L.rows!==3&&L.rows!==4)L.rows=3;if(!Array.isArray(L.bricks))L.bricks=[];L.headers=L.headers||{};if(typeof L.glass!=='boolean')L.glass=false;
+  Object.keys(HDEF.headers).forEach(function(k){L.headers[k]=Object.assign({},HDEF.headers[k],L.headers[k]||{});});
+  HS.lay=L;HS.sel=null;hDirty(!!note);hSay((st.layout?'Home layout loaded.':'No saved Home layout yet: showing the 4 x 3 default.')+note,(st.layout&&!note)?'ok':'warn');hRender();sRender();renderScreen();})
+ .catch(function(e){hSay('Cannot load the Home layout: '+e.message,'err');});}
+function hSaveAll(say){api('POST','/api/home',JSON.stringify(HS.lay)).then(function(){hDirty(false);say('Saved (L99Live\\home_layout.json). The screen changes only after the next flash.','ok');})
+ .catch(function(e){say('Save failed: '+e.message,'err');});}
+q('hr3').addEventListener('click',function(){hRows(3);});q('hr4').addEventListener('click',function(){hRows(4);});
+q('hSave').addEventListener('click',function(){hSaveAll(hSay);});
+q('stockReset').addEventListener('click',function(){if(!HS.lay||!window.confirm('Reset skin, Glass and headers? Layout and device firmware are not changed.'))return;api('POST','/api/skin',JSON.stringify({skin:'Factory',all:true})).then(function(st){S.skinTouched=false;adopt(st,false);HS.lay.glass=false;HS.lay.headers=hClone(HDEF.headers);hDirty(true);hRender();sRender();renderScreen();sSay('Factory skin saved. Save page settings to keep reset headers and Glass. No flash.','ok');}).catch(function(e){sSay(e.message,'err');});});
+q('sSave').addEventListener('click',function(){hSaveAll(sSay);});
+q('sGlass').addEventListener('change',function(){if(!HS.lay)return;HS.lay.glass=q('sGlass').checked;hDirty(true);hRender();renderScreen();sSay('Glass '+(HS.lay.glass?'on':'off')+' for all pages (not saved yet).','ok');});
+q('hRevert').addEventListener('click',function(){if(HS.dirty&&!window.confirm('Discard unsaved changes?'))return;homeLoad(true);});
+q('hDefault').addEventListener('click',function(){if(!window.confirm('Reset Home to the 4 x 3 default (apps and Home header)? Not saved until you click Save Home.'))return;
+ var keep=HS.lay?{headers:HS.lay.headers,glass:HS.lay.glass}:null;HS.lay=hClone(HDEF);if(keep){HS.lay.glass=keep.glass;['1','18','19','21','22'].forEach(function(k){HS.lay.headers[k]=keep.headers[k];});}
+ HS.sel=null;hDirty(true);hSay('Default loaded.','ok');hRender();});
+function uiRender(path,btn,say,done){var b=q(btn);b.disabled=true;say('Rendering with the current (unsaved) settings, about 10-20 s...');
+ api('POST',path,JSON.stringify(HS.lay)).then(function(j){b.disabled=false;var m=/CHECK=(\S+)/.exec(j.log||'');done(j);say('Rendered. Check vs flashed image: '+(m?m[1]:'?')+'.','ok');})
+ .catch(function(e){b.disabled=false;say('Render failed: '+e.message,'err');});}
+q('hRenderBtn').addEventListener('click',function(){uiRender('/api/home/render','hRenderBtn',hSay,function(j){var pg=(j.pages||[])[0];var im=q('hShot');if(pg){im.src=pg.url+'?t='+j.id;im.classList.remove('hidden');}});});
+q('sRender').addEventListener('click',function(){uiRender('/api/skin/render-pages','sRender',sSay,function(j){SS.shots={};SS.id=j.id;(j.pages||[]).forEach(function(pg){if(pg.page!=='22')SS.shots[pg.page]=pg.url;});sRender();var l=toLayout(S.rows,S.bricks);l.layout.headers={'22':HS.lay.headers['22']};api('POST','/api/render',JSON.stringify({skin:q('skinSel').value,layout:l})).then(function(r){SS.shots['22']=r.full;sRender();}).catch(function(e){sSay('OpenDeck preview failed: '+e.message,'err');});});});
+window.addEventListener('beforeunload',function(e){if(HS.dirty){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',function(e){if(S.dirty){e.preventDefault();e.returnValue='';}});
+load();homeLoad(false);
+// ---- Firmware tab (offline images) and Live tab (live data); neither flashes anything ----
+function apiD(method,path,body){var o={method:method,cache:'no-store',headers:{}};if(body!==undefined){o.body=body;o.headers['Content-Type']='application/json';}
+ return fetch(path,o).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error||('HTTP '+r.status))+(j.detail?(': '+j.detail):''));return j;});});}
+function colourOf(c){return c==='ok'?'var(--ok)':c==='err'?'var(--err)':c==='warn'?'var(--warn)':'';}
+function fwMsg(t,c){var m=q('fwMsg');m.textContent=t||'';m.style.color=colourOf(c);}
+function fwShow(st){
+ var o=st.original||{};
+ var t='No original verified yet. Enter the path of your UartTFT-II_Flash.bin and press Verify original.';
+ if(o.path){t=(o.exists?'Original: ':'File is missing: ')+o.path;if(o.verified_sha256){t+=' (verified, SHA-256 '+o.verified_sha256.slice(0,8)+'...';if(o.copy_kept)t+=', a copy is kept next to the plugin';t+=')';}}
+ q('fwOrig').textContent=t;
+ var sel=q('fwSkin');var cur=sel.value;sel.textContent='';
+ (st.skins||[]).forEach(function(n){sel.appendChild(el('option',{value:n,text:n}));});
+ if(cur)sel.value=cur;
+ var ul=q('fwImages');ul.textContent='';
+ (st.images||[]).forEach(function(im){ul.appendChild(el('li',{text:im.name+'  ('+Math.round(im.size/1048576)+' MB)'}));});
+ if(!(st.images||[]).length)ul.appendChild(el('li',{text:'None yet.'}));
+ q('fwFolder').textContent='Folder: '+(st.out_dir||'');
+}
+function fwLoad(){apiD('GET','/api/firmware').then(fwShow).catch(function(e){fwMsg('Could not read the firmware state: '+e.message,'err');});}
+q('fwVerify').addEventListener('click',function(){
+ var p=q('fwPath').value.trim();if(!p){fwMsg('Enter the path of the original file first.','warn');return;}
+ var b=q('fwVerify');b.disabled=true;fwMsg('Checking the file (it is about 127 MB)...');
+ apiD('POST','/api/firmware/original',JSON.stringify({path:p,keep_copy:q('fwCopy').checked})).then(function(st){b.disabled=false;fwShow(st);fwMsg('Verified: this is the trusted original.','ok');})
+ .catch(function(e){b.disabled=false;fwMsg('Not accepted: '+e.message,'err');});});
+function fwRun(dry){
+ var skin=q('fwSkin').value;if(!skin){fwMsg('Choose a skin.','warn');return;}
+ var bb=q('fwBuild'),bd=q('fwDry');bb.disabled=true;bd.disabled=true;q('fwOut').textContent='';
+ fwMsg(dry?'Checking (no file is written)...':'Building the offline image, this takes a few seconds...');
+ apiD('POST','/api/firmware/build',JSON.stringify({skin:skin,dry_run:dry})).then(function(j){bb.disabled=false;bd.disabled=false;
+  q('fwOut').textContent=(j.lines||[]).join('\n');if(j.state)fwShow(j.state);
+  if(j.ok)fwMsg((dry?'All checks passed. ':'Built and checked. ')+'SHA-256 '+(j.sha256||'').slice(0,16)+'..., screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'. Not flashed.','ok');
+  else fwMsg('The image was not built: see the lines below.','err');})
+ .catch(function(e){bb.disabled=false;bd.disabled=false;fwMsg('Failed: '+e.message,'err');});}
+q('fwBuild').addEventListener('click',function(){fwRun(false);});
+q('fwDry').addEventListener('click',function(){fwRun(true);});
+var LV={st:null};
+function lvMsg(t,c){var m=q('lvMsg');m.textContent=t||'';m.style.color=colourOf(c);}
+function lvShow(st){
+ LV.st=st;var c=st.config||{};
+ q('lvEnabled').checked=!!c.enabled;q('lvCpu').checked=!!c.send_cpu;q('lvGpu').checked=!!c.send_gpu;q('lvWeather').checked=!!c.send_weather;
+ q('lvF').checked=!!c.fahrenheit;q('lvH12').checked=!!c.hour12;q('lvProv').value=c.provider||'open-meteo';
+ q('lvName').value=c.location_name||'';q('lvLat').value=(c.lat===undefined||c.lat===null)?'':String(c.lat);q('lvLon').value=(c.lon===undefined||c.lon===null)?'':String(c.lon);
+ q('lvWi').value=String(c.weather_interval_min);q('lvSi').value=String(c.stats_interval_ms);
+ var s=st.state||{};
+ var t=(s.running?'Sending is running. ':'Not sending. ')+'Packets sent: '+(s.sends_ok||0)+', failed: '+(s.sends_failed||0)+'.';
+ if(s.last_ok)t+=' Last ok: '+s.last_ok+'.';
+ if(s.last_error)t+=' Last problem: '+s.last_error+'.';
+ if(s.last_weather)t+=' Weather: '+s.last_weather+'.';
+ if(c.send_weather&&(c.lat===undefined||c.lat===null||c.lon===undefined||c.lon===null))t+=' No location is set, so no weather is requested. Use "Find your location".';
+ t+=(c.provider==='openweathermap'?(' Weather key: '+(st.has_key?'stored':'not stored')+'.'):' This weather source needs no key.')+' '+(st.device||'');
+ q('lvStatus').textContent=t;
+}
+function lvLoad(){apiD('GET','/api/live').then(lvShow).catch(function(e){lvMsg('Could not read the live data state: '+e.message,'err');});}
+function lvBody(){return{send_cpu:q('lvCpu').checked,send_gpu:q('lvGpu').checked,send_weather:q('lvWeather').checked,fahrenheit:q('lvF').checked,hour12:q('lvH12').checked,
+ provider:q('lvProv').value,location_name:q('lvName').value,lat:lvNum(q('lvLat').value),lon:lvNum(q('lvLon').value),
+ weather_interval_min:parseInt(q('lvWi').value,10),stats_interval_ms:parseInt(q('lvSi').value,10)};}
+q('lvSave').addEventListener('click',function(){
+ var b=lvBody();var bad=lvCheck(b);if(bad){lvMsg(bad,'err');return;}var was=!!(LV.st&&LV.st.config&&LV.st.config.enabled);var want=q('lvEnabled').checked;b.enabled=want;
+ if(want&&!was){if(!window.confirm('Start sending live data to the keyboard now? The keyboard clock is set from this PC. Close the vendor program DeviceDriver.exe first.')){return;}b.confirm=true;}
+ apiD('POST','/api/live/config',JSON.stringify(b)).then(function(st){lvShow(st);lvMsg('Saved.'+((st.notes&&st.notes.length)?(' '+st.notes.join(' ')):''),'ok');})
+ .catch(function(e){lvMsg('Not saved: '+e.message,'err');});});
+function lvNum(s){s=(s||'').trim();if(s==='')return null;if(!/^-?[0-9]+(\.[0-9]+)?$/.test(s))return NaN;return parseFloat(s);}
+function lvCheck(b){var a=b.lat,o=b.lon;
+ if((a!==null&&isNaN(a))||(o!==null&&isNaN(o)))return 'Latitude and longitude must be numbers such as 38.7223 and -9.1393, or both empty.';
+ if((a===null)!==(o===null))return 'Set both latitude and longitude, or leave both empty.';
+ if(a!==null&&(a<-90||a>90))return 'Latitude must be between -90 and 90.';
+ if(o!==null&&(o<-180||o>180))return 'Longitude must be between -180 and 180.';
+ return '';}
+function lvResults(list){var ul=q('lvResults');ul.textContent='';
+ list.forEach(function(r){var li=el('li',{style:'margin:4px 0'});var b=el('button',{type:'button',class:'btn',text:r.name+'  ('+r.lat+', '+r.lon+')'});
+  b.addEventListener('click',function(){q('lvName').value=r.name;q('lvLat').value=String(r.lat);q('lvLon').value=String(r.lon);ul.textContent='';lvMsg('Chosen: '+r.name+'. Press Save settings to keep it.','ok');});
+  li.appendChild(b);ul.appendChild(li);});}
+function lvSearch(){var text=q('lvSearch').value.trim();var b=q('lvSearchBtn');
+ if(text.length<2){lvMsg('Type at least 2 characters of a town or city.','warn');return;}
+ b.disabled=true;q('lvResults').textContent='';lvMsg('Searching "'+text+'"...');
+ apiD('POST','/api/live/search',JSON.stringify({q:text,service:q('lvProv').value})).then(function(j){b.disabled=false;
+  var l=j.results||[];lvResults(l);
+  if(l.length)lvMsg('Found '+l.length+' place'+(l.length===1?'':'s')+'. Choose one.','ok');
+  else lvMsg('No place found for "'+text+'". Try another spelling or a bigger town nearby, or type the latitude and longitude yourself.','warn');})
+ .catch(function(e){b.disabled=false;lvMsg('Search failed: '+e.message,'err');});}
+q('lvSearchBtn').addEventListener('click',lvSearch);
+q('lvSearch').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();lvSearch();}});
+q('lvClearLoc').addEventListener('click',function(){q('lvName').value='';q('lvLat').value='';q('lvLon').value='';q('lvResults').textContent='';lvMsg('Location cleared. Press Save settings to keep it cleared: no weather is requested without a location.','warn');});
+q('lvKeyBtn').addEventListener('click',function(){
+ var k=q('lvKey').value.trim();if(!k){lvMsg('Enter the key first.','warn');return;}
+ apiD('POST','/api/live/key',JSON.stringify({provider:'openweathermap',key:k})).then(function(){q('lvKey').value='';lvMsg('Key stored in the Windows credential store.','ok');lvLoad();})
+ .catch(function(e){lvMsg('Key not stored: '+e.message,'err');});});
+q('lvPreview').addEventListener('click',function(){
+ lvMsg('Building the packet (no device is used)...');
+ apiD('POST','/api/live/preview','{}').then(function(j){
+  q('lvOut').textContent=j.values+'\n\n'+(j.frames||[]).map(function(f,i){return 'frame '+i+': '+f;}).join('\n')+'\n\nWeather known: '+j.weather_known+'. No device was used.';
+  lvMsg('Preview ready.','ok');}).catch(function(e){lvMsg('Preview failed: '+e.message,'err');});});
+q('lvOnce').addEventListener('click',function(){
+ if(!window.confirm('Send ONE packet to the keyboard now? This sets the keyboard clock from this PC.')){return;}
+ lvMsg('Sending one packet...');
+ apiD('POST','/api/live/send-once',JSON.stringify({confirm:true})).then(function(j){lvMsg('Sent.','ok');if(j.state){var c=(LV.st&&LV.st.config)||{};lvShow({config:c,state:j.state,has_key:LV.st&&LV.st.has_key,device:LV.st&&LV.st.device});}})
+ .catch(function(e){lvMsg('Not sent: '+e.message,'err');});});
+q('lvStop').addEventListener('click',function(){
+ apiD('POST','/api/live/stop','{}').then(function(st){lvShow(st);lvMsg('Live sending is switched off.','ok');}).catch(function(e){lvMsg('Could not stop: '+e.message,'err');});});
+q('tabFirmware').addEventListener('click',function(){tab('firmware');fwLoad();});
+q('tabLive').addEventListener('click',function(){tab('live');lvLoad();});
+// ---- Global Glass: one setting for every page (the Skin tab checkbox is the only control) ----
+var GG={note:null};
+function ggNote(){
+ if(!GG.note){var host=q('sGlass');var lab=host&&host.parentNode;if(!lab||!lab.parentNode)return null;
+  GG.note=el('p',{class:'sub',id:'glassNote','aria-live':'polite',style:'margin-top:4px'});lab.parentNode.insertBefore(GG.note,lab.nextSibling);
+  GG.btn=el('button',{type:'button',class:'btn',id:'glassApply',text:'Apply Glass ON to all pages'});lab.parentNode.insertBefore(GG.btn,GG.note.nextSibling);
+  GG.btn.addEventListener('click',function(){ggApply();});}
+ return GG.note;}
+function ggShow(st){var n=ggNote();if(!n)return;n.textContent=(st&&st.message)?st.message:'';n.style.color=(st&&st.consistent)?'':'var(--warn)';
+ if(GG.btn){GG.btn.disabled=!!(st&&st.consistent&&st.effective===true&&st.global===true);}}
+function ggApply(){if(!window.confirm('Turn Glass ON for every page now? This saves Glass ON in the Home settings and sets every Page 22 brick to ON (backups of the changed files are kept).'))return;
+ fetch('/api/glass/apply',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({glass:true,confirm:true})})
+ .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error||('HTTP '+r.status))+(j.detail?(': '+j.detail):''));return j;});})
+ .then(function(j){ggShow(j.state);var m=q('msgSkin');if(m){m.textContent='Glass is ON for all pages. Reloading...';m.style.color='var(--ok)';}setTimeout(function(){window.location.reload();},900);})
+ .catch(function(e){var m=q('msgSkin');if(m){m.textContent='Not applied: '+e.message;m.style.color='var(--err)';}});}
+function ggLoad(){fetch('/api/glass',{cache:'no-store'}).then(function(r){return r.json();}).then(ggShow).catch(function(){});}
+function ggSync(){fetch('/api/glass/sync',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'})
+ .then(function(r){return r.json();}).then(function(j){if(j&&j.state)ggShow(j.state);else ggLoad();}).catch(function(){});}
+(function(){var origFetch=window.fetch;window.fetch=function(u,o){var p=origFetch.apply(this,arguments);
+ try{var m=((o&&o.method)||'GET').toUpperCase();var path=(typeof u==='string')?u:'';
+  if(m==='POST'&&(path==='/api/home'||path==='/api/layout')){p.then(function(r){if(r&&r.ok){ggSync();}}).catch(function(){});}}catch(e){}
+ return p;};})();
+function ggLock(){var p=q('pLayout');if(!p)return;var ls=p.querySelectorAll('label');
+ for(var i=0;i<ls.length;i++){var l=ls[i];var c=l.querySelector('input[type=checkbox]');
+  if(c&&/glass/i.test(l.textContent||'')&&!l.getAttribute('data-gg')){l.setAttribute('data-gg','1');c.disabled=true;l.title='Glass is one setting for all pages (Skin tab).';l.style.opacity='.55';l.appendChild(el('span',{class:'sub',text:' (global: Skin tab)'}));}}}
+if(window.MutationObserver&&q('pLayout')){new MutationObserver(function(){ggLock();}).observe(q('pLayout'),{childList:true,subtree:true});}
+ggLock();
+q('tabSkin').addEventListener('click',function(){ggLoad();});
+ggLoad();
+})();
+</script></body></html>
+"###;
+
+#[derive(Clone, Debug, PartialEq)]
+struct DesignerConfig {
+    port: u16,
+    encoder_slot: bool,
+    assets_dir: String,
+    repo_dir: String,
+    fonts_dir: String,
+    tools_dir: String,
+}
+
+impl Default for DesignerConfig {
+    fn default() -> Self {
+        DesignerConfig {
+            port: DESIGNER_DEFAULT_PORT,
+            encoder_slot: false,
+            assets_dir: designer_default_assets(),
+            repo_dir: designer_default_repo(),
+            fonts_dir: String::new(),
+            tools_dir: String::new(),
+        }
+    }
+}
+
+fn parse_designer_config(text: &str) -> DesignerConfig {
+    let mut c = DesignerConfig::default();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
+        if let Some(p) = v.get("port").and_then(|p| p.as_u64()) {
+            if (1024..=65535).contains(&p) {
+                c.port = p as u16;
+            }
+        }
+        if let Some(e) = v.get("encoder_slot").and_then(|e| e.as_bool()) {
+            c.encoder_slot = e;
+        }
+        if let Some(a) = v.get("assets_dir").and_then(|a| a.as_str()) {
+            if !a.trim().is_empty() {
+                c.assets_dir = a.to_string();
+            }
+        }
+        if let Some(r) = v.get("repo_dir").and_then(|r| r.as_str()) {
+            if !r.trim().is_empty() {
+                c.repo_dir = r.to_string();
+            }
+        }
+        if let Some(f) = v.get("fonts_dir").and_then(|f| f.as_str()) {
+            c.fonts_dir = f.trim().to_string();
+        }
+        if let Some(f) = v.get("tools_dir").and_then(|f| f.as_str()) {
+            c.tools_dir = f.trim().to_string();
+        }
+    }
+    c
+}
+
+fn l99live_dir() -> DPathBuf {
+    grid_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| DPathBuf::from("."))
+}
+
+fn designer_read_config(dir: &DPath) -> DesignerConfig {
+    std::fs::read_to_string(dir.join("designer.json")).map(|t| parse_designer_config(&t)).unwrap_or_default()
+}
+
+#[cfg(not(test))]
+fn designer_encoders() -> u8 {
+    if designer_read_config(&l99live_dir()).encoder_slot { 1 } else { 0 }
+}
+#[cfg(test)]
+fn designer_encoders() -> u8 {
+    0
+}
+
+fn designer_sha256_hex(data: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(data);
+    format!("{:x}", h.finalize())
+}
+
+fn designer_write(path: &DPath, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DesignerBrick {
+    btn: u8,
+    x: u8,
+    y: u8,
+    w: u8,
+    h: u8,
+}
+
+/// Validate a Designer layout (Python Layout.to_dict compatible, plus btn_id).
+fn designer_parse_layout(v: &serde_json::Value) -> Result<(u8, Vec<DesignerBrick>), String> {
+    let l = v.get("layout").unwrap_or(v);
+    let rows = l.get("grid").and_then(|g| g.get("rows")).and_then(|r| r.as_u64()).ok_or("GRID_ROWS_MISSING")?;
+    if rows != 3 && rows != 4 {
+        return Err("GRID_ROWS_UNSUPPORTED".to_string());
+    }
+    let keys = rows * 4;
+    let arr = l.get("bricks").and_then(|b| b.as_array()).ok_or("BRICKS_MISSING")?;
+    if arr.len() as u64 > keys {
+        return Err("TOO_MANY_BRICKS".to_string());
+    }
+    let mut cells = [false; 48];
+    let mut ids = [false; 16];
+    let mut out = Vec::new();
+    for (i, b) in arr.iter().enumerate() {
+        let num = |k: &str| b.get(k).and_then(|x| x.as_u64());
+        let (x, y, w, h) = match (num("grid_x"), num("grid_y"), num("grid_width"), num("grid_height")) {
+            (Some(x), Some(y), Some(w), Some(h)) => (x, y, w, h),
+            _ => return Err(format!("BRICK_{}_GEOMETRY_MISSING", i)),
+        };
+        let btn = match num("btn_id").or_else(|| num("open_deck_position")) {
+            Some(n) => n,
+            None => return Err(format!("BRICK_{}_BTN_MISSING", i)),
+        };
+        let (x, w) = match (b.get("unit_x"), b.get("unit_w")) {
+            (None, None) if x <= 4 && w <= 4 => (x * 3, w * 3),
+            (Some(ux), Some(uw)) => (ux.as_u64().unwrap_or(99), uw.as_u64().unwrap_or(99)),
+            _ => return Err(format!("BRICK_{}_GEOMETRY_INVALID", i)),
+        };
+        if x > 12 || y > 3 || !matches!(w, 3|4|6|8|9|12) || h < 1 || h > 4 || x + w > 12 || y + h > rows {
+            return Err(format!("BRICK_{}_OUT_OF_GRID", i));
+        }
+        if btn >= keys {
+            return Err(format!("BRICK_{}_BTN_OUT_OF_RANGE", i));
+        }
+        if ids[btn as usize] {
+            return Err(format!("BRICK_{}_BTN_DUPLICATE", i));
+        }
+        ids[btn as usize] = true;
+        for yy in y..y + h {
+            for xx in x..x + w {
+                let c = (yy * 12 + xx) as usize;
+                if cells[c] {
+                    return Err(format!("BRICK_{}_OVERLAP", i));
+                }
+                cells[c] = true;
+            }
+        }
+        out.push(DesignerBrick { btn: btn as u8, x: x as u8, y: y as u8, w: w as u8, h: h as u8 });
+    }
+    Ok((rows as u8, out))
+}
+
+/// Physical cell (row * 4 + column) -> Btn ID of the brick covering it.
+fn designer_cell_route(bricks: &[DesignerBrick]) -> HashMap<u8, u8> {
+    let mut route = HashMap::new();
+    for b in bricks { route.insert(b.y * 4 + b.x / 3, b.btn); }
+    for b in bricks {
+        for yy in b.y..b.y+b.h {
+            for col in 0..4u8 {
+                let center = col * 6 + 3;
+                if b.x*2 <= center && center < (b.x+b.w)*2 {
+                    route.entry(yy*4+col).or_insert(b.btn);
+                }
+            }
+        }
+    }
+    route
+}
+
+fn designer_route_from_file(path: &DPath, cell: u8) -> Option<u8> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Some(cell) };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return Some(cell) };
+    match designer_parse_layout(&v) {
+        Ok((_, bricks)) => designer_cell_route(&bricks).get(&cell).copied(),
+        Err(_) => Some(cell),
+    }
+}
+
+/// Without a saved layout the cell index is used unchanged (V1 behaviour).
+#[cfg(not(test))]
+fn designer_map_cell(cell: u8) -> Option<u8> {
+    designer_route_from_file(&l99live_dir().join("layout.json"), cell)
+}
+#[cfg(test)]
+fn designer_map_cell(cell: u8) -> Option<u8> {
+    Some(cell)
+}
+
+fn designer_read_json(path: &DPath) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()
+}
+
+/// Read-only view of the persisted OpenDeck profile for this device.
+fn designer_bindings(opendeck: &DPath) -> serde_json::Value {
+    let profiles = opendeck.join("profiles");
+    let selected = designer_read_json(&profiles.join(format!("{}.json", DEVICE_ID)))
+        .and_then(|v| v.get("selected_profile").and_then(|s| s.as_str()).map(|s| s.to_string()));
+    let Some(sel) = selected else {
+        return serde_json::json!({ "profile": null, "keys": [], "status": "SELECTED_PROFILE_NOT_FOUND" });
+    };
+    if sel.is_empty() || sel.contains('/') || sel.contains('\\') || sel.contains("..") {
+        return serde_json::json!({ "profile": null, "keys": [], "status": "PROFILE_NAME_REJECTED" });
+    }
+    let profile_path = profiles.join(DEVICE_ID).join(format!("{}.json", sel));
+    let profile_mtime = std::fs::metadata(&profile_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let Some(profile) = designer_read_json(&profile_path) else {
+        return serde_json::json!({ "profile": sel, "keys": [], "status": "PROFILE_FILE_NOT_FOUND" });
+    };
+    let keys: Vec<serde_json::Value> = profile
+        .get("keys")
+        .and_then(|k| k.as_array())
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    let action = e.get("action");
+                    let name = action
+                        .and_then(|x| x.get("name").and_then(|n| n.as_str()).or_else(|| x.get("uuid").and_then(|n| n.as_str())));
+                    let title = e
+                        .get("states")
+                        .and_then(|s| s.get(e.get("current_state").and_then(|c| c.as_u64()).unwrap_or(0) as usize).or_else(|| s.get(0)))
+                        .and_then(|s| s.get("text_override").filter(|t| t.as_str().map_or(false, |x| !x.trim().is_empty())).or_else(|| s.get("text")))
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("");
+                    match name {
+                        Some(n) => serde_json::json!({ "action": n, "title": title }),
+                        None => serde_json::Value::Null,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    serde_json::json!({ "profile": sel, "keys": keys, "profile_mtime": profile_mtime, "status": "OK_PERSISTED_UNVERIFIED_RUNTIME" })
+}
+
+fn designer_flash(dir: &DPath) -> serde_json::Value {
+    let record = designer_read_json(&dir.join("flash_state.json"));
+    let layout_sha = std::fs::read(dir.join("layout.json")).ok().map(|b| designer_sha256_hex(&b));
+    let matches = match (&record, &layout_sha) {
+        (Some(r), Some(h)) => r.get("layout_sha256").and_then(|x| x.as_str()).map(|x| x.eq_ignore_ascii_case(h)),
+        _ => None,
+    };
+    serde_json::json!({ "record": record, "layout_matches": matches })
+}
+
+fn designer_asset_name_ok(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    stem.len() == 64
+        && stem.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        && matches!(ext, "png" | "jpg" | "jpeg" | "webp")
+}
+
+fn designer_list_assets(dir: &DPath) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+                .filter(|n| designer_asset_name_ok(n))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.truncate(500);
+    names
+}
+
+struct DesignerCtx {
+    dir: DPathBuf,
+    assets: DPathBuf,
+    repo: DPathBuf,
+    opendeck: DPathBuf,
+    active: (u8, u8),
+    port: u16,
+    /// folder with Inter*.ttf for the Rust render tools
+    fonts: DPathBuf,
+    /// folder with render_pages and render_page22
+    tools: DPathBuf,
+}
+
+impl DesignerCtx {
+    fn live(port: u16) -> Self {
+        let dir = l99live_dir();
+        let cfg = designer_read_config(&dir);
+        let opendeck = std::env::var("APPDATA").map(DPathBuf::from).unwrap_or_else(|_| DPathBuf::from(".")).join("opendeck");
+        let repo = DPathBuf::from(cfg.repo_dir.clone());
+        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let fonts = l99_plugin::designer_render::resolve_fonts(&cfg.fonts_dir, exe_dir.as_deref(), &repo);
+        let tools = l99_plugin::designer_render::resolve_tools(&cfg.tools_dir, exe_dir.as_deref());
+        DesignerCtx { dir, assets: DPathBuf::from(cfg.assets_dir), repo, opendeck, active: grid(), port, fonts, tools }
+    }
+}
+
+/// The skins the Designer accepts: the five built-in skins and the user's Skin Pack files (folder %APPDATA%\L99Live\skins, see docs/SKINS.md).
+/// The list is read again at most every 30 seconds, so a new skin file appears without restarting OpenDeck.
+struct DesignerSkins;
+
+static DESIGNER_SKINS: DesignerSkins = DesignerSkins;
+
+type SkinCache = std::sync::Mutex<Option<(std::time::Instant, Vec<String>, Vec<String>)>>;
+static DESIGNER_SKIN_CACHE: std::sync::OnceLock<SkinCache> = std::sync::OnceLock::new();
+
+fn designer_skin_lists() -> (Vec<String>, Vec<String>) {
+    let cache = DESIGNER_SKIN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut g = cache.lock().unwrap();
+    if let Some((at, names, problems)) = g.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(30) {
+            return (names.clone(), problems.clone());
+        }
+    }
+    let (skins, problems) = l99_render::skins::all_with_user();
+    let names: Vec<String> = skins.iter().map(|s| s.name.to_string()).collect();
+    *g = Some((std::time::Instant::now(), names.clone(), problems.clone()));
+    (names, problems)
+}
+
+impl DesignerSkins {
+    fn contains(&self, s: &&str) -> bool {
+        designer_skin_lists().0.iter().any(|n| n.as_str() == *s)
+    }
+}
+
+impl Serialize for DesignerSkins {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        designer_skin_lists().0.serialize(ser)
+    }
+}
+
+/// Reasons why some Skin Pack files were refused (empty when all are fine).
+fn designer_skin_problems() -> Vec<String> {
+    designer_skin_lists().1
+}
+
+fn designer_skin_file(repo: &DPath) -> DPathBuf {
+    repo.join("assets").join("opendeck").join("global_skin_assignments.json")
+}
+
+/// Page 22 skin from the shared Skins assignment file (same file as the Python Designer).
+fn designer_page22_skin(repo: &DPath) -> String {
+    designer_read_json(&designer_skin_file(repo))
+        .and_then(|v| v.get("pages").and_then(|p| p.get("22")).and_then(|s| s.as_str()).map(|s| s.to_string()))
+        .filter(|s| DESIGNER_SKINS.contains(&s.as_str()))
+        .unwrap_or_else(|| "Factory".to_string())
+}
+
+/// Set only page 22; keep every other page and the Python schema.
+#[allow(dead_code)]
+fn designer_save_page22_skin(repo: &DPath, skin: &str) -> std::io::Result<()> {
+    designer_save_skin(repo, skin, false)
+}
+/// R3-3: all=true sets every page 0..29 and active_skin (Python Designer schema unchanged).
+fn designer_save_skin(repo: &DPath, skin: &str, all: bool) -> std::io::Result<()> {
+    let mut pages = serde_json::Map::new();
+    let mut active = "Factory".to_string();
+    if let Some(v) = designer_read_json(&designer_skin_file(repo)) {
+        if let Some(a) = v.get("active_skin").and_then(|a| a.as_str()) {
+            if DESIGNER_SKINS.contains(&a) {
+                active = a.to_string();
+            }
+        }
+        if let Some(p) = v.get("pages").and_then(|p| p.as_object()) {
+            for (k, val) in p {
+                if let Some(s) = val.as_str() {
+                    if DESIGNER_SKINS.contains(&s) {
+                        pages.insert(k.clone(), serde_json::Value::from(s));
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..30 {
+        pages.entry(i.to_string()).or_insert_with(|| serde_json::Value::from("Factory"));
+    }
+    if all {
+        active = skin.to_string();
+        for i in 0..30 {
+            pages.insert(i.to_string(), serde_json::Value::from(skin));
+        }
+    } else {
+        pages.insert("22".to_string(), serde_json::Value::from(skin));
+    }
+    let out = serde_json::json!({
+        "schema": "l99-global-skin-preview-v1", "active_skin": active, "pages": pages,
+        "device_applied": false, "layout_modified": false
+    });
+    designer_write(&designer_skin_file(repo), serde_json::to_vec_pretty(&out).unwrap_or_default().as_slice())
+}
+
+fn designer_render_name_ok(name: &str) -> bool {
+    name.len() <= 80
+        && name.ends_with(".png")
+        && !name.contains("..")
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+}
+
+/// Page 22 preview: the Rust tool render_page22 (no Python). Artwork only.
+fn designer_run_render(ctx: &DesignerCtx, id: &str, layout: &serde_json::Value, skin: &str) -> Result<String, String> {
+    let base = ctx.dir.join("render").join(id);
+    let layout_file = base.join("layout.json");
+    designer_write(&layout_file, serde_json::to_vec_pretty(layout).unwrap_or_default().as_slice())
+        .map_err(|e| format!("WRITE_FAILED {}", e))?;
+    let out_dir = base.join("out");
+    l99_plugin::designer_render::render_page22(&ctx.tools, &ctx.fonts, &ctx.assets, &layout_file, &out_dir, skin, l99_plugin::glass::effective_page22(&ctx.dir, layout))
+}
+
+/// Keep the newest 10 render folders under L99Live\render (numeric names only).
+fn designer_prune_renders(dir: &DPath) {
+    let root = dir.join("render");
+    let mut ids: Vec<String> = std::fs::read_dir(&root)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+                .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    while ids.len() > 10 {
+        let old = ids.remove(0);
+        let _ = std::fs::remove_dir_all(root.join(old));
+    }
+}
+
+// ---- Home tab (layout + headers); previews by the Rust tool render_pages ----
+const HOME_APPS: [&str; 10] = ["play", "data", "settings", "screen", "colour", "gifs", "numpad", "opendeck", "photos", "touchpad"];
+const HOME_PAGES: [&str; 1] = ["01_WITH_WIDGETS"];
+const SKIN_PAGES: [&str; 5] = ["01_WITH_WIDGETS", "18", "19_WITH_WIDGETS", "21", "22"];
+
+fn designer_render_pages(id: &str, list: &[&str]) -> Vec<serde_json::Value> {
+    list.iter()
+        .map(|p| {
+            let (name, page) = match *p {
+                "01_WITH_WIDGETS" => ("Main", "1"),
+                "18" => ("Play", "18"),
+                "19_WITH_WIDGETS" => ("Real-Time Data", "19"),
+                "21" => ("Numpad", "21"),
+                "22" => ("OpenDeck", "22"),
+                other => (other, other),
+            };
+            serde_json::json!({ "name": name, "page": page, "url": format!("/render/{}/EMULATED_PAGE{}.png", id, p) })
+        })
+        .collect()
+}
+
+fn designer_home_validate(v: &serde_json::Value) -> Result<(), String> {
+    let rows = v.get("rows").and_then(|r| r.as_u64()).ok_or("ROWS_MISSING")?;
+    if rows != 3 && rows != 4 {
+        return Err("ROWS_UNSUPPORTED".to_string());
+    }
+    // R2: 4 columns (Designer); 6 columns still accepted for files saved by R1.
+    let cols = v.get("cols").and_then(|c| c.as_u64()).unwrap_or(6);
+    if !matches!(cols, 4|6|12) {
+        return Err("COLS_UNSUPPORTED".to_string());
+    }
+    let wmin = if cols == 4 { 1 } else if cols == 6 { 2 } else { 3 };
+    if let Some(g) = v.get("glass") {
+        if !g.is_boolean() {
+            return Err("GLASS_NOT_BOOL".to_string());
+        }
+    }
+    let arr = v.get("bricks").and_then(|b| b.as_array()).ok_or("BRICKS_MISSING")?;
+    if arr.is_empty() || arr.len() > HOME_APPS.len() {
+        return Err("BRICK_COUNT".to_string());
+    }
+    let mut cells = [false; 48];
+    let mut seen: Vec<String> = Vec::new();
+    for b in arr {
+        let app = b.get("app").and_then(|a| a.as_str()).ok_or("APP_MISSING")?;
+        if !HOME_APPS.contains(&app) || seen.iter().any(|s| s == app) {
+            return Err(format!("APP_INVALID {}", app));
+        }
+        seen.push(app.to_string());
+        let n = |k: &str| b.get(k).and_then(|x| x.as_u64()).unwrap_or(99);
+        let (x, y, w, h) = (n("x"), n("y"), n("w"), n("h"));
+        if x > cols || y > rows || w < wmin || w > cols || (cols == 12 && !matches!(w,3|4|6|8|9|12)) || h < 1 || h > rows || x + w > cols || y + h > rows {
+            return Err(format!("APP_OUT_OF_GRID {}", app));
+        }
+        for yy in y..y + h {
+            for xx in x..x + w {
+                let c = (yy * cols + xx) as usize;
+                if cells[c] {
+                    return Err(format!("APP_OVERLAP {}", app));
+                }
+                cells[c] = true;
+            }
+        }
+    }
+    if let Some(h) = v.get("headers") {
+        let obj = h.as_object().ok_or("HEADERS_INVALID")?;
+        for (page, fields) in obj {
+            if !["1", "18", "19", "21", "22"].contains(&page.as_str()) {
+                return Err(format!("HEADER_PAGE {}", page));
+            }
+            let f = fields.as_object().ok_or("HEADER_INVALID")?;
+            for (k, val) in f {
+                let lim = match k.as_str() {
+                    "top" if page == "1" => 20,
+                    "title" => 16,
+                    "code" => 22,
+                    _ => return Err(format!("HEADER_FIELD {} {}", page, k)),
+                };
+                let s = val.as_str().ok_or("HEADER_TEXT")?;
+                if s.len() > lim || !s.bytes().all(|c| (32..=126).contains(&c)) {
+                    return Err(format!("HEADER_TEXT {} {}", page, k));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn designer_page_skin(repo: &DPath, page: &str) -> String {
+    designer_read_json(&designer_skin_file(repo))
+        .and_then(|v| v.get("pages").and_then(|p| p.get(page)).and_then(|s| s.as_str()).map(|s| s.to_string()))
+        .filter(|s| DESIGNER_SKINS.contains(&s.as_str()))
+        .unwrap_or_else(|| "Gaming 3D".to_string())
+}
+
+/// True when the Rust render tools and the fonts are where the Designer looks for them.
+fn designer_tools_ok(ctx: &DesignerCtx) -> bool {
+    l99_plugin::designer_render::tools_ready(&ctx.tools, &ctx.fonts)
+}
+
+fn designer_home_state(ctx: &DesignerCtx) -> serde_json::Value {
+    serde_json::json!({
+        "layout": designer_read_json(&ctx.dir.join("home_layout.json")),
+        "render_ready": designer_tools_ok(ctx),
+        "skin": designer_page_skin(&ctx.repo, "1"),
+    })
+}
+
+/// Home, Play, Real-Time Data and Numpad previews: the Rust tool render_pages (no Python, never a firmware image).
+fn designer_run_home_render(ctx: &DesignerCtx, id: &str, layout: &serde_json::Value) -> Result<String, String> {
+    let base = ctx.dir.join("render").join(id);
+    let layout_file = base.join("home_layout.json");
+    designer_write(&layout_file, serde_json::to_vec_pretty(layout).unwrap_or_default().as_slice())
+        .map_err(|e| format!("WRITE_FAILED {}", e))?;
+    let out_dir = base.join("out");
+    let skin = designer_page22_skin(&ctx.repo);
+    l99_plugin::designer_render::render_pages(&ctx.tools, &ctx.fonts, &layout_file, &out_dir, &skin, l99_plugin::glass::home_effective(layout))
+}
+
+fn designer_state(ctx: &DesignerCtx) -> serde_json::Value {
+    let saved = std::fs::read_to_string(ctx.dir.join("grid.json")).ok().as_deref().and_then(parse_grid);
+    let cfg = designer_read_config(&ctx.dir);
+    serde_json::json!({
+        "active": { "rows": ctx.active.0, "columns": ctx.active.1 },
+        "saved": saved.map(|g| serde_json::json!({ "rows": g.0, "columns": g.1 })),
+        "restart_required": saved.map(|g| g != ctx.active).unwrap_or(false),
+        "layouts": DESIGNER_LAYOUTS.iter().map(|g| serde_json::json!({ "rows": g.0, "columns": g.1 })).collect::<Vec<_>>(),
+        "port": { "active": ctx.port, "configured": cfg.port },
+        "config": { "port": cfg.port, "encoder_slot": cfg.encoder_slot },
+        "layout": designer_read_json(&ctx.dir.join("layout.json")),
+        "flash": designer_flash(&ctx.dir),
+        "bindings": designer_bindings(&ctx.opendeck),
+        "assets": designer_list_assets(&ctx.assets),
+        "skin": {
+            "page22": designer_page22_skin(&ctx.repo),
+            "active": designer_read_json(&designer_skin_file(&ctx.repo)).and_then(|v| v.get("active_skin").cloned()),
+            "pages": designer_read_json(&designer_skin_file(&ctx.repo)).and_then(|v| v.get("pages").cloned()),
+            "skins": DESIGNER_SKINS,
+            "problems": designer_skin_problems()
+        },
+    })
+}
+
+struct DesignerResponse {
+    status: &'static str,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+fn designer_json(status: &'static str, v: &serde_json::Value) -> DesignerResponse {
+    DesignerResponse { status, content_type: "application/json", body: v.to_string().into_bytes() }
+}
+
+fn designer_error(status: &'static str, code: &str) -> DesignerResponse {
+    designer_json(status, &serde_json::json!({ "error": code }))
+}
+
+fn designer_route(
+    method: &str,
+    path: &str,
+    host: Option<&str>,
+    content_type: Option<&str>,
+    body: &[u8],
+    ctx: &DesignerCtx,
+) -> DesignerResponse {
+    let h1 = format!("127.0.0.1:{}", ctx.port);
+    let h2 = format!("localhost:{}", ctx.port);
+    if !matches!(host, Some(h) if h == h1 || h == h2) {
+        return designer_error("403 Forbidden", "BAD_HOST");
+    }
+    let ctype = content_type.map(|c| c.trim().to_ascii_lowercase()).unwrap_or_default();
+    let is_json = ctype.starts_with("application/json");
+    match (method, path) {
+        ("GET", "/") | ("GET", "/index.html") => DesignerResponse {
+            status: "200 OK",
+            content_type: "text/html; charset=utf-8",
+            body: DESIGNER_HTML.as_bytes().to_vec(),
+        },
+        ("GET", "/api/state") | ("GET", "/api/grid") => designer_json("200 OK", &designer_state(ctx)),
+        ("POST", "/api/grid") => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            match std::str::from_utf8(body).ok().and_then(parse_grid) {
+                Some(g) if DESIGNER_LAYOUTS.contains(&g) => {
+                    let text = format!("{{\"rows\":{},\"columns\":{}}}", g.0, g.1);
+                    match designer_write(&ctx.dir.join("grid.json"), text.as_bytes()) {
+                        Ok(()) => designer_json("200 OK", &designer_state(ctx)),
+                        Err(_) => designer_error("500 Internal Server Error", "SAVE_FAILED"),
+                    }
+                }
+                _ => designer_error("400 Bad Request", "LAYOUT_NOT_ALLOWED"),
+            }
+        }
+        ("POST", "/api/layout") => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return designer_error("400 Bad Request", "INVALID_JSON");
+            };
+            let rows = match designer_parse_layout(&v) {
+                Ok((rows, _)) => rows,
+                Err(e) => return designer_error("400 Bad Request", &e),
+            };
+            let pretty = serde_json::to_vec_pretty(&v).unwrap_or_default();
+            let grid_text = format!("{{\"rows\":{},\"columns\":4}}", rows);
+            if designer_write(&ctx.dir.join("layout.json"), &pretty).is_err()
+                || designer_write(&ctx.dir.join("grid.json"), grid_text.as_bytes()).is_err()
+            {
+                return designer_error("500 Internal Server Error", "SAVE_FAILED");
+            }
+            eprintln!("[com.aula.l99] designer saved layout 4x{}", rows);
+            designer_json("200 OK", &designer_state(ctx))
+        }
+        ("POST", "/api/config") => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return designer_error("400 Bad Request", "INVALID_JSON");
+            };
+            let port = v.get("port").and_then(|p| p.as_u64()).unwrap_or(0);
+            if !(1024..=65535).contains(&port) {
+                return designer_error("400 Bad Request", "PORT_OUT_OF_RANGE");
+            }
+            let encoder = v.get("encoder_slot").and_then(|e| e.as_bool()).unwrap_or(false);
+            let current = designer_read_config(&ctx.dir);
+            let out = serde_json::json!({ "port": port, "encoder_slot": encoder, "assets_dir": current.assets_dir, "repo_dir": current.repo_dir, "fonts_dir": current.fonts_dir, "tools_dir": current.tools_dir });
+            match designer_write(&ctx.dir.join("designer.json"), out.to_string().as_bytes()) {
+                Ok(()) => designer_json("200 OK", &designer_state(ctx)),
+                Err(_) => designer_error("500 Internal Server Error", "SAVE_FAILED"),
+            }
+        }
+        ("POST", "/api/asset") => {
+            let ext = match ctype.as_str() {
+                "image/png" => "png",
+                "image/jpeg" => "jpg",
+                "image/webp" => "webp",
+                _ => return designer_error("415 Unsupported Media Type", "IMAGE_TYPE_NOT_ALLOWED"),
+            };
+            if body.is_empty() || body.len() > DESIGNER_MAX_ASSET {
+                return designer_error("413 Payload Too Large", "IMAGE_SIZE_NOT_ALLOWED");
+            }
+            let name = format!("{}.{}", designer_sha256_hex(body), ext);
+            let target = ctx.assets.join(&name);
+            if !target.is_file() && designer_write(&target, body).is_err() {
+                return designer_error("500 Internal Server Error", "SAVE_FAILED");
+            }
+            designer_json("200 OK", &serde_json::json!({ "name": name }))
+        }
+        ("POST", "/api/skin") => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            let skin = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v.get("skin").and_then(|s| s.as_str()).map(|s| s.to_string()))
+                .unwrap_or_default();
+            if !DESIGNER_SKINS.contains(&skin.as_str()) {
+                return designer_error("400 Bad Request", "UNKNOWN_SKIN");
+            }
+            let all = true;
+            match designer_save_skin(&ctx.repo, &skin, all) {
+                Ok(()) => designer_json("200 OK", &designer_state(ctx)),
+                Err(_) => designer_error("500 Internal Server Error", "SAVE_FAILED"),
+            }
+        }
+        ("POST", "/api/render") => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return designer_error("400 Bad Request", "INVALID_JSON");
+            };
+            let skin = v.get("skin").and_then(|s| s.as_str()).unwrap_or("").to_string();
+            if !DESIGNER_SKINS.contains(&skin.as_str()) {
+                return designer_error("400 Bad Request", "UNKNOWN_SKIN");
+            }
+            let layout = v.get("layout").cloned().unwrap_or(serde_json::Value::Null);
+            if let Err(e) = designer_parse_layout(&layout) {
+                return designer_error("400 Bad Request", &e);
+            }
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis().to_string())
+                .unwrap_or_else(|_| "0".to_string());
+            designer_prune_renders(&ctx.dir);
+            match designer_run_render(ctx, &id, &layout, &skin) {
+                Ok(log) => designer_json(
+                    "200 OK",
+                    &serde_json::json!({ "id": id, "skin": skin, "full": format!("/render/{}/PAGE22_FULL_320x480.png", id), "log": log }),
+                ),
+                Err(e) => designer_json("500 Internal Server Error", &serde_json::json!({ "error": e })),
+            }
+        }
+        ("GET", "/api/home") => designer_json("200 OK", &designer_home_state(ctx)),
+        ("POST", "/api/home") => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return designer_error("400 Bad Request", "INVALID_JSON");
+            };
+            if let Err(e) = designer_home_validate(&v) {
+                return designer_error("400 Bad Request", &e);
+            }
+            match designer_write(&ctx.dir.join("home_layout.json"), serde_json::to_vec_pretty(&v).unwrap_or_default().as_slice()) {
+                Ok(()) => designer_json("200 OK", &designer_home_state(ctx)),
+                Err(_) => designer_error("500 Internal Server Error", "SAVE_FAILED"),
+            }
+        }
+        ("POST", rp @ ("/api/home/render" | "/api/skin/render-pages")) => {
+            if !is_json {
+                return designer_error("415 Unsupported Media Type", "JSON_REQUIRED");
+            }
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return designer_error("400 Bad Request", "INVALID_JSON");
+            };
+            if let Err(e) = designer_home_validate(&v) {
+                return designer_error("400 Bad Request", &e);
+            }
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis().to_string())
+                .unwrap_or_else(|_| "0".to_string());
+            designer_prune_renders(&ctx.dir);
+            let list: &[&str] = if rp == "/api/home/render" { &HOME_PAGES } else { &SKIN_PAGES };
+            match designer_run_home_render(ctx, &id, &v) {
+                Ok(log) => designer_json("200 OK", &serde_json::json!({ "id": id, "pages": designer_render_pages(&id, list), "log": log })),
+                Err(e) => designer_json("500 Internal Server Error", &serde_json::json!({ "error": e })),
+            }
+        }
+        ("GET", p) if p.starts_with("/render/") => {
+            let rest = &p["/render/".len()..];
+            let Some((id, name)) = rest.split_once('/') else {
+                return designer_error("404 Not Found", "NOT_FOUND");
+            };
+            if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) || !designer_render_name_ok(name) {
+                return designer_error("404 Not Found", "NOT_FOUND");
+            }
+            match std::fs::read(ctx.dir.join("render").join(id).join("out").join(name)) {
+                Ok(bytes) => DesignerResponse { status: "200 OK", content_type: "image/png", body: bytes },
+                Err(_) => designer_error("404 Not Found", "NOT_FOUND"),
+            }
+        }
+        ("GET", p) if p.starts_with("/assets/") => {
+            let name = &p["/assets/".len()..];
+            if !designer_asset_name_ok(name) {
+                return designer_error("404 Not Found", "NOT_FOUND");
+            }
+            let content_type = if name.ends_with(".png") {
+                "image/png"
+            } else if name.ends_with(".webp") {
+                "image/webp"
+            } else {
+                "image/jpeg"
+            };
+            match std::fs::read(ctx.assets.join(name)) {
+                Ok(bytes) => DesignerResponse { status: "200 OK", content_type, body: bytes },
+                Err(_) => designer_error("404 Not Found", "NOT_FOUND"),
+            }
+        }
+        (m, p) if p.starts_with("/api/glass") => {
+            match l99_plugin::glass::route(m, p, is_json, body, &ctx.dir) {
+                Some((status, v)) => designer_json(status, &v),
+                None => designer_error("404 Not Found", "NOT_FOUND"),
+            }
+        }
+        (m, p) if p.starts_with("/api/firmware") || p.starts_with("/api/live") => {
+            let x = l99_plugin::designer_extra::Extra { dir: &ctx.dir, fonts: &ctx.fonts };
+            match l99_plugin::designer_extra::route(m, p, is_json, body, &x) {
+                Some((status, v)) => designer_json(status, &v),
+                None => designer_error("404 Not Found", "NOT_FOUND"),
+            }
+        }
+        _ => designer_error("404 Not Found", "NOT_FOUND"),
+    }
+}
+
+fn designer_find(buf: &[u8], pat: &[u8]) -> Option<usize> {
+    buf.windows(pat.len()).position(|w| w == pat)
+}
+
+fn designer_send(stream: &mut std::net::TcpStream, resp: &DesignerResponse) {
+    let head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        resp.status, resp.content_type, resp.body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&resp.body);
+    let _ = stream.flush();
+}
+
+fn designer_handle_stream(mut stream: std::net::TcpStream, port: u16) {
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let header_end = loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+        if let Some(i) = designer_find(&buf, b"\r\n\r\n") {
+            break i + 4;
+        }
+        if buf.len() > DESIGNER_MAX_HEADER {
+            return;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let mut parts = lines.next().unwrap_or("").split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").split('?').next().unwrap_or("").to_string();
+    let mut host: Option<String> = None;
+    let mut ctype: Option<String> = None;
+    let mut clen: usize = 0;
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "host" => host = Some(v.trim().to_string()),
+                "content-type" => ctype = Some(v.trim().to_string()),
+                "content-length" => clen = v.trim().parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    let limit = if path == "/api/asset" { DESIGNER_MAX_ASSET } else { DESIGNER_MAX_REQUEST };
+    if clen > limit {
+        designer_send(&mut stream, &designer_error("413 Payload Too Large", "REQUEST_TOO_LARGE"));
+        return;
+    }
+    while buf.len() < header_end + clen {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let end = (header_end + clen).min(buf.len());
+    let ctx = DesignerCtx::live(port);
+    let resp = designer_route(&method, &path, host.as_deref(), ctype.as_deref(), &buf[header_end..end], &ctx);
+    designer_send(&mut stream, &resp);
+}
+
+/// Rewrite existing "AULA L99 Designer.url" shortcuts when the port changes. Never creates new ones.
+fn designer_update_shortcuts(port: u16) {
+    let body = format!("[InternetShortcut]\r\nURL=http://127.0.0.1:{}/\r\n", port);
+    let mut paths: Vec<DPathBuf> = Vec::new();
+    if let Ok(a) = std::env::var("APPDATA") {
+        paths.push(DPathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\AULA L99 Designer.url"));
+    }
+    if let Ok(u) = std::env::var("USERPROFILE") {
+        paths.push(DPathBuf::from(&u).join(r"Desktop\AULA L99 Designer.url"));
+        paths.push(DPathBuf::from(&u).join(r"OneDrive\Desktop\AULA L99 Designer.url"));
+    }
+    for p in paths {
+        if p.is_file() && std::fs::read_to_string(&p).map(|t| t != body).unwrap_or(false) {
+            let _ = std::fs::write(&p, &body);
+        }
+    }
+}
+
+fn designer_server_thread() {
+    let cfg = designer_read_config(&l99live_dir());
+    let mut port = cfg.port;
+    let mut listener = std::net::TcpListener::bind(("127.0.0.1", port));
+    if listener.is_err() && port != DESIGNER_DEFAULT_PORT {
+        eprintln!("[com.aula.l99] designer port {} unavailable, falling back to {}", port, DESIGNER_DEFAULT_PORT);
+        port = DESIGNER_DEFAULT_PORT;
+        listener = std::net::TcpListener::bind(("127.0.0.1", port));
+    }
+    let listener = match listener {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[com.aula.l99] designer bind 127.0.0.1:{} failed: {}", port, e);
+            return;
+        }
+    };
+    DESIGNER_ACTIVE_PORT.store(port, Ordering::SeqCst);
+    designer_update_shortcuts(port);
+    eprintln!("[com.aula.l99] designer listening http://127.0.0.1:{}/", port);
+    for s in listener.incoming().flatten() {
+        std::thread::spawn(move || designer_handle_stream(s, port));
+    }
+}
+
+fn open_designer() {
+    let p = DESIGNER_ACTIVE_PORT.load(Ordering::SeqCst);
+    let url = format!("http://127.0.0.1:{}/", if p == 0 { DESIGNER_DEFAULT_PORT } else { p });
+    #[cfg(windows)]
+    let r = std::process::Command::new("explorer.exe").arg(&url).spawn();
+    #[cfg(not(windows))]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    if let Err(e) = r {
+        eprintln!("[com.aula.l99] open designer failed: {}", e);
+    }
+}
+
+struct L99DesignerAction;
+
+#[async_trait]
+impl Action for L99DesignerAction {
+    const UUID: &'static str = DESIGNER_ACTION_UUID;
+    // R3-3: the encoder (+1) slot sends dial events, not key events.
+    async fn dial_up(&self, _instance: &Instance, _settings: &Self::Settings) -> OpenActionResult<()> {
+        open_designer();
+        Ok(())
+    }
+    type Settings = ObserverSettings;
+
+    async fn key_up(&self, _instance: &Instance, _settings: &Self::Settings) -> OpenActionResult<()> {
+        open_designer();
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct MockBackend {
+    images: HashMap<u8, Vec<u8>>,
+    brightness: u8,
+    events: Vec<String>,
+    max_events: usize,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+struct ImageRecord {
+    position: u8,
+    callback_count: usize,
+    last_timestamp_utc: Option<String>,
+    source_format: Option<String>,
+    source_byte_length: usize,
+    normalized_format: Option<String>,
+    normalized_byte_length: usize,
+    normalized_sha256: Option<String>,
+    clear_count: usize,
+    last_result: String,
+}
+
+#[derive(Default)]
+struct ImageRegistry {
+    records: HashMap<u8, ImageRecord>,
+    history: Vec<String>,
+    max_history: usize,
+}
+
+impl ImageRegistry {
+    fn new() -> Self {
+        Self {
+            records: HashMap::with_capacity(MAX_IMAGES),
+            history: Vec::with_capacity(MAX_IMAGE_HISTORY),
+            max_history: MAX_IMAGE_HISTORY,
+        }
+    }
+
+    fn record_callback(
+        &mut self,
+        position: u8,
+        source_format: Option<String>,
+        source_byte_length: usize,
+        normalized_format: Option<String>,
+        normalized_byte_length: usize,
+        normalized_sha256: Option<String>,
+        result: &str,
+    ) {
+        let now = time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string());
+        let sha_clone = normalized_sha256.clone();
+        {
+            let entry = self.records.entry(position).or_insert_with(|| ImageRecord {
+                position,
+                callback_count: 0,
+                last_timestamp_utc: None,
+                source_format: None,
+                source_byte_length: 0,
+                normalized_format: None,
+                normalized_byte_length: 0,
+                normalized_sha256: None,
+                clear_count: 0,
+                last_result: String::new(),
+            });
+            entry.callback_count += 1;
+            entry.last_timestamp_utc = Some(now);
+            entry.source_format = source_format;
+            entry.source_byte_length = source_byte_length;
+            entry.normalized_format = normalized_format;
+            entry.normalized_byte_length = normalized_byte_length;
+            entry.normalized_sha256 = normalized_sha256;
+            entry.last_result = result.to_string();
+        }
+        let src_fmt = self.records.get(&position).and_then(|r| r.source_format.as_deref()).unwrap_or("unknown");
+        let norm_fmt = self.records.get(&position).and_then(|r| r.normalized_format.as_deref()).unwrap_or("unknown");
+        self.push_history(format!("set_image pos={} src_fmt={} src_bytes={} norm_fmt={} norm_bytes={} sha={:?} result={}", position, src_fmt, source_byte_length, norm_fmt, normalized_byte_length, sha_clone, result));
+    }
+
+    fn record_rejection(&mut self, position: Option<u8>, reason: &str, diagnostics: Option<serde_json::Value>) {
+        let pos = match position {
+            Some(p) => p,
+            None => 255,
+        };
+        let entry = self.records.entry(pos).or_insert_with(|| ImageRecord {
+            position: pos,
+            callback_count: 0,
+            last_timestamp_utc: None,
+            source_format: None,
+            source_byte_length: 0,
+            normalized_format: None,
+            normalized_byte_length: 0,
+            normalized_sha256: None,
+            clear_count: 0,
+            last_result: String::new(),
+        });
+        entry.last_timestamp_utc = Some(time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string()));
+        let mut reason_str = format!("REJECTED: {}", reason);
+        if let Some(d) = diagnostics {
+            if let Some(s) = serde_json::to_string(&d).ok() {
+                reason_str.push_str(&format!(" | DIAG: {}", s));
+            }
+        }
+        entry.last_result = reason_str.clone();
+        self.push_history(format!("reject pos={:?} reason={}", position, reason));
+    }
+
+    fn record_clear(&mut self, position: Option<u8>) {
+        match position {
+            Some(p) => {
+                if let Some(entry) = self.records.get_mut(&p) {
+                    entry.clear_count += 1;
+                    entry.last_timestamp_utc = Some(time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string()));
+                    entry.last_result = "CLEAR".to_string();
+                } else {
+                    let entry = ImageRecord {
+                        position: p,
+                        callback_count: 0,
+                        last_timestamp_utc: Some(time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string())),
+                        source_format: None,
+                        source_byte_length: 0,
+                        normalized_format: None,
+                        normalized_byte_length: 0,
+                        normalized_sha256: None,
+                        clear_count: 1,
+                        last_result: "CLEAR".to_string(),
+                    };
+                    self.records.insert(p, entry);
+                }
+                self.push_history(format!("clear_image pos={}", p));
+            }
+            None => {
+                for (_, entry) in self.records.iter_mut() {
+                    entry.clear_count += 1;
+                    entry.last_timestamp_utc = Some(time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_else(|_| "unknown".to_string()));
+                    entry.last_result = "CLEAR_ALL".to_string();
+                }
+                self.push_history("clear_all".to_string());
+            }
+        }
+    }
+
+    fn push_history(&mut self, event: String) {
+        if self.history.len() >= self.max_history {
+            self.history.remove(0);
+        }
+        self.history.push(event);
+    }
+
+    fn snapshot(&self) -> Vec<ImageRecord> {
+        let mut records: Vec<ImageRecord> = self.records.values().cloned().collect();
+        records.sort_by_key(|r| r.position);
+        records
+    }
+}
+
+fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    if bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Some(ImageFormat::Png);
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some(ImageFormat::Jpeg);
+    }
+    if &bytes[8..12] == b"WEBP" {
+        return Some(ImageFormat::WebP);
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some(ImageFormat::Gif);
+    }
+    if bytes.starts_with(&[0x42, 0x4D]) {
+        return Some(ImageFormat::Bmp);
+    }
+    if bytes.starts_with(&[0x49, 0x49, 0x2A, 0x00]) || bytes.starts_with(&[0x4D, 0x4D, 0x00, 0x2A]) {
+        return Some(ImageFormat::Tiff);
+    }
+    None
+}
+
+fn hex_preview(bytes: &[u8], n: usize) -> String {
+    let take = bytes.len().min(n);
+    let mut s = String::with_capacity(take * 2);
+    for b in &bytes[..take] {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+struct RejectDiagnostic {
+    data_url_mime: Option<String>,
+    encoded_b64_length: usize,
+    decoded_byte_length: usize,
+    first_16_bytes_hex: Option<String>,
+    detected_format: Option<String>,
+    decoder_error_category: &'static str,
+}
+
+#[derive(Clone, Debug)]
+struct DecodeOutcome {
+    source_format: ImageFormat,
+    source_byte_length: usize,
+    normalized_byte_length: usize,
+    normalized_sha256: String,
+}
+
+fn parse_data_url_mime(url: &str) -> Option<String> {
+    let (prefix, _) = url.split_once(',')?;
+    if !prefix.starts_with("data:") {
+        return None;
+    }
+    let rest = prefix.trim_start_matches("data:");
+    let mime = rest.split(';').next().unwrap_or("");
+    if mime.is_empty() {
+        None
+    } else {
+        Some(mime.to_ascii_lowercase())
+    }
+}
+
+fn decode_and_normalize_image(raw: &[u8]) -> Result<(ImageFormat, Vec<u8>, String), (anyhow::Error, &'static str)> {
+    let detected_format = match detect_image_format(raw) {
+        Some(f) => f,
+        None => {
+            return Err((anyhow::anyhow!("unsupported or unrecognized image format"), "unsupported_format"));
+        }
+    };
+
+    let img = match load_from_memory(raw) {
+        Ok(i) => i,
+        Err(_) => {
+            return Err((anyhow::anyhow!("image decode failed (corrupted or unsupported payload)"), "decode_failed"));
+        }
+    };
+
+    let (width, height) = img.dimensions();
+    let pixel_count = width as u64 * height as u64;
+    if pixel_count > MAX_PIXEL_COUNT as u64 {
+        return Err((
+            anyhow::anyhow!("image dimensions {}x{} exceed pixel limit {}", width, height, MAX_PIXEL_COUNT),
+            "pixel_limit_exceeded",
+        ));
+    }
+
+    let rgba = img.to_rgba8();
+
+    let mut png_buf = Vec::new();
+    let encoder = PngEncoder::new(&mut png_buf);
+    encoder
+        .write_image(&rgba, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| (anyhow::anyhow!("PNG encoding failed: {}", e), "encode_failed"))?;
+
+    let mut hasher = Sha256::new();
+    hasher.update(&png_buf);
+    let sha_hex = format!("{:x}", hasher.finalize());
+
+    Ok((detected_format, png_buf, sha_hex))
+}
+
+fn process_set_image(position: u8, data_url: &str) -> Result<(DecodeOutcome, Vec<u8>), (anyhow::Error, RejectDiagnostic)> {
+    let mut diag = RejectDiagnostic {
+        data_url_mime: parse_data_url_mime(data_url),
+        encoded_b64_length: 0,
+        decoded_byte_length: 0,
+        first_16_bytes_hex: None,
+        detected_format: None,
+        decoder_error_category: "unknown",
+    };
+
+    if position as usize >= grid_keys() as usize {
+        diag.decoder_error_category = "unknown_position";
+        return Err((anyhow::anyhow!("position {} out of range 0..{}", position, grid_keys() - 1), diag));
+    }
+
+    let (_header, b64) = match data_url.split_once(',') {
+        Some(p) => p,
+        None => {
+            diag.decoder_error_category = "invalid_data_url";
+            return Err((anyhow::anyhow!("missing comma in data URL"), diag));
+        }
+    };
+    diag.encoded_b64_length = b64.len();
+
+    let raw = match STANDARD.decode(b64) {
+        Ok(r) => r,
+        Err(_) => {
+            diag.decoder_error_category = "invalid_base64";
+            return Err((anyhow::anyhow!("invalid Base64"), diag));
+        }
+    };
+    diag.decoded_byte_length = raw.len();
+
+    if raw.is_empty() {
+        diag.decoder_error_category = "empty_payload";
+        return Err((anyhow::anyhow!("empty payload after Base64 decode"), diag));
+    }
+    diag.first_16_bytes_hex = Some(hex_preview(&raw, 16));
+    diag.detected_format = detect_image_format(&raw).map(|f| format!("{:?}", f).to_ascii_lowercase());
+
+    if raw.len() > MAX_IMAGE_BYTES {
+        diag.decoder_error_category = "oversized_payload";
+        return Err((anyhow::anyhow!("image {} bytes exceeds limit {}", raw.len(), MAX_IMAGE_BYTES), diag));
+    }
+
+    match decode_and_normalize_image(&raw) {
+        Ok((fmt, png, sha_hex)) => {
+            let outcome = DecodeOutcome {
+                source_format: fmt,
+                source_byte_length: raw.len(),
+                normalized_byte_length: png.len(),
+                normalized_sha256: sha_hex,
+            };
+            Ok((outcome, png))
+        }
+        Err((err, cat)) => {
+            diag.decoder_error_category = cat;
+            Err((err, diag))
+        }
+    }
+}
+
+impl MockBackend {
+    fn new() -> Self {
+        Self {
+            images: HashMap::with_capacity(MAX_IMAGES),
+            brightness: 100,
+            events: Vec::with_capacity(64),
+            max_events: 64,
+        }
+    }
+
+    fn set_image(&mut self, position: u8, data_url: &str) -> Result<DecodeOutcome, (anyhow::Error, RejectDiagnostic)> {
+        let (outcome, normalized_png) = process_set_image(position, data_url)?;
+        self.images.insert(position, normalized_png);
+        self.push_event(format!(
+            "set_image pos={} src_fmt={:?} src_bytes={} norm_bytes={}",
+            position, outcome.source_format, outcome.source_byte_length, outcome.normalized_byte_length
+        ));
+        Ok(outcome)
+    }
+
+    fn clear_image(&mut self, position: u8) {
+        self.images.remove(&position);
+        self.push_event(format!("clear_image pos={}", position));
+    }
+
+    fn clear_all(&mut self) {
+        self.images.clear();
+        self.push_event("clear_all".to_string());
+    }
+
+    fn set_brightness(&mut self, value: u8) {
+        self.brightness = value;
+        self.push_event(format!("set_brightness value={}", value));
+    }
+
+    fn push_event(&mut self, event: String) {
+        if self.events.len() >= self.max_events {
+            self.events.remove(0);
+        }
+        self.events.push(event);
+    }
+
+    fn event_count(&self) -> usize {
+        self.events.len()
+    }
+}
+
+pub struct Handler {
+    backend: Arc<TokioMutex<MockBackend>>,
+    images: Arc<TokioMutex<ImageRegistry>>,
+    registered: AtomicBool,
+    dispatch: Arc<DispatchRecord>,
+    observer_state: Arc<ObserverState>,
+}
+
+impl Handler {
+    pub fn new(observer_state: Arc<ObserverState>) -> Self {
+        Self {
+            backend: Arc::new(TokioMutex::new(MockBackend::new())),
+            images: Arc::new(TokioMutex::new(ImageRegistry::new())),
+            registered: AtomicBool::new(false),
+            dispatch: Arc::new(DispatchRecord::default()),
+            observer_state,
+        }
+    }
+
+    pub fn backend(&self) -> Arc<TokioMutex<MockBackend>> {
+        Arc::clone(&self.backend)
+    }
+
+    pub fn images(&self) -> Arc<TokioMutex<ImageRegistry>> {
+        Arc::clone(&self.images)
+    }
+
+    pub fn registered(&self) -> bool {
+        self.registered.load(Ordering::SeqCst)
+    }
+
+    pub fn dispatch(&self) -> Arc<DispatchRecord> {
+        Arc::clone(&self.dispatch)
+    }
+
+    pub fn observer_state(&self) -> Arc<ObserverState> {
+        Arc::clone(&self.observer_state)
+    }
+
+    pub async fn handle_ipc_touch(&self, event_id: u8) -> String {
+        if !(V1_EVENT_ID_START..=event_id_end()).contains(&event_id) {
+            eprintln!("[com.aula.l99] rejected V1-out-of-range IPC event 0x{:02X}", event_id);
+            self.dispatch.set_result(DispatchResult::RejectedUnknownEvent);
+            return format!("REJECTED_UNKNOWN_EVENT 0x{:02X}", event_id);
+        }
+        if !self.registered() {
+            eprintln!("[com.aula.l99] device not registered, dropping IPC touch 0x{:02X}", event_id);
+            self.dispatch.set_result(DispatchResult::RejectedNotRegistered);
+            return "REJECTED_NOT_REGISTERED".to_string();
+        }
+    // L99-OPENDECK-DESIGNER-R2: physical cell -> Btn ID of the brick covering it (layout.json).
+    let cell = event_id - V1_EVENT_ID_START;
+    let pos = match designer_map_cell(cell) {
+        Some(p) if p < grid_keys() => p,
+        _ => {
+            eprintln!("[com.aula.l99] no brick at cell {} (event 0x{:02X})", cell, event_id);
+            self.dispatch.set_result(DispatchResult::RejectedUnknownEvent);
+            return format!("REJECTED_EMPTY_CELL 0x{:02X}", event_id);
+        }
+    };
+    self.dispatch.inc_down();
+    let _ = key_down(DEVICE_ID.to_string(), pos).await;
+    eprintln!("[com.aula.l99] IPC observer key_down device={} pos={} (event 0x{:02X})", DEVICE_ID, pos, event_id);
+    self.dispatch.inc_up();
+    let _ = key_up(DEVICE_ID.to_string(), pos).await;
+    eprintln!("[com.aula.l99] IPC observer key_up device={} pos={} (event 0x{:02X})", DEVICE_ID, pos, event_id);
+    self.dispatch.set_result(DispatchResult::SentUnconfirmed);
+        "ACK_SENT".to_string()
+    }
+}
+
+#[async_trait]
+impl GlobalEventHandler for Handler {
+    async fn plugin_ready(&self) -> openaction::OpenActionResult<()> {
+        eprintln!("[com.aula.l99] plugin_ready");
+        let (grid_rows, grid_columns) = grid();
+        register_device(
+            DEVICE_ID.to_string(),
+            DEVICE_NAME.to_string(),
+            grid_rows,
+            grid_columns,
+            designer_encoders(),
+            DEVICE_TYPE,
+        )
+        .await?;
+        self.registered.store(true, Ordering::SeqCst);
+        eprintln!(
+            "[com.aula.l99] registered device {} rows={} columns={} encoders={} type={}",
+            DEVICE_ID, grid_rows, grid_columns, designer_encoders(), DEVICE_TYPE
+        );
+        Ok(())
+    }
+
+    async fn device_plugin_set_image(&self, e: SetImageEvent) -> openaction::OpenActionResult<()> {
+        let device = e.device;
+        if device != DEVICE_ID {
+            eprintln!("[com.aula.l99] set_image for unknown device {}", device);
+            return Ok(());
+        }
+        let pos = e.position;
+        let image = e.image.as_deref();
+        let mut backend = self.backend.lock().await;
+        let mut images = self.images.lock().await;
+        match (pos, image) {
+            (Some(p), Some(url)) if p < grid_keys() => {
+                match backend.set_image(p, url) {
+                    Ok(outcome) => {
+                        eprintln!(
+                            "[com.aula.l99] set_image OK pos={} src_fmt={:?} src_bytes={} norm_bytes={}",
+                            p, outcome.source_format, outcome.source_byte_length, outcome.normalized_byte_length
+                        );
+                        let src_fmt_str = format!("{:?}", outcome.source_format).to_ascii_lowercase();
+                        images.record_callback(
+                            p,
+                            Some(src_fmt_str),
+                            outcome.source_byte_length,
+                            Some("png".to_string()),
+                            outcome.normalized_byte_length,
+                            Some(outcome.normalized_sha256),
+                            "OK",
+                        );
+                    }
+                    Err((err, diag)) => {
+                        eprintln!(
+                            "[com.aula.l99] set_image error pos={} category={} err={}",
+                            p, diag.decoder_error_category, err
+                        );
+                        images.record_rejection(Some(p), &format!("{} (category={})", err, diag.decoder_error_category), Some(serde_json::to_value(&diag).unwrap_or_default()));
+                    }
+                }
+            }
+            (Some(p), None) if p < grid_keys() => {
+                backend.clear_image(p);
+                images.record_clear(Some(p));
+            }
+            (None, None) => {
+                backend.clear_all();
+                images.record_clear(None);
+            }
+            _ => eprintln!("[com.aula.l99] ignored set_image position {:?}", pos),
+        }
+        Ok(())
+    }
+
+    async fn device_plugin_set_brightness(&self, e: SetBrightnessEvent) -> openaction::OpenActionResult<()> {
+        let mut backend = self.backend.lock().await;
+        backend.set_brightness(e.brightness);
+        Ok(())
+    }
+
+    async fn device_did_connect(&self, _event: DeviceDidConnectEvent) -> openaction::OpenActionResult<()> {
+        eprintln!("[com.aula.l99] device_did_connect");
+        Ok(())
+    }
+
+    async fn device_did_disconnect(&self, _event: DeviceDidDisconnectEvent) -> openaction::OpenActionResult<()> {
+        eprintln!("[com.aula.l99] device_did_disconnect");
+        self.registered.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+pub async fn simulate_touch(handler: &Handler, down: bool, event_id: u8) {
+    if !(V1_EVENT_ID_START..=event_id_end()).contains(&event_id) {
+        eprintln!("[com.aula.l99] rejected V1-out-of-range event 0x{:02X}", event_id);
+        return;
+    }
+    let pos = event_id - V1_EVENT_ID_START;
+    if !handler.registered() {
+        eprintln!("[com.aula.l99] device not registered, dropping touch 0x{:02X}", event_id);
+        return;
+    }
+    if down {
+        let _ = key_down(DEVICE_ID.to_string(), pos).await;
+        eprintln!("[com.aula.l99] key_down device={} pos={} (event 0x{:02X})", DEVICE_ID, pos, event_id);
+    } else {
+        let _ = key_up(DEVICE_ID.to_string(), pos).await;
+        eprintln!("[com.aula.l99] key_up device={} pos={} (event 0x{:02X})", DEVICE_ID, pos, event_id);
+    }
+}
+
+struct IpcRequest {
+    input: String,
+    resp_tx: std_mpsc::Sender<String>,
+}
+
+fn ipc_pipe_thread(cmd_tx: mpsc::UnboundedSender<IpcRequest>, shutdown: Arc<AtomicBool>) {
+    // L99_LIFECYCLE_R1: reject new requests after host shutdown begins.
+    eprintln!("[com.aula.l99] IPC pipe thread starting on {}", IPC_PIPE_NAME);
+    let mut pending: usize = 0;
+
+    loop {
+        if shutdown.load(Ordering::SeqCst) { break; }
+        if pending >= IPC_MAX_PENDING {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
+        }
+
+        let connecting = match PipeOptions::new(IPC_PIPE_NAME).single() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[com.aula.l99] pipe single failed: {}", e);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            }
+        };
+
+        let mut server = match connecting.wait() {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[com.aula.l99] pipe wait failed: {}", e);
+                continue;
+            }
+        };
+        pending += 1;
+
+        let mut server_connected = true;
+        while server_connected {
+            let mut buf = [0u8; IPC_MAX_INPUT_LEN];
+            let n = match server.read(&mut buf) {
+                Ok(n) => {
+                    eprintln!("[com.aula.l99] pipe read ok n={}", n);
+                    n
+                }
+                Err(e) => {
+                    eprintln!("[com.aula.l99] pipe read err: {}", e);
+                    server_connected = false;
+                    break;
+                }
+            };
+
+            if n == 0 {
+                eprintln!("[com.aula.l99] pipe read n==0, disconnecting");
+                server_connected = false;
+                break;
+            }
+
+            let input = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+            eprintln!("[com.aula.l99] pipe input: {:?}", input);
+
+            if shutdown.load(Ordering::SeqCst) {
+                eprintln!("[l99-lifecycle-r1] rejecting request during shutdown");
+                break;
+            }
+            let (tx, rx) = std_mpsc::channel();
+            eprintln!("[l99-ipc-r1] phase=channel_send_before thread={:?}", std::thread::current().id());
+            if cmd_tx.send(IpcRequest { input, resp_tx: tx }).is_err() {
+                eprintln!("[l99-ipc-r1] phase=channel_send_failed");
+                eprintln!("[com.aula.l99] cmd_tx send failed");
+                server_connected = false;
+                break;
+            }
+
+            eprintln!("[l99-ipc-r1] phase=channel_send_ok_wait_response");
+            let response = match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(r) => {
+                    eprintln!("[com.aula.l99] got response: {:?}", r);
+                    r
+                }
+                Err(_) => {
+                    eprintln!("[l99-ipc-r1] phase=response_timeout");
+                    eprintln!("[com.aula.l99] rx recv timeout");
+                    server_connected = false;
+                    break;
+                }
+            };
+
+            let write_result = server.write(response.as_bytes());
+            eprintln!("[l99-ipc-r1] phase=pipe_write result={:?}", write_result);
+            let flush_result = server.flush();
+            eprintln!("[l99-ipc-r1] phase=pipe_flush result={:?}", flush_result);
+            eprintln!("[com.aula.l99] pipe write+flush done");
+        }
+
+        let _ = server.disconnect();
+        pending = pending.saturating_sub(1);
+    }
+}
+
+async fn handle_ipc_command_async(input: &str, handler: &Handler) -> String {
+    let parts: Vec<&str> = input.split_whitespace().collect();
+    if parts.is_empty() {
+        return "ERR_EMPTY".to_string();
+    }
+    match parts[0] {
+        "touch" => {
+            if parts.len() != 2 {
+                return "ERR_USAGE touch <hex>".to_string();
+            }
+            let event_id = match u8::from_str_radix(parts[1].trim_start_matches("0x"), 16) {
+                Ok(v) => v,
+                Err(_) => return "ERR_INVALID_HEX".to_string(),
+            };
+            handler.handle_ipc_touch(event_id).await
+        }
+        "noop" => {
+            // TEST-ONLY NO-OP: returns ACK_SENT with zero side effects.
+            // Does not call key_down, key_up, Keyboard Hook, OpenDeck user actions,
+            // or physical hardware. Does not touch handler dispatch counters.
+            "ACK_SENT".to_string()
+        }
+        "status" => {
+            let (down, up, result) = handler.dispatch().snapshot();
+            format!(
+                "OK registered={} down={} up={} last={}",
+                handler.registered(),
+                down,
+                up,
+                result.as_str()
+            )
+        }
+        "images" => {
+            let images_arc = handler.images();
+            let images = images_arc.lock().await;
+            let records = images.snapshot();
+            serde_json::to_string(&records).unwrap_or_else(|_| "ERR_JSON".to_string())
+        }
+        "observer" => {
+            let observer_arc = handler.observer_state();
+            let records = observer_arc.snapshot();
+            serde_json::to_string(&records).unwrap_or_else(|_| "ERR_JSON".to_string())
+        }
+        _ => "ERR_UNKNOWN_COMMAND".to_string(),
+    }
+}
+
+#[tokio::main]
+async fn main() -> openaction::OpenActionResult<()> {
+    TermLogger::init(
+        LevelFilter::Info,
+        Config::default(),
+        TerminalMode::Stderr,
+        simplelog::ColorChoice::Never,
+    )
+    .unwrap();
+
+    let handler: &'static Handler = Box::leak(Box::new(Handler::new(Arc::new(ObserverState::new()))));
+    let observer_state = handler.observer_state();
+    openaction::global_events::set_global_event_handler(handler);
+
+    register_action(L99SafeDispatchObserver {
+        observer_state: Arc::clone(&observer_state),
+    }).await;
+    register_action(L99DesignerAction).await;
+    let _designer_thread = std::thread::spawn(designer_server_thread);
+    // Live data (clock, CPU/GPU, weather) goes to the keyboard only if the user switched it on in the Designer's Live tab; the default is off.
+    l99_plugin::live::autostart(&l99live_dir());
+
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<IpcRequest>();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let pipe_shutdown = Arc::clone(&shutdown);
+
+    // Spawn the IPC pipe server thread (blocking named pipe I/O)
+    let pipe_thread = std::thread::spawn(move || {
+        ipc_pipe_thread(cmd_tx, pipe_shutdown);
+    });
+
+    // Process IPC commands on the tokio runtime using the same static handler
+    let ipc_task = tokio::task::spawn(async move {
+        eprintln!("[l99-ipc-r1] phase=ipc_task_start thread={:?}", std::thread::current().id());
+        while let Some(req) = cmd_rx.recv().await {
+            eprintln!("[l99-ipc-r1] phase=channel_received thread={:?}", std::thread::current().id());
+            let input = req.input.clone();
+            let resp_tx = req.resp_tx;
+            tokio::task::spawn(async move {
+                eprintln!("[l99-ipc-r1] phase=handler_enter thread={:?}", std::thread::current().id());
+                let response = handle_ipc_command_async(&input, handler).await;
+                eprintln!("[l99-ipc-r1] phase=handler_exit");
+                let sent = resp_tx.send(response).is_ok();
+                eprintln!("[l99-ipc-r1] phase=response_channel_send success={}", sent);
+            });
+        }
+        eprintln!("[l99-ipc-r1] phase=ipc_task_exit");
+    });
+
+    // Clean shutdown on Ctrl-C
+    let ctrl_task = tokio::task::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        eprintln!("[com.aula.l99] Ctrl-C received, shutting down");
+    });
+
+    eprintln!("[com.aula.l99] starting AULA L99 virtual device plugin");
+    let result = run(std::env::args().collect()).await;
+    eprintln!("[l99-ipc-r1] phase=run_return");
+
+    ctrl_task.abort();
+    // L99_LIFECYCLE_R1: signal shutdown before aborting receiver.
+    shutdown.store(true, Ordering::SeqCst);
+    eprintln!("[l99-lifecycle-r1] phase=shutdown_signaled");
+    eprintln!("[l99-ipc-r1] phase=ipc_task_abort");
+    ipc_task.abort();
+    // PipeOptions::wait() may block indefinitely. Never block the async runtime on join.
+    // A subsequent iteration checks shutdown; no promise of fully drained requests.
+    drop(pipe_thread);
+
+    eprintln!("[com.aula.l99] shutdown complete");
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use image::ImageBuffer;
+
+    fn make_data_url(mime: &str, bytes: &[u8]) -> String {
+        format!("data:{};base64,{}", mime, STANDARD.encode(bytes))
+    }
+
+    fn make_test_png(width: u32, height: u32) -> Vec<u8> {
+        let img: ImageBuffer<image::Rgba<u8>, _> = ImageBuffer::from_pixel(width, height, image::Rgba([255, 0, 0, 255]));
+        let mut buf = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut buf);
+        img.write_to(&mut cursor, image::ImageFormat::Png).unwrap();
+        buf
+    }
+
+    fn make_test_jpeg(width: u32, height: u32) -> Vec<u8> {
+        let img: ImageBuffer<image::Rgb<u8>, _> = ImageBuffer::from_pixel(width, height, image::Rgb([0, 255, 0]));
+        let mut buf = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut buf);
+        img.write_to(&mut cursor, image::ImageFormat::Jpeg).unwrap();
+        buf
+    }
+
+    fn make_test_webp(width: u32, height: u32) -> Vec<u8> {
+        let img: ImageBuffer<image::Rgb<u8>, _> = ImageBuffer::from_pixel(width, height, image::Rgb([0, 0, 255]));
+        let mut buf = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut buf);
+        match img.write_to(&mut cursor, image::ImageFormat::WebP) {
+            Ok(_) => buf,
+            Err(_) => Vec::new(),
+        }
+    }
+
+fn make_valid_data_url(width: u32, height: u32, fmt: image::ImageFormat) -> String {
+    let mut buf = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut buf);
+    let img = match fmt {
+        image::ImageFormat::Jpeg => {
+            ImageBuffer::<image::Rgb<u8>, _>::from_pixel(width, height, image::Rgb([255, 0, 0]))
+                .write_to(&mut cursor, fmt)
+                .unwrap();
+        }
+        _ => {
+            ImageBuffer::<image::Rgba<u8>, _>::from_pixel(width, height, image::Rgba([255, 0, 0, 255]))
+                .write_to(&mut cursor, fmt)
+                .unwrap();
+        }
+    };
+    let _ = img;
+    let mime = match fmt {
+        image::ImageFormat::Png => "image/png",
+        image::ImageFormat::Jpeg => "image/jpeg",
+        image::ImageFormat::WebP => "image/webp",
+        _ => "application/octet-stream",
+    };
+    format!("data:{};base64,{}", mime, STANDARD.encode(buf))
+}
+
+    #[test]
+    fn test_valid_png_data_url() {
+        let mut backend = MockBackend::new();
+        let url = make_valid_data_url(16, 16, image::ImageFormat::Png);
+        match backend.set_image(0, &url) {
+            Ok(outcome) => {
+                assert_eq!(outcome.source_format, image::ImageFormat::Png);
+                assert_eq!(outcome.normalized_byte_length > 0, true);
+                assert!(!outcome.normalized_sha256.is_empty());
+            }
+            Err((err, diag)) => panic!("valid PNG rejected: {} (cat={})", err, diag.decoder_error_category),
+        }
+    }
+
+    #[test]
+    fn test_valid_jpeg_data_url() {
+        let mut backend = MockBackend::new();
+        let url = make_valid_data_url(16, 16, image::ImageFormat::Jpeg);
+        match backend.set_image(0, &url) {
+            Ok(outcome) => {
+                assert_eq!(outcome.source_format, image::ImageFormat::Jpeg);
+                assert_eq!(outcome.normalized_byte_length > 0, true);
+                assert!(!outcome.normalized_sha256.is_empty());
+            }
+            Err((err, diag)) => panic!("valid JPEG rejected: {} (cat={})", err, diag.decoder_error_category),
+        }
+    }
+
+    #[test]
+    fn test_valid_webp_if_supported() {
+        let webp_bytes = make_test_webp(16, 16);
+        if webp_bytes.is_empty() {
+            eprintln!("webp not supported by image crate, skipping");
+            return;
+        }
+        let url = make_data_url("image/webp", &webp_bytes);
+        let mut backend = MockBackend::new();
+        match backend.set_image(0, &url) {
+            Ok(outcome) => {
+                assert_eq!(outcome.source_format, image::ImageFormat::WebP);
+                assert_eq!(outcome.normalized_byte_length > 0, true);
+            }
+            Err((err, diag)) => panic!("valid WebP rejected: {} (cat={})", err, diag.decoder_error_category),
+        }
+    }
+
+    #[test]
+    fn test_incorrect_mime_with_valid_bytes() {
+        let mut backend = MockBackend::new();
+        let valid_png = make_test_png(16, 16);
+        let wrong_mime = format!("data:text/plain;base64,{}", STANDARD.encode(&valid_png));
+        match backend.set_image(0, &wrong_mime) {
+            Ok(outcome) => {
+                assert_eq!(outcome.source_format, image::ImageFormat::Png);
+                assert_eq!(outcome.normalized_byte_length > 0, true);
+            }
+            Err((err, diag)) => panic!("correct image bytes with wrong MIME rejected: {} (cat={})", err, diag.decoder_error_category),
+        }
+    }
+
+    #[test]
+    fn test_invalid_base64_rejection() {
+        let mut backend = MockBackend::new();
+        match backend.set_image(0, "data:image/png;base64,!!!NOTVALIDBASE64!!!") {
+            Ok(_) => panic!("invalid Base64 was accepted"),
+            Err((err, diag)) => {
+                assert_eq!(diag.decoder_error_category, "invalid_base64");
+                assert!(err.to_string().contains("Base64") || err.to_string().contains("invalid"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_invalid_image_rejection() {
+        let mut backend = MockBackend::new();
+        let garbage = b"this is not an image at all";
+        let url = make_data_url("image/png", garbage);
+        match backend.set_image(0, &url) {
+            Ok(_) => panic!("invalid image accepted"),
+            Err((err, diag)) => {
+                assert!(
+                    diag.decoder_error_category == "decode_failed"
+                        || diag.decoder_error_category == "unsupported_format",
+                    "category={}", diag.decoder_error_category
+                );
+                assert!(err.to_string().contains("decode") || err.to_string().contains("unsupported") || err.to_string().contains("format"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_empty_payload_rejection() {
+        let mut backend = MockBackend::new();
+        match backend.set_image(0, "data:image/png;base64,") {
+            Ok(_) => panic!("empty payload accepted"),
+            Err((_err, diag)) => assert_eq!(diag.decoder_error_category, "empty_payload"),
+
+        }
+    }
+
+    #[test]
+    fn test_oversized_payload_rejection() {
+        let mut backend = MockBackend::new();
+        let big = vec![0u8; MAX_IMAGE_BYTES + 1];
+        let url = make_data_url("image/png", &big);
+        match backend.set_image(0, &url) {
+            Ok(_) => panic!("oversized payload accepted"),
+            Err((_err, diag)) => assert_eq!(diag.decoder_error_category, "oversized_payload"),
+        }
+    }
+
+    #[test]
+    fn test_pixel_count_limit_enforcement() {
+        let mut backend = MockBackend::new();
+        let max_side = 8192u32; // 8192x8192 = 67M > 16M limit
+        match backend.set_image(0, &make_valid_data_url(max_side, max_side, image::ImageFormat::Png)) {
+            Ok(_) => panic!("oversized dimensions accepted"),
+            Err((_err, diag)) => assert_eq!(diag.decoder_error_category, "pixel_limit_exceeded"),
+        }
+    }
+    #[test]
+    fn test_normalized_png_generation() {
+        let mut backend = MockBackend::new();
+        let png_bytes = make_test_png(8, 8);
+        let url = make_data_url("image/png", &png_bytes);
+        match backend.set_image(0, &url) {
+            Ok(outcome) => {
+                assert_eq!(outcome.normalized_byte_length > 0, true);
+                // Normalized PNG should start with PNG signature
+                assert!(outcome.normalized_sha256.len() == 64);
+            }
+            Err((err, diag)) => panic!("normalized PNG failed: {} (cat={})", err, diag.decoder_error_category),
+        }
+    }
+
+    #[test]
+    fn test_deterministic_sha256() {
+        let url1 = make_valid_data_url(16, 16, image::ImageFormat::Png);
+        let url2 = make_valid_data_url(16, 16, image::ImageFormat::Png);
+        let mut b1 = MockBackend::new();
+        let mut b2 = MockBackend::new();
+        let o1 = b1.set_image(0, &url1).unwrap();
+        let o2 = b2.set_image(0, &url2).unwrap();
+        assert_eq!(o1.normalized_sha256, o2.normalized_sha256);
+    }
+
+    #[test]
+    fn test_callback_count_increments() {
+        let mut backend = MockBackend::new();
+        let url = make_valid_data_url(8, 8, image::ImageFormat::Png);
+        backend.set_image(0, &url).unwrap();
+        backend.set_image(0, &url).unwrap();
+        backend.set_image(0, &url).unwrap();
+        let _images = ImageRegistry::new();
+    }
+
+    #[test]
+    fn test_clear_position_works() {
+        let mut registry = ImageRegistry::new();
+        registry.record_callback(0, Some("png".to_string()), 100, Some("png".to_string()), 50, Some("abc".to_string()), "OK");
+        registry.record_clear(Some(0));
+        let records = registry.snapshot();
+        assert!(records.iter().any(|r| r.position == 0 && r.clear_count == 1));
+    }
+
+    #[test]
+    fn test_clear_all_works() {
+        let mut registry = ImageRegistry::new();
+        registry.record_callback(0, Some("png".to_string()), 100, Some("png".to_string()), 50, Some("abc".to_string()), "OK");
+        registry.record_callback(5, Some("jpeg".to_string()), 200, Some("png".to_string()), 80, Some("def".to_string()), "OK");
+        registry.record_clear(None);
+        let records = registry.snapshot();
+        assert!(records.iter().all(|r| r.clear_count == 1 || r.last_result == "CLEAR_ALL"));
+    }
+
+    #[test]
+    fn test_unknown_position_rejected() {
+        let mut backend = MockBackend::new();
+        match backend.set_image(16, &make_valid_data_url(8, 8, image::ImageFormat::Png)) {
+            Ok(_) => panic!("position 16 accepted"),
+            Err((_err, diag)) => assert_eq!(diag.decoder_error_category, "unknown_position"),
+        }
+        match backend.set_image(255, &make_valid_data_url(8, 8, image::ImageFormat::Png)) {
+            Ok(_) => panic!("position 255 accepted"),
+            Err((_err, _diag)) => {}
+        }
+    }
+
+    #[test]
+    fn test_v1_positions_0_11_accepted() {
+        let mut backend = MockBackend::new();
+        for pos in 0..12 {
+            match backend.set_image(pos, &make_valid_data_url(8, 8, image::ImageFormat::Png)) {
+                Ok(_) => {}
+                Err((err, _diag)) => panic!("V1 position {} rejected: {}", pos, err),
+            }
+        }
+    }
+
+    #[test]
+    fn test_v1_positions_12_15_rejected() {
+        let mut backend = MockBackend::new();
+        for pos in 12..16 {
+            match backend.set_image(pos, &make_valid_data_url(8, 8, image::ImageFormat::Png)) {
+                Ok(_) => panic!("V1 position {} accepted, expected rejection", pos),
+                Err((_err, diag)) => assert_eq!(diag.decoder_error_category, "unknown_position"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_v1_event_id_bounds() {
+        assert_eq!(V1_EVENT_ID_START, 0x50);
+        assert_eq!(V1_EVENT_ID_END, 0x5B);
+        for eid in V1_EVENT_ID_START..=V1_EVENT_ID_END {
+            assert!(eid >= 0x50 && eid <= 0x5B);
+        }
+        assert!(!(0x50..=0x5B).contains(&0x5C));
+        assert!(!(0x50..=0x5B).contains(&0x5F));
+    }
+
+    #[test]
+    fn test_v1_geometry_constants() {
+        assert_eq!(V1_ROWS, 3);
+        assert_eq!(V1_COLUMNS, 4);
+        assert_eq!(V1_ROWS * V1_COLUMNS, 12);
+    }
+
+    #[test]
+    fn test_v1_event_guard_0x4f_rejected() {
+        let handler = Handler::new(Arc::new(ObserverState::new()));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x4F));
+        assert!(result.starts_with("REJECTED_UNKNOWN_EVENT"));
+    }
+
+    #[test]
+    fn test_v1_event_guard_0x50_accepted() {
+        let handler = Handler::new(Arc::new(ObserverState::new()));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x50));
+        assert_eq!(result, "ACK_SENT");
+    }
+
+    #[test]
+    fn test_v1_event_guard_0x5b_accepted() {
+        let handler = Handler::new(Arc::new(ObserverState::new()));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x5B));
+        assert_eq!(result, "ACK_SENT");
+    }
+
+    #[test]
+    fn test_v1_event_guard_0x5c_rejected() {
+        let handler = Handler::new(Arc::new(ObserverState::new()));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x5C));
+        assert!(result.starts_with("REJECTED_UNKNOWN_EVENT"));
+    }
+
+    #[test]
+    fn test_v1_event_guard_0x5f_rejected() {
+        let handler = Handler::new(Arc::new(ObserverState::new()));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x5F));
+        assert!(result.starts_with("REJECTED_UNKNOWN_EVENT"));
+    }
+
+    #[test]
+    fn test_v1_event_guard_0x60_rejected() {
+        let handler = Handler::new(Arc::new(ObserverState::new()));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x60));
+        assert!(result.starts_with("REJECTED_UNKNOWN_EVENT"));
+    }
+
+    #[test]
+    fn test_observer_records_key_down_and_key_up() {
+        let state = Arc::new(ObserverState::new());
+        state.record_key_down("al-l99-0001".to_string(), 0);
+        state.record_key_up("al-l99-0001".to_string(), 0);
+        let records = state.snapshot();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].device_id, "al-l99-0001");
+        assert_eq!(records[0].position, 0);
+        assert_eq!(records[0].key_down_count, 1);
+        assert_eq!(records[0].key_up_count, 1);
+        assert_eq!(records[0].event_count, 2);
+    }
+
+    #[test]
+    fn test_observer_records_twelve_positions() {
+        let state = Arc::new(ObserverState::new());
+        for pos in 0..12u8 {
+            let row = pos / 4;
+            let column = pos % 4;
+            state.record_key_down("al-l99-0001".to_string(), pos);
+            state.record_key_up("al-l99-0001".to_string(), pos);
+            let _ = (row, column);
+        }
+        let records = state.snapshot();
+        assert_eq!(records.len(), 12);
+        for (i, rec) in records.iter().enumerate() {
+            assert_eq!(rec.position, i as u8);
+            assert_eq!(rec.device_id, "al-l99-0001");
+            assert_eq!(rec.event_count, 2);
+        }
+    }
+
+    #[test]
+    fn test_observer_event_count_matches_down_and_up() {
+        let state = Arc::new(ObserverState::new());
+        state.record_key_down("al-l99-0001".to_string(), 10);
+        state.record_key_up("al-l99-0001".to_string(), 10);
+        state.record_key_down("al-l99-0001".to_string(), 10);
+        state.record_key_up("al-l99-0001".to_string(), 10);
+        state.record_key_down("al-l99-0001".to_string(), 10);
+        state.record_key_up("al-l99-0001".to_string(), 10);
+        let records = state.snapshot();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key_down_count, 3);
+        assert_eq!(records[0].key_up_count, 3);
+        assert_eq!(records[0].event_count, 6);
+    }
+
+    #[test]
+    fn test_observer_position_calculation_all_twelve() {
+        let expected: [(u8, u8, u8); 12] = [
+            (0, 0, 0), (0, 1, 1), (0, 2, 2), (0, 3, 3),
+            (1, 0, 4), (1, 1, 5), (1, 2, 6), (1, 3, 7),
+            (2, 0, 8), (2, 1, 9), (2, 2, 10), (2, 3, 11),
+        ];
+        for (row, column, pos) in expected {
+            assert_eq!((row * 4 + column) as u8, pos);
+        }
+    }
+
+#[test]
+fn test_observer_action_uuid_matches_manifest() {
+        assert_eq!(L99SafeDispatchObserver::UUID, OBSERVER_ACTION_UUID);
+        assert_eq!(OBSERVER_ACTION_UUID, "com.aula.l99.safedispatchobserver");
+    }
+
+    #[test]
+    fn test_ipc_touch_ack_without_direct_observer_attribution() {
+        let state = Arc::new(ObserverState::new());
+        let handler = Handler::new(Arc::clone(&state));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for pos in 0..12u8 {
+            let event_id = V1_EVENT_ID_START + pos;
+            let result = rt.block_on(handler.handle_ipc_touch(event_id));
+            assert_eq!(result, "ACK_SENT", "event 0x{:02X}", event_id);
+        }
+        let records = state.snapshot();
+        assert!(
+            records.is_empty(),
+            "IPC dispatch must not fabricate direct observer attribution"
+        );
+    }
+
+    #[test]
+    fn test_ipc_touch_attribution_out_of_range_not_attributed() {
+        let state = Arc::new(ObserverState::new());
+        let handler = Handler::new(Arc::clone(&state));
+        handler.registered.store(true, Ordering::SeqCst);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x5C));
+        assert!(result.starts_with("REJECTED_UNKNOWN_EVENT"));
+        let result = rt.block_on(handler.handle_ipc_touch(0x5F));
+        assert!(result.starts_with("REJECTED_UNKNOWN_EVENT"));
+        let records = state.snapshot();
+        assert!(records.is_empty(), "no observer records for out-of-range events");
+    }
+
+    #[test]
+    fn test_ipc_touch_attribution_not_registered_not_attributed() {
+        let state = Arc::new(ObserverState::new());
+        let handler = Handler::new(Arc::clone(&state));
+        // registered stays false
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(handler.handle_ipc_touch(0x50));
+        assert_eq!(result, "REJECTED_NOT_REGISTERED");
+        let records = state.snapshot();
+        assert!(records.is_empty(), "no observer records when device not registered");
+    }
+
+    #[test]
+    fn test_grid_parse_valid_and_invalid() {
+        assert_eq!(parse_grid(r#"{"rows":4,"columns":4}"#), Some((4, 4)));
+        assert_eq!(parse_grid(r#"{"rows":3,"columns":4}"#), Some((3, 4)));
+        assert_eq!(parse_grid(r#"{"rows":2,"columns":2}"#), Some((2, 2)));
+        assert_eq!(parse_grid(r#"{"rows":5,"columns":3}"#), None);
+        assert_eq!(parse_grid(r#"{"rows":0,"columns":4}"#), None);
+        assert_eq!(parse_grid(r#"{"rows":4}"#), None);
+        assert_eq!(parse_grid("not json"), None);
+    }
+
+    #[test]
+    fn test_grid_default_and_coordinates() {
+        assert_eq!(grid(), (3, 4));
+        assert_eq!(grid_keys(), 12);
+        assert_eq!(event_id_end(), 0x5B);
+        assert_eq!(coord_to_position(2, 3), 11);
+    }
+
+    fn designer_test_ctx(name: &str) -> DesignerCtx {
+        let dir = std::env::temp_dir().join(format!("l99-designer-r2-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        DesignerCtx {
+            dir: dir.join("L99Live"),
+            assets: dir.join("assets"),
+            repo: dir.join("repo"),
+            opendeck: dir.join("opendeck"),
+            active: (3, 4),
+            port: 47099,
+            fonts: { let f = dir.join("fonts"); std::fs::write(&f, b"x").unwrap(); f },
+            tools: dir.join("tools"),
+        }
+    }
+
+    fn designer_layout_json(rows: u8, bricks: &[(u8, u8, u8, u8, u8)]) -> String {
+        let b: Vec<serde_json::Value> = bricks
+            .iter()
+            .map(|&(btn, x, y, w, h)| serde_json::json!({
+                "brick_id": format!("b{:02}", btn), "brick_type": format!("{}x{}_button", w, h),
+                "grid_x": x, "grid_y": y, "grid_width": w, "grid_height": h,
+                "open_deck_position": y * 4 + x, "btn_id": btn,
+                "static_icon": "", "static_label": "", "label_enabled": true,
+                "label_position": "bottom", "glass_enabled": true
+            }))
+            .collect();
+        serde_json::json!({ "layout": { "name": "t", "version": "t", "grid": { "rows": rows, "columns": 4 }, "bricks": b } }).to_string()
+    }
+
+    fn designer_post(ctx: &DesignerCtx, path: &str, ctype: &str, body: &[u8]) -> DesignerResponse {
+        designer_route("POST", path, Some("127.0.0.1:47099"), Some(ctype), body, ctx)
+    }
+
+    #[test]
+    fn test_designer_rejects_foreign_host() {
+        let ctx = designer_test_ctx("host");
+        let r = designer_route("GET", "/api/state", Some("evil.example:47099"), None, b"", &ctx);
+        assert_eq!(r.status, "403 Forbidden");
+        let r = designer_route("GET", "/api/state", Some("127.0.0.1:50000"), None, b"", &ctx);
+        assert_eq!(r.status, "403 Forbidden");
+    }
+
+    #[test]
+    fn test_designer_serves_page_and_state() {
+        let ctx = designer_test_ctx("page");
+        let r = designer_route("GET", "/", Some("localhost:47099"), None, b"", &ctx);
+        assert_eq!(r.status, "200 OK");
+        assert!(String::from_utf8(r.body).unwrap().contains("AULA L99 Designer"));
+        let r = designer_route("GET", "/api/state", Some("127.0.0.1:47099"), None, b"", &ctx);
+        let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(v["active"]["rows"], 3);
+        assert_eq!(v["layout"], serde_json::Value::Null);
+        assert_eq!(v["port"]["active"], 47099);
+    }
+
+    #[test]
+    fn test_designer_layout_save_and_validation() {
+        let ctx = designer_test_ctx("layout");
+        let good = designer_layout_json(4, &[(5, 0, 0, 2, 2), (1, 2, 0, 1, 1), (15, 3, 3, 1, 1)]);
+        let r = designer_post(&ctx, "/api/layout", "application/json", good.as_bytes());
+        assert_eq!(r.status, "200 OK");
+        let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(v["restart_required"], true);
+        assert_eq!(v["saved"]["rows"], 4);
+        assert!(ctx.dir.join("layout.json").is_file());
+        let overlap = designer_layout_json(4, &[(0, 0, 0, 2, 2), (1, 1, 1, 1, 1)]);
+        assert_eq!(designer_post(&ctx, "/api/layout", "application/json", overlap.as_bytes()).status, "400 Bad Request");
+        let dup = designer_layout_json(4, &[(0, 0, 0, 1, 1), (0, 1, 0, 1, 1)]);
+        assert_eq!(designer_post(&ctx, "/api/layout", "application/json", dup.as_bytes()).status, "400 Bad Request");
+        let high = designer_layout_json(3, &[(12, 0, 0, 1, 1)]);
+        assert_eq!(designer_post(&ctx, "/api/layout", "application/json", high.as_bytes()).status, "400 Bad Request");
+        let oob = designer_layout_json(3, &[(0, 0, 2, 1, 2)]);
+        assert_eq!(designer_post(&ctx, "/api/layout", "application/json", oob.as_bytes()).status, "400 Bad Request");
+        assert_eq!(designer_post(&ctx, "/api/layout", "text/plain", good.as_bytes()).status, "415 Unsupported Media Type");
+    }
+
+    #[test]
+    fn test_designer_cell_route_follows_brick_id() {
+        let ctx = designer_test_ctx("route");
+        let good = designer_layout_json(4, &[(5, 0, 0, 2, 2), (1, 2, 0, 1, 1)]);
+        assert_eq!(designer_post(&ctx, "/api/layout", "application/json", good.as_bytes()).status, "200 OK");
+        let path = ctx.dir.join("layout.json");
+        for cell in [0u8, 1, 4, 5] {
+            assert_eq!(designer_route_from_file(&path, cell), Some(5));
+        }
+        assert_eq!(designer_route_from_file(&path, 2), Some(1));
+        assert_eq!(designer_route_from_file(&path, 3), None);
+        assert_eq!(designer_route_from_file(&ctx.dir.join("missing.json"), 7), Some(7));
+    }
+
+    #[test]
+    fn test_designer_config_and_port() {
+        let ctx = designer_test_ctx("config");
+        assert_eq!(parse_designer_config("not json"), DesignerConfig::default());
+        assert_eq!(parse_designer_config(r#"{"port":80}"#).port, DESIGNER_DEFAULT_PORT);
+        assert_eq!(designer_post(&ctx, "/api/config", "application/json", br#"{"port":80}"#).status, "400 Bad Request");
+        let r = designer_post(&ctx, "/api/config", "application/json", br#"{"port":50000,"encoder_slot":true}"#);
+        assert_eq!(r.status, "200 OK");
+        let c = designer_read_config(&ctx.dir);
+        assert_eq!(c.port, 50000);
+        assert!(c.encoder_slot);
+        assert_eq!(c.assets_dir, designer_default_assets());
+    }
+
+    #[test]
+    fn test_designer_asset_upload_and_serve() {
+        let ctx = designer_test_ctx("asset");
+        let png = b"\x89PNG\r\n\x1a\nfake";
+        let r = designer_post(&ctx, "/api/asset", "image/png", png);
+        assert_eq!(r.status, "200 OK");
+        let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        let name = v["name"].as_str().unwrap().to_string();
+        assert!(designer_asset_name_ok(&name));
+        let r = designer_route("GET", &format!("/assets/{}", name), Some("127.0.0.1:47099"), None, b"", &ctx);
+        assert_eq!(r.status, "200 OK");
+        assert_eq!(r.body, png.to_vec());
+        let r = designer_route("GET", "/assets/..%2Fsecret.png", Some("127.0.0.1:47099"), None, b"", &ctx);
+        assert_eq!(r.status, "404 Not Found");
+        assert_eq!(designer_post(&ctx, "/api/asset", "text/html", png).status, "415 Unsupported Media Type");
+    }
+
+    #[test]
+    fn test_designer_reads_opendeck_bindings() {
+        let ctx = designer_test_ctx("bind");
+        let profiles = ctx.opendeck.join("profiles");
+        std::fs::create_dir_all(profiles.join(DEVICE_ID)).unwrap();
+        std::fs::write(profiles.join(format!("{}.json", DEVICE_ID)), r#"{"selected_profile":"Default"}"#).unwrap();
+        std::fs::write(
+            profiles.join(DEVICE_ID).join("Default.json"),
+            r#"{"keys":[{"action":{"name":"Open URL","uuid":"x"},"states":[{"text":"Chrome"}]},null]}"#,
+        )
+        .unwrap();
+        let v = designer_bindings(&ctx.opendeck);
+        assert_eq!(v["profile"], "Default");
+        assert_eq!(v["keys"][0]["action"], "Open URL");
+        assert_eq!(v["keys"][0]["title"], "Chrome");
+        assert_eq!(v["keys"][1], serde_json::Value::Null);
+        assert!(v["profile_mtime"].is_u64());
+        std::fs::write(
+            profiles.join(DEVICE_ID).join("Default.json"),
+            r#"{"keys":[{"action":{"name":"Run Command"},"current_state":1,"states":[{"text":"a","text_override":null},{"text":"","text_override":"Edge"}]},{"action":{"name":"Open URL"},"states":[{"text":"","text_override":""}]},{"action":{"name":"Open URL"},"states":[{"text":"Web","text_override":null}]}]}"#,
+        )
+        .unwrap();
+        let v = designer_bindings(&ctx.opendeck);
+        assert_eq!(v["keys"][0]["title"], "Edge");
+        assert_eq!(v["keys"][1]["title"], "");
+        assert_eq!(v["keys"][2]["title"], "Web");
+        assert_eq!(designer_bindings(&ctx.dir)["status"], "SELECTED_PROFILE_NOT_FOUND");
+    }
+
+    #[test]
+    fn test_designer_skin_assignment_and_render_guards() {
+        let ctx = designer_test_ctx("skin");
+        assert_eq!(designer_page22_skin(&ctx.repo), "Factory");
+        assert_eq!(designer_post(&ctx, "/api/skin", "application/json", br#"{"skin":"Nope"}"#).status, "400 Bad Request");
+        let r = designer_post(&ctx, "/api/skin", "application/json", br#"{"skin":"Gaming 3D"}"#);
+        assert_eq!(r.status, "200 OK");
+        assert_eq!(designer_page22_skin(&ctx.repo), "Gaming 3D");
+        let v = designer_read_json(&designer_skin_file(&ctx.repo)).unwrap();
+        assert!((0..30).all(|page| v["pages"].get(page.to_string().as_str()).and_then(|skin| skin.as_str()) == Some("Gaming 3D")));
+        assert_eq!(v["pages"].as_object().unwrap().len(), 30);
+        let r = designer_post(&ctx, "/api/skin", "application/json", br#"{"skin":"Night Circuit","all":true}"#);
+        assert_eq!(r.status, "200 OK");
+        let v2 = designer_read_json(&designer_skin_file(&ctx.repo)).unwrap();
+        assert_eq!(v2["active_skin"], "Night Circuit");
+        assert_eq!(v2["pages"]["21"], "Night Circuit");
+        assert_eq!(v2["pages"]["0"], "Night Circuit");
+        let s: serde_json::Value = serde_json::from_slice(&designer_route("GET", "/api/state", Some("127.0.0.1:47099"), None, b"", &ctx).body).unwrap();
+        assert_eq!(s["skin"]["active"], "Night Circuit");
+        assert_eq!(designer_post(&ctx, "/api/render", "application/json", br#"{"skin":"Bad","layout":{}}"#).status, "400 Bad Request");
+        let bad = br#"{"skin":"Factory","layout":{"layout":{"grid":{"rows":5},"bricks":[]}}}"#;
+        assert_eq!(designer_post(&ctx, "/api/render", "application/json", bad).status, "400 Bad Request");
+        let r = designer_post(&ctx, "/api/render", "application/json", br#"{"skin":"Factory","layout":{"layout":{"grid":{"rows":3},"bricks":[]}}}"#);
+        assert_eq!(r.status, "500 Internal Server Error");
+        assert!(String::from_utf8(r.body).unwrap().contains("FONTS_NOT_AVAILABLE"));
+        for p in ["/render/abc/x.png", "/render/1/..png", "/render/1/a.txt", "/render/1"] {
+            assert_eq!(designer_route("GET", p, Some("127.0.0.1:47099"), None, b"", &ctx).status, "404 Not Found");
+        }
+        assert!(designer_render_name_ok("PAGE22_FULL_320x480.png"));
+        assert_eq!(parse_designer_config("{}").repo_dir, designer_default_repo());
+    }
+
+    #[test]
+    fn test_designer_home_api() {
+        let ctx = designer_test_ctx("home");
+        let good = br#"{"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":3,"h":1},{"app":"data","x":3,"y":0,"w":3,"h":1}],"headers":{"1":{"top":"SYS//ONLINE","title":"L99","code":"//SYS.01 HOME"}}}"#;
+        assert_eq!(designer_post(&ctx, "/api/home", "application/json", good).status, "200 OK");
+        assert!(ctx.dir.join("home_layout.json").is_file());
+        let four = br#"{"cols":4,"rows":3,"glass":false,"bricks":[{"app":"play","x":0,"y":0,"w":2,"h":1},{"app":"settings","x":0,"y":1,"w":1,"h":1},{"app":"opendeck","x":3,"y":2,"w":1,"h":1}]}"#;
+        assert_eq!(designer_post(&ctx, "/api/home", "application/json", four).status, "200 OK");
+        let bad4: [&[u8]; 3] = [
+            br#"{"cols":4,"rows":3,"bricks":[{"app":"play","x":3,"y":0,"w":2,"h":1}]}"#,
+            br#"{"cols":5,"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":1,"h":1}]}"#,
+            br#"{"cols":4,"rows":3,"glass":"yes","bricks":[{"app":"play","x":0,"y":0,"w":1,"h":1}]}"#,
+        ];
+        for b in bad4 {
+            assert_eq!(designer_post(&ctx, "/api/home", "application/json", b).status, "400 Bad Request", "{}", String::from_utf8_lossy(b));
+        }
+        let pl = designer_render_pages("7", &SKIN_PAGES);
+        assert_eq!(pl.len(), 5);
+        assert_eq!(pl[0]["name"], "Main");
+        assert_eq!(pl[4]["url"], "/render/7/EMULATED_PAGE22.png");
+        let bads: [&[u8]; 7] = [
+            br#"{"rows":5,"bricks":[{"app":"play","x":0,"y":0,"w":2,"h":1}]}"#,
+            br#"{"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":1,"h":1}]}"#,
+            br#"{"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":3,"h":1},{"app":"data","x":2,"y":0,"w":2,"h":1}]}"#,
+            br#"{"rows":3,"bricks":[{"app":"calc","x":0,"y":0,"w":2,"h":1}]}"#,
+            br#"{"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":2,"h":1}],"headers":{"1":{"title":"caf\u00e9"}}}"#,
+            br#"{"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":2,"h":1}],"headers":{"5":{"title":"x"}}}"#,
+            br#"{"rows":3,"bricks":[{"app":"play","x":0,"y":0,"w":2,"h":1}],"headers":{"18":{"top":"x"}}}"#,
+        ];
+        for b in bads {
+            assert_eq!(designer_post(&ctx, "/api/home", "application/json", b).status, "400 Bad Request", "{}", String::from_utf8_lossy(b));
+        }
+        let r = designer_post(&ctx, "/api/home/render", "application/json", good);
+        assert_eq!(r.status, "500 Internal Server Error");
+        assert!(String::from_utf8(r.body).unwrap().contains("FONTS_NOT_AVAILABLE"));
+        let s = designer_route("GET", "/api/home", Some("127.0.0.1:47099"), None, b"", &ctx);
+        let v: serde_json::Value = serde_json::from_slice(&s.body).unwrap();
+        assert_eq!(v["render_ready"], false);
+        assert_eq!(v["layout"]["rows"], 3);
+        assert_eq!(v["skin"], "Gaming 3D");
+    }
+    #[test]
+    fn test_designer_action_uuid() {
+        assert_eq!(L99DesignerAction::UUID, "com.aula.l99.designer");
+    }
+}

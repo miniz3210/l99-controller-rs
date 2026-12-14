@@ -1,80 +1,75 @@
-# Status bar: A2 (preview in the screen's own layout), A1 (decision), B (written into the firmware, required, not done)
+# The status bar
 
-## What the trusted screen image contains (read-only survey, 2026-12-14)
+How the screen's top bar is built, how it is previewed, and how it is written into the screen image.
 
-Image: UartTFT-II_Flash.bin, 127,599,044 bytes, SHA-256 4CB3FA5C77EEA973A2B62CA61873F071692694F4C9A1832507FE2C8C9BA582B4. The project's own builder
-(class Iface, base class Interface) accepts exactly this hash and names it "the Chinese 1.0.1.4 stock screen image" in its refusal message; this
-closes the open question about the version label of the first trust entry (the evidence is that message, not a separate document).
-The survey did not write to the image (hash and modification time unchanged). The screen checksum is 0x4DEEF87B.
+## What the screen image contains
 
-The status bar is not part of the background pictures. The firmware draws it from display records of each page, using icons of the icon table
-(format 2 = ARGB4444: 16 bits per pixel, alpha in bits 12..15, red 8..11, green 4..7, blue 0..3, each nibble shown as value x 17, words stored
-little endian; the builder's icon_image decodes it that way and place_icon writes words that way):
+Measured by a read-only survey of the trusted original image (UartTFT-II_Flash.bin, 127,599,044 bytes, SHA-256 in `crates/l99-fw/src/trust_builtin.json`). The maintainer's own builder names exactly this image "the Chinese 1.0.1.4 stock screen image", which is the evidence for the version label of the trust entry.
 
-| record | position | icons | size | meaning |
+The status bar is not part of the background pictures. The firmware draws it from display records of each page, using icons of the icon table. Icons are 16 bit ARGB4444: alpha in bits 12 to 15, red 8 to 11, green 4 to 7, blue 0 to 3, each 4-bit value shown multiplied by 17, words stored little endian.
+
+| Record | Position | Icons | Size | Meaning |
 |---|---|---|---|---|
-| type 6/9, format byte 5 | 12, 10 | 30..43 | 11 x 17 | clock "HH:MM": digits 30..39, separator 40 (41..43 look the same, their purpose is not known) |
-| indicator 1 | 84, 10 | 7..8 | 21 x 20 | WIN, MAC |
-| indicator 2 | 109, 10 | 9..13 | 21 x 20 | USB cable, 2.4G receiver, BT1, BT2, BT3 |
-| indicator 3 | 135, 10 | 5..6 | 21 x 20 | padlock closed, padlock open |
-| indicator 4 | 160, 10 | 3..4 | 25 x 22 | "A", "A" with a lock badge (Caps) |
-| indicator 5 | 186, 10 | 1..2 | 25 x 22 | "1", "1" with a lock badge (Num) |
-| type 4/14, id 6 | right edge 253, y 12, 3 digits | 30..39 | 11 x 17 | battery percentage digits (the clock's digit sprites) |
+| clock (type 6) | 12, 10 | 30 to 43 | 11 x 17 | "HH:MM": digits 30 to 39, separator 40 (41 to 43 look the same; their purpose is not known) |
+| indicator 1 | 84, 10 | 7 to 8 | 21 x 20 | WIN, MAC |
+| indicator 2 | 109, 10 | 9 to 13 | 21 x 20 | USB cable, 2.4G receiver, BT1, BT2, BT3 |
+| indicator 3 | 135, 10 | 5 to 6 | 21 x 20 | padlock closed, padlock open |
+| indicator 4 | 160, 10 | 3 to 4 | 25 x 22 | "A", "A" with a lock badge (Caps) |
+| indicator 5 | 186, 10 | 1 to 2 | 25 x 22 | "1", "1" with a lock badge (Num) |
+| battery digits (type 4) | right edge 253, y 12, up to 3 digits | 30 to 39 | 11 x 17 | the clock's digit sprites |
 | indicator 7 | 256, 14 | 21 | 13 x 13 | percent sign |
-| indicator 8 | 277, 11 | 14..20 | 36 x 18 | battery: empty (red), low (red, 1 bar), 2 bars (amber), 3, 4, 5 bars (white), charging (green, bolt) |
+| indicator 8 | 277, 11 | 14 to 20 | 36 x 18 | battery: empty (red), low (red, one bar), two bars (amber), three, four, five bars, charging (green, bolt) |
 
-The same records and icons are on 21 pages (1 to 5, 8 to 23); pages 6, 7 and 24 to 29 have no status bar. One set of 35 icons (1..21 and 30..43, 26,606 bytes
-as ARGB4444) therefore serves all 21 pages. 120 free icon slots exist. The records' last field equals the number of states minus one
-(1 for WIN/MAC, 4 for the connection, 6 for the battery); its role is not established.
+The same records and icons are on 21 pages: 1 to 5 and 8 to 23. Pages 6, 7 and 24 to 29 have no status bar. So one set of 35 icons (1 to 21 and 30 to 43, 26,606 bytes of pixel data) serves all 21 pages. The icon table has 569 icons per language bank.
 
-Known evidence limits: which icon of a pair is the "on" state (Caps, Num, padlock) is assumed (the second icon, which carries the lock badge, as "on");
-the mapping from a battery percentage to the seven sprites is chosen by the firmware (the thresholds in the code are assumptions for the preview);
-the purpose of separators 41..43 is unknown.
+Backgrounds behind the bar: of the 21 pages, 12 have a background entry of size 0 (no picture of their own: pages 1, 2, 3, 4, 8, 9, 10, 11, 14, 18, 21 and 22) and the other nine have a compressed picture (pages 5, 12, 13, 15, 16, 17, 19, 20 and 23). In the first group of pages with a picture (5, 13, 15, 16, 20) rows 18 to 33 are one black colour, so no line or pattern is drawn behind the bar there; pages 12, 17, 19 and 23 each have their own top band (not analysed in detail). The "Background" slot of the image (0x04180000) is all zero in the original.
 
-## A2. Preview (this update)
+### The flashed images
 
-`statusbar.rs` draws exactly these sprites at exactly these positions and sizes (replacing the layout that was taken from gregbrunk's TopBarKit and that does
-not match this device). The shapes follow the skin (design of this project, not from the device); the states, sizes, positions, colour depth are the screen's:
-- Flat (Factory): outlined boxes, "on" boxes filled with the text colour, battery bars in the text colour.
-- Neon (Night Circuit, Preset 2, Preset 3): the same, "on" boxes and battery bars in the accent colour.
-- Gaming 3D: chamfered boxes.
-Semantic battery colours stay as the factory has them: red (empty, low), amber (2 bars), green (charging).
-`TbState` selects the state (time, Caps, Num, padlock, WIN/MAC, connection USB/2.4G/BT1/BT2/BT3, battery percentage, charging). Every sprite is rounded to
-ARGB4444 before it is drawn, so the preview shows what an install of these sprites shows. `catalogue()` lists the 35 sprites by the screen's icon numbers.
-Tool: `render_statusbar --fonts <dir> --out <dir> [--skin all|<name>] [--raw on|off]`.
+The images flashed on 2026-12-11 were compared with the original, byte range by byte range, on exactly the regions that make up the status bar: no icon descriptor and no icon pixel differs in either image. The 4x4 Page 22 candidate differs only in the project size field; the all-pages image also differs in three records (the clock of page 1 and the battery digits of pages 2 and 3). What the all-pages image drew behind the bar has not been compared yet (the image file was not found by the tool).
 
-Not the same as the device yet: letters are Inter; the factory sprites' shapes are the maintainer's firmware's own and are not copied.
+## The preview
 
-## A1. Decision (2026-12-14)
+`l99-render::statusbar` draws these sprites at these positions and sizes, for every skin, and rounds each sprite to ARGB4444 before it draws it, so the preview shows what an install of the same sprites shows.
 
-The Rust renderer is the reference for the top bar. The Designer's older preview (Python) is replaced when the Rust renderer takes over.
+- The shapes follow the skin (this mapping is a design choice of this project, not taken from the device): the **soft** family has outlined boxes and bars in the text colour; the **neon** family fills "on" boxes and battery bars with the accent colour; the **chamfer** family has angled boxes. The family comes from the skin's `bar` field (default: flat gives soft, neon gives neon, gaming3d gives chamfer).
+- What the states mean is the firmware's. The meaning colours stay fixed whatever the skin: red (empty or low battery), amber (two bars), green (charging). Skins are refused when these colours would be hard to see against the page ([SKINS.md](SKINS.md)).
+- `TbState` selects the state: time, Caps, Num, padlock, WIN or MAC, USB / 2.4G / BT1 / BT2 / BT3, battery percentage and charging. `catalogue()` lists the 35 sprites by the screen's icon numbers.
+- Assumptions: that the second icon of the Caps, Num and padlock pairs is the "on" state, and the battery percentage thresholds used to pick one of the seven battery sprites in the preview (the firmware chooses on the device).
+- The plate behind the bar (a line in Flat and Neon, angled lines in Chamfer) is the preview's own drawing, taken from the maintainer's Designer; it is not part of the sprites and not written into the image.
 
-## B. Writing the sprites into the firmware (REQUIRED, not done)
+Tool: `render_statusbar --fonts <dir> --out <dir> [--skin all|<name>] [--raw on|off]` writes six states per skin, a sheet of all 35 sprites and a strip with all skins.
 
-What is now established (read from the project's own builder and the survey): the sprites are icons; the records stay as they are (positions, ids, icon
-ranges are the firmware's); only the pixel data of icons 1..21 and 30..43 change. The builder already has the mechanism: `place_icon(i, w, h, px, fmt)`
-appends the new data at the end of the used area, repoints the icon descriptor in both language banks (it refuses when the two banks differ), updates the
-project size field and registers the changed ranges; `validate()` refuses any changed byte outside the registered ranges and any size change. So the allowed
-change set is: 35 icon descriptors x 2 banks (12 bytes each), 26,606 bytes of appended icon data, the project size field. Nothing else.
+## Writing the status bar into the image
 
-Order of work:
-1. DONE: read-only survey (L99-SBSURVEY-R1.ps1).
-2. NEXT (read-only): compare the images that were flashed (4x4 candidate 77C3..., all-pages R4 10147E76...) with the original on these icons and records, to know
-   whether the status bar was touched on 2026-12-11 (L99-SBCOMPARE-R1.ps1).
-3. Rust encoder for ARGB4444 exists (`encode_argb4444`, `decode_argb4444`, tested against the builder's decoder arithmetic). Still to check: the new data must fit
-   into the padding that the builder reports (26.6 KB on top of what the other pages need).
-4. Patcher in `l99-fw` with the output gate of the spec: size 127,599,044 bytes; changed ranges only the three kinds above; CRC and SHA-256 shown; all other pages and
-   the Mini Numpad byte-identical to the trusted original.
-5. Preview equals install: decode the 35 icons back from the patched image and compare them with `statusbar::catalogue` (rounded).
-6. Firmware tab: the status bar style is part of the one consolidated image, flashed with everything else after the typed confirmation. Restore original removes it.
-7. Supervised device check (only after approval): clock, Caps, Num, connection and battery must still change live: the sprites are only the pictures.
+Implemented offline, see [FIRMWARE_PATCHER.md](FIRMWARE_PATCHER.md). The records stay as they are; only the pixels of the 35 icons change. The new art is appended after the project's end (the padding after it, 56,404,500 bytes, is all zero) and the 70 icon descriptors (35 icons in two language banks) are repointed. The project end moves from 0x00A355EC to 0x00A3BDF6, which is 26,634 bytes: 26,606 of art and 28 of alignment.
 
-Until step 5 passes the app must not offer to install a status bar.
+Reference results of `sbpatch --dry-run` for the five built-in skins (2026-12-14, built with the variable font engine; another font engine gives other hashes):
 
+| Skin | SHA-256 of the patched image | Screen CRC32 |
+|---|---|---|
+| Factory | A9E8C04BF37A9888AA1B4F250629EF7F17B74A6476A26907F5E8D7E57A48F058 | 0x53394168 |
+| Night Circuit | 601005E70BF0EE1BB86A2DD3CC966E3E0FAD88A18E66198517D973A5D28D475F | 0x9F6686DB |
+| Preset 2 | 853F42B37566E909F2B0907FD251DFD211CF8D78152509F50628E00195BAEBBF | 0xBEAA42C2 |
+| Preset 3 | B35A6552AAB66DBD0F1AD01B1FEF83ADE9A5C463B528D2F9DD4908BB59E50263 | 0x7EB88A8D |
+| Gaming 3D | BFEE07C1D157D269F9091424F298A9EBD80410BBB3130D63912ABF2059958A83 | 0x8932FCD9 |
 
-## Skins and the status bar (SKINS-R1)
+All five passed the output gate, the read-back of the new art from both language banks, and the preview-equals-install comparison (0 differing pixels in six states).
 
-The status bar sprites follow the skin: the colours of the skin and its `bar` shape family (soft, neon, chamfer) decide how the 35 sprites are drawn; the meaning colours
-(red, amber, green) stay fixed. New skins are added as Skin Pack files (docs/SKINS.md), checked by the readability rules, and are available to the previews and to `sbpatch --skin <name>`.
-Every offline image is built from the trusted original, so one skin is in an image at a time and skins never stack.
+## Status of the work
 
+1. Read-only survey of the original image: done.
+2. Flashed images compared with the original: done.
+3. Encoder and decoder for ARGB4444: done, tested.
+4. Patcher with output gate: done, offline.
+5. Preview equals install: done, offline (every `sbpatch` run).
+6. Firmware tab: the status bar as part of the one consolidated image, with the typed confirmation: not done.
+7. Supervised check on the device: not done. It needs the owner's explicit approval; the clock, Caps, Num, connection and battery must still change live because the sprites are only the pictures.
+
+Until steps 6 and 7 are done the application must not offer to install a status bar, and the preview must not be described as what the device shows.
+
+<!-- DOC-SYNC: 20261214-FULL-R2 -->
+## Corrections and the Designer (2026-12-14)
+
+* Of the 21 pages with a status bar, 12 have no background picture of their own (pages 1, 2, 3, 4, 8, 9, 10, 11, 14, 18, 21 and 22; the background entry has size 0) and nine have a compressed picture (pages 5, 12, 13, 15, 16, 17, 19, 20 and 23). An earlier text said 11.
+* The Designer's Firmware tab builds these status bar images with the same code and the same checks (see FIRMWARE_PATCHER.md).

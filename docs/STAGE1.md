@@ -1,32 +1,35 @@
-# Stage 1: Page 22 preview in Rust (update B)
+# Stage 1: the Page 22 (OpenDeck) preview
 
-Crates: `l99-core` (12-unit geometry, layout reader, the five skins) and `l99-render` (the renderer and a command line tool).
+Crates: `l99-core` (layout reader, geometry, skins) and `l99-render` (renderer and the tool `render_page22`).
 
-## How close to the current renderer
+## What follows the reference renderer
 
-The current renderer (Python, Pillow) was used as the reference for everything that is not text:
+The reference is the maintainer's existing Python renderer. Everything that is not text is checked against values taken from it:
 
 | Part | State |
 |---|---|
-| Tile geometry (`l99_units.rect` plus the 3 px inset) | same numbers, checked in tests |
-| Tile body: rounded rectangle, 2 px rim (neon) or 3 px corners (flat) | pixel exact: the corner pixels are read from the library's own output |
-| Icons (31 keys, flat style) | drawing instructions recorded from the current `_shape` and `_cutouts` code; run on a 4x mask and shrunk with the same Lanczos filter. Mean difference to the real icon: about 0.2 of 255 |
-| Glass overlay | step by step port of `render_glass` (blur, polygons, lines, premultiplied Lanczos). Mean alpha difference about 0.25 of 255. Like the current renderer it also covers the two tile corners that the rounded tile does not (use `--clip-glass` to prevent that) |
-| Status bar (flat, neon, Gaming 3D lines), badges, battery, glow | same pixels; clock, badge and battery text use the new font |
-| Header | accent bar, underline and text positions of `l99_header_common` |
-| Layout reader | reads the legacy format (`grid_x`, `grid_width`, ...) and the 12-unit format; the default icon follows `open_deck_position` like the current code |
-| Skins | all five from the `STYLES` table (Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D) |
+| Tile rectangles | The 12-unit geometry of `layout` equals the reference's `l99_units.rect` (plus the 3 px inset used by the page), checked on 11 brick layouts |
+| Icon box and label position | The rule of the reference's `lego_grid_profile`: 6 px padding, a label band of 14 to 24 px at the bottom, the largest square that fits, and the centred-label variant. Checked on 12 tile sizes |
+| Tile body | Rounded rectangle with a 2 px rim (3 px corners for the flat skin), built from corner tables read from the reference's own output, so every pixel agrees for any tile size |
+| Icons | 31 flat icons. The drawing calls of the reference were recorded (not retyped) into `icondata` and are executed on a 4x mask and shrunk with the same Lanczos filter. The sun rays of `bright` and `screen` and the spokes of `chrome` are computed with the reference's own floating point formula, because rounded coordinates moved one pixel column (found by a failing test) |
+| Glass | A step by step port of the reference's glass overlay (inner shadow, curved gloss, streak, rim light, bounce) |
+| Header | Accent bar, back label, title with its accent shadow, code and underline, at the reference's positions |
+| Layout reader | Reads the legacy format (`grid_x`, `grid_width`, `brick_type`, ...) and the 12-unit format; the default icon follows `open_deck_position` like the reference |
+| Skins | The five skins of the reference's `STYLES` table |
+| Custom icons | `asset:<file>` bricks read a PNG from the assets folder (plain file names only, at most 12 MiB) |
+
+Measured on the maintainer's layout (Preset 3, glass off) against the Designer's own render, before the status bar was rebuilt: tile frames 0.00 and the page body (rows 80 and below) 0.32 (mean absolute difference, out of 255). The remaining body difference is the text and the letters inside the icons (Inter instead of the reference font), and the custom image of one tile. A reference picture is in `tests/vectors` and is used by the integration tests.
 
 ## What is different or missing
 
-- **Text** uses Inter (the maintainer's font set), not Segoe UI. With the `vfont` feature the bold and regular weights come from `Inter-Variable.ttf` (weights 700 and 400); without it the default weight is used and bold is emulated. Letter shapes and widths differ from the current renderer; the vertical position follows the current one (baseline 0.414 em below the line middle).
-- **Gaming 3D**: its 3D tiles and 3D icons (`render_tile`, `render_icon`) are not ported; the skin is drawn in the Neon style and the tool says so.
-- **Icon box**: the rule `side = 84 % of the smaller edge`, label tiles moved up, was inferred from one tile size (74 x 94). The current `lego_grid_profile.icon_box` source has not been read, so other tile sizes are unverified.
-- Label position: only `bottom` is drawn. Custom icons: PNG only.
-- Real-Time Data, Home, Play and Numpad pages: Stage 2.
+- **Text** uses Inter. With the `vfont` feature the bold and regular weights come from `Inter-Variable.ttf`; without it the default weight is used and bold is emulated. Letter shapes and widths differ from the reference; the vertical position follows it.
+- **The status bar** is no longer the reference's three-badge picture. It is the sprite based bar described in [STATUSBAR.md](STATUSBAR.md). The integration tests switch it off when they compare with the reference picture.
+- **Glass default of this tool:** `render_page22` still draws unclipped glass unless `--clip-glass` is given (like the reference, which lets a little grey show at two tile corners). The Stage 2 pages clip by default; aligning this tool with that decision is open.
+- Labels are drawn at the bottom and centred; other positions are drawn at the bottom with a warning. Custom icons must be PNG; other formats show the `IMG` placeholder.
+- Gaming 3D (its 3D tiles and icons) is not ported; it is drawn in the Neon style with a warning.
 
-## Checks that run with `cargo test`
+## Tool
 
-- raster primitives against the image library's pixel patterns, Lanczos and blur against its numbers;
-- tile pixels, icon shapes and glass samples against the current renderer;
-- the tile frames, the icons of plain tiles and the status bar glow against the Designer's own render of the maintainer's layout (`tests/vectors/page22_plugin_preset3_glass_off.png`).
+`render_page22 (--sample | --layout <layout.json>) --fonts <dir> --out <dir> [--skin <name>] [--glass on|off] [--clip-glass] [--status on|off] [--assets <dir>] [--reference <png>] [--name <stem>]`
+
+With `--reference` it prints difference measures (whole page, body, tile frames, header, status bar) and writes a side by side picture: reference, this render, difference.

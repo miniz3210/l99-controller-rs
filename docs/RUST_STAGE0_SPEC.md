@@ -306,3 +306,43 @@ Stages 1 and 2 need no firmware file.
 - Decision (2026-12-14): the status bar is drawn completely new for each skin (option X). Skins can be added later without code: Skin Pack JSON files (schema l99-skin-pack-v1) in %APPDATA%\L99Live\skins, checked by readability rules (docs/SKINS.md). A new shape family needs code (BarShape).
 - Skins are one global choice, the screen image is always built from the trusted original, a different skin means a new image and a flash through the Firmware tab.
 
+## 16. Where the work stands (STATUS-20261214-DOCS-R1)
+
+State on 2026-12-14. This section summarises the stages; the sections above are the plan and keep their original wording.
+
+| Stage | State |
+|---|---|
+| 1 Page 22 preview | Done. See STAGE1.md |
+| 2 Home, Play, Numpad, Real-Time Data (sample values) | Done. See STAGE2.md |
+| Status bar, preview | Done: the screen's own records and sprites, per skin. See STATUSBAR.md |
+| Skins | Five built-in skins and Skin Pack files. See SKINS.md |
+| 3a Firmware import and trust | Partly: the trust list is built in with one entry and the original is opened only after its SHA-256, size and tables are checked; the import flow and the state file are not written |
+| 3b Image codec, CRC, patcher | Partly: SHA-256, the screen CRC32, the ARGB4444 icon codec, the interface file reader and `place_icon` are done; page background encoding and the touch table are not |
+| 3c Output gate | Done for the status bar patch |
+| 3d Flash transport | Not started. No flash code and no device access exist in this repository |
+| Firmware tab and supervised device check | Not done; they need the owner's explicit approval |
+| 4 No Python | Not started: the Designer and the OpenDeck plugin are not in this repository yet |
+
+Open items: what the all-pages image flashed on 2026-12-11 drew behind the status bar; the on and off meaning of the Caps, Num and padlock icon pairs; the final verify value for a patched image (the two images flashed on 2026-12-11 reported the CRC32 of the image, the original did not); labels on the narrow Home tiles; the Page 22 glass default; fonts embedded in the executable; live values for Real-Time Data.
+
+<!-- DOC-SYNC: 20261214-FULL-R2 -->
+## 18. Where the work stands, evening of 2026-12-14
+
+This section replaces the stage table of section 16 where they differ.
+
+| Stage | State |
+|---|---|
+| 1 Page 22 preview | Done |
+| 2 Home, Play, Numpad, Real-Time Data (sample values) | Done |
+| Status bar, skins, Skin Pack | Done (offline) |
+| Glass | Done: one global setting, ON by default, one-click apply |
+| 3a Firmware import and trust | Partly: the trust list and the checks on the original are built in and used by the Firmware tab; a stored state file for several firmware versions is not written |
+| 3b Image codec, CRC, patcher | Partly: the status bar patch is done; page backgrounds, a new Page 22 and Home layout in a full image, and the touch table are not |
+| 3c Output gate | Done for the status bar patch |
+| 3d Flash transport | Not started. No flash code and no device access for the screen exist in this repository |
+| 4 No Python | Partly: the plugin and Designer are in Rust and the previews no longer start Python. The full screen image builds of earlier work still use the maintainer's Python builder |
+| Firmware tab | Offline builds exist; the flash step and a supervised device check are not built |
+| Live data | Built (off by default, wired keyboard only); not yet run on a device by this work |
+| Designer | Six tabs; the open items of the earlier Designer list (Auto Refresh, Layout fit and similar) are not done |
+
+Open items: what the all-pages image flashed on 2026-12-11 drew behind the status bar; the on and off meaning of the Caps, Num and padlock icon pairs; the final verify value for a patched image; keyboard effects, audio spectrum, upload and library, 2.4G dongle and Bluetooth (protocol evidence needed first); the licence audit of the dependencies; OpenDeck images to the physical Page 22.

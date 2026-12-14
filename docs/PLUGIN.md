@@ -1,0 +1,131 @@
+# The OpenDeck plugin and Designer (crate l99-plugin)
+
+One program, `aula_l99_opendeck`, is the OpenDeck plugin `com.aula.l99` and hosts the web Designer on `http://127.0.0.1:47099/` (localhost only, Host check, JSON only).
+It is the Rust plugin that is installed today, moved into this repository and changed in four ways: no Python, user skins, a Firmware tab, and a Live tab.
+
+## Previews: no Python, no second program
+The Designer draws the Page 22, Home, Play, Real-Time Data and Numpad previews with the same code as the tools `render_page22` and `render_pages`.
+With the default feature `inproc` that code is compiled into the plugin: `build.rs` reads the two tool sources from `crates/l99-render/src/bin`, changes four things (see
+`src/cli_transform.rs`: `main` is renamed, `run` becomes public, the arguments come from `cli_args`, the printed lines are collected) and includes the result as modules.
+The smoke test `designer_smoke` draws everything both ways (in the plugin and with the separate tools) and compares the pictures byte by byte.
+Without the feature (`--no-default-features`) the Designer starts the tools from a `tools` folder instead.
+The font Inter is embedded; it is written once to `%APPDATA%\L99Live\runtime\fonts` unless a folder with an Inter font is named in `designer.json` (`fonts_dir`).
+
+## Skins
+The five built-in skins and the Skin Pack files of `%APPDATA%\L99Live\skins` (see SKINS.md). Files that are refused are shown with their reasons on the Skin tab.
+
+## Firmware tab (offline)
+`/api/firmware`, `/api/firmware/original`, `/api/firmware/build`. The user names the original `UartTFT-II_Flash.bin`; it is checked against the trusted size and SHA-256
+(a verified copy can be kept in `%APPDATA%\L99Live\firmware\stock`). A build draws the 35 status bar sprites of the chosen skin, appends them to a copy of the original, runs the output gate,
+reads the new art back from both language banks, compares the bar drawn from the image with the preview, and writes ONE new file
+`OFFLINE_ONLY_STATUSBAR_<skin>_<time>_NOT_FOR_FLASH.bin` to `%APPDATA%\L99Live\firmware\out` (never overwriting). "Check only" does everything except writing the file.
+Nothing here flashes or talks to a device. The same code as the command line tool `sbpatch` (`firmware_build.rs`).
+
+## Live tab: the only part that touches the keyboard
+Sends the clock, the CPU and GPU load and the weather to the wired keyboard (USB 0C45:800A, vendor collection 0xFF13:1, 64 byte feature reports) so that the keyboard's clock and the
+screen's Real-Time Data page show them. Ported from the maintainer's command line live sender (user-tested on 2026-12-11); the packet layout is the one of gregbrunk's KeyboardProtocol (MIT).
+* OFF by default. Nothing is sent, and no device is opened, until the user switches it on in the Live tab (a confirmation is asked, and the request must carry `confirm: true`). The setting is
+  saved in `%APPDATA%\L99Live\config.toml`; only a saved `enabled = true` makes the plugin start sending when OpenDeck starts.
+* "Preview packet" shows the values and the bytes and uses no device. "Send one packet now" (confirmed) opens the device once.
+* Only the opcodes 0x18, 0x28, 0x02 (and 0x78, not used) can be sent. The sender retries every 5 seconds while the device cannot be opened (cable not connected, or the vendor program
+  DeviceDriver.exe is running and holds the device).
+* The OpenWeatherMap key is stored in the Windows credential store (service L99Live) and never shown or returned; Open-Meteo needs no key.
+* Not included: the 2.4G dongle (05AC:024F) and Bluetooth, temperatures of the CPU and GPU (no validated source), keyboard lighting effects, the audio spectrum feed.
+
+## HTTP routes added to the Designer
+| Route | Method | What |
+|---|---|---|
+| `/api/firmware` | GET | trust data, the original, skins, images built |
+| `/api/firmware/original` | POST | check (and keep a copy of) the original |
+| `/api/firmware/build` | POST | build an offline image or check only (`dry_run`) |
+| `/api/live` | GET | settings, state, whether a key is stored (never the key) |
+| `/api/live/config` | POST | change settings; switching on needs `confirm: true` |
+| `/api/live/key` | POST | store the weather key |
+| `/api/live/preview` | POST | packet values and bytes, no device |
+| `/api/live/send-once` | POST | one packet to the keyboard, needs `confirm: true` |
+| `/api/live/stop` | POST | switch sending off |
+All POST bodies must be JSON; the existing Host check applies to every route.
+
+## Deployment (not part of this repository's tests)
+One executable plus the plugin manifest. Build with `cargo build --release -p l99-plugin --features vfont`, name the executable as the installed one, keep a backup of the old one, close OpenDeck,
+copy, start OpenDeck. The first Designer preview writes the font to the runtime folder. The files in `%APPDATA%\L99Live` (`designer.json`, `grid.json`, `layout.json`, `home_layout.json`, `config.toml`, `skins`) are kept.
+
+## Tests
+`cargo test --workspace` runs the 45 tests of the plugin core (Designer API, IPC, layout validation) and the tests of every module here: live packet bytes and settings, the routes (including that nothing
+is switched on or sent without a confirmation), the offline image build on a synthetic screen image, the embedded font, the build transformation. No test opens a device or the network.
+
+<!-- GLASS-R1 -->
+## Global Glass (one setting for every page)
+
+The only control is the checkbox "Glass effect (all pages)" on the Designer's Skin tab. It is saved as `glass` in `%APPDATA%\L99Live\home_layout.json`.
+* Home, Play, Real-Time Data and Numpad follow it directly.
+* Page 22 keeps a Glass flag on every brick in `layout.json` (the screen builder reads them). They now follow the global setting:
+  after every successful save of page settings or of a layout the page calls `POST /api/glass/sync`, which sets every brick to the global value. A backup
+  `layout.json.pre_global_glass_<time>` is made first, the file is replaced atomically, and nothing is written when the bricks already agree.
+* A Page 22 preview draws Glass as the bricks say when they agree with each other (so an unsaved choice of the Skin tab shows at once); when they disagree
+  (an older layout with per-brick Glass) the saved global setting wins.
+* The Layout tab's per-brick Glass checkbox is greyed out ("global: Skin tab"); whatever it held is overwritten at the next save.
+* Nothing changes by itself: until page settings or a layout is saved the files stay as they are, and a note under the checkbox says when the pages differ
+  (for example Home OFF and Page 22 ON) and what to press.
+* `GET /api/glass` returns the state (`global`, `page22_bricks`, `page22_on`, `consistent`, `message`). The tool `glass_check --dir <folder> [--set-global on|off] [--sync]`
+  shows and, on a COPY of the files only (it refuses the live folder), changes the setting; the build script uses it to test the chain on copies of your own files.
+
+<!-- GLASS-R4 -->
+## Global Glass, round 2: ON by default and one click to unify
+
+* **Default ON.** When `home_layout.json` has no `glass` value (or the value is not true or false), Glass is ON for every page; a Page 22 brick without a Glass flag counts as ON.
+  The Home, Play, Real-Time Data and Numpad previews and the Page 22 preview use that default (`glass::home_effective`, `glass::global_or_default`). A saved `true` or `false` is
+  never overruled by the default.
+* **One click to unify.** The Skin tab has the button "Apply Glass ON to all pages" (a confirmation is asked first). It calls `POST /api/glass/apply` with `{"glass": true, "confirm": true}`:
+  `home_layout.json` gets `glass: true` (backup `home_layout.json.pre_global_glass_<time>` first, atomic write, every other field kept) and every brick of `layout.json` is set to ON
+  (backup `layout.json.pre_global_glass_<time>` first). Nothing is written, and no backup is made, for a file that already has the value. The page reloads afterwards.
+  The route needs a saved Home layout (`409 NO_HOME_LAYOUT` otherwise) and refuses a request without `confirm: true`. The button is greyed out when everything already is ON.
+* Per-brick Glass of the Layout tab stays greyed out; the checkbox "Glass effect (all pages)" with Save page settings is still the way to switch Glass OFF for every page.
+* `POST /api/glass/sync` (called by the page after every saved Home setting or layout) uses the same global value, the default included.
+* `glass_check --dir <copy> [--set-global on|off] [--sync] [--apply on|off]` runs the same code on a COPY of the files (it refuses the live folder); the build script tests the chain with it.
+* Known limit: the value that the Home tab itself shows when NO Home layout has been saved yet comes from the Home layout default of the plugin source, which this change does not alter.
+
+<!-- LIVE-LOCATION-R5 -->
+## Live tab: no built-in location, Open-Meteo by default, and a place search
+
+* **No place is built in.** The location name, latitude and longitude are empty by default (the settings file `config.toml` has no `lat` and `lon` until a place is chosen). The default weather
+  source is Open-Meteo (no key). A source that is already saved in an existing `config.toml` is never changed.
+* **Without a location no weather is requested at all** (no network use for it); the Live status says so. The clock, CPU and GPU still work.
+* **Finding a place.** The Live tab has "Find your location": type a town or city, press Search (or Enter), choose one of up to five places (name, country, coordinates rounded to 4 decimals);
+  the three fields are filled and are saved with "Save settings". The latitude and longitude can also be typed; both must be set or both empty, and they are checked in the page before saving.
+  "Clear location" empties the three fields (press Save settings to keep that).
+* **What goes over the network, and when.** The text typed in the search box goes to the weather source chosen in the Live tab (Open-Meteo by default; OpenWeatherMap only when it is chosen and a key
+  is stored) ONLY when Search is pressed. Nothing uses the computer's location or the IP address. The route is `POST /api/live/search` with `{"q": "<place>", "service": "open-meteo"}`;
+  a request that is not JSON, has no text, text outside 2 to 80 characters, control characters, or a service that is not one of the two is refused before anything is sent.
+* **Keys.** The weather key is still kept in the Windows credential store and never returned. Error texts of the network library, which contain the whole address with `appid=<key>`, are now cleaned
+  (`live_search::redact`) before they are stored or shown.
+* `live_search_try --q <place> [--service open-meteo|openweathermap]` runs one real search from the command line (it only sends that text); the build script runs it only when asked (`-TrySearch`).
+
+<!-- DOC-SYNC: 20261214-FULL-R2 -->
+## Current behaviour (2026-12-14, evening)
+
+The sections above were written step by step; where they differ from this one, this one is right.
+
+* **Tabs:** Layout, Home, Skin, Settings, Firmware, Live. The plugin keeps the OpenDeck integration, the IPC pipe and the Designer API of the earlier plugin (45 tests travel with it).
+* **Previews:** drawn inside the plugin by the code of `render_pages` and `render_page22`; the font Inter is embedded and written once to `%APPDATA%\L99Live\runtime\fonts` (a folder named in `designer.json` as `fonts_dir` wins). A test draws every page both ways (in the plugin and with the separate programs) and compares the pictures byte by byte.
+* **Glass:** one global setting, ON when nothing is saved. The Skin tab's checkbox with "Save page settings" is the only control; "Apply Glass ON to all pages" asks first, saves `glass: true` in `home_layout.json` and sets every Page 22 brick to ON (backups `*.pre_global_glass_<time>` first; nothing is written for a file that already has the value). Page 22 bricks follow the global value after every saved setting or layout. The per-brick Glass checkbox of the Layout tab is greyed out.
+* **Live tab:** off by default, wired keyboard only. Open-Meteo is the default weather source; the location name, latitude and longitude are empty until you choose a place ("Find your location": type a town or city, press Search, choose one of up to five places, Save settings; or type the coordinates, both or none). Without a location no weather is requested. A saved OpenWeatherMap source or location in an existing `config.toml` is kept. "Clear location" empties the three fields.
+* **What goes over the network:** only the text of a place search (when Search is pressed) and, while live sending is on and a location is set, the weather request, both to the source chosen in the Live tab.
+* **Routes added since the first version:** `GET /api/glass`, `POST /api/glass/sync`, `POST /api/glass/apply` (needs `confirm: true` and a saved Home layout), `POST /api/live/search`. All POST bodies must be JSON and the Host check applies to every route.
+
+### Install and roll back (manual)
+
+1. Quit OpenDeck from its tray icon.
+2. Keep a copy of `%APPDATA%\opendeck\plugins\com.aula.l99.sdPlugin\x86_64-pc-windows-msvc\bin\com.aula.l99.exe`.
+3. Build with `cargo build --release -p l99-plugin --features vfont`, copy `aula_l99_opendeck.exe` over that file, start OpenDeck, open `http://127.0.0.1:47099/`.
+4. To roll back, quit OpenDeck and copy the old file back. The manifest and `%APPDATA%\L99Live` are not touched by either step.
+
+### Known limits and observations
+
+* The Live tab's sending and the Firmware tab have not been run against a device by this work.
+* The Page 22 preview draws the glass unclipped (the Stage 2 pages clip it); aligning them is open.
+* The Gaming 3D skin is drawn in the Neon style (its 3D art is not ported), so a Page 22 preview in that skin reports one warning.
+* On the Skin tab the note "Unsaved changes" has been seen right after the page loaded; its cause has not been investigated.
+* The plugin's image backend is still the earlier mock: OpenDeck button images do not reach the physical screen.
+* The Home tab's own default layout (used when no Home layout has been saved) has Glass ON in this version.
+* Nothing audits the licences of the plugin's dependencies yet; see THIRD_PARTY_NOTICES.md.

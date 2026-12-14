@@ -16,7 +16,7 @@ Both fonts are used under the SIL Open Font License 1.1. The font files and the 
 Do not commit a font without its licence file.
 
 ## Rust crates
-The renderer uses `fontdue`, `png` and `serde_json` (and `ttf-parser` with the `vfont` feature). Their licences are those of the crates; run `cargo tree` for the list.
+The programs use `fontdue`, `png`, `serde_json`, `sha2` (and `ttf-parser` with the `vfont` feature) and, in the plugin, the crates listed under "Added with the plugin" below. Their licences are those of the crates and of the crates they depend on; run `cargo tree` for the list.
 
 ## Firmware
 No original firmware is stored or distributed by this repository. Users supply their own original `.bin`; the application checks it against a SHA-256 trust list.
@@ -47,3 +47,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+<!-- DOC-SYNC: 20261214-FULL-R2 -->
+## Added with the plugin (2026-12-14)
+
+* **Embedded font.** The plugin program contains the variable font Inter (SIL Open Font License 1.1). The licence text is in `assets/fonts`; keep it with any copy of the program.
+* **Live data.** The packet layout of the keyboard's clock and readout comes from the maintainer's own command line sender, which was cross-checked against the protocol file of gregbrunk/l99-control-center (MIT, see above). No source code of that project was copied.
+* **Dependencies of the plugin.** The plugin adds `openaction`, `tokio`, `image`, `hidapi`, `sysinfo`, `ureq`, `toml`, `chrono` and `keyring` (and the crates they use). Their licences are those of the crates. A licence audit of the whole dependency tree (for example with `cargo deny` or `cargo about`) has not been run; do that before distributing a built program.
+* **Weather services.** The optional place search and weather requests go to Open-Meteo (or OpenWeatherMap when chosen); their terms of use apply to anyone who switches those features on.

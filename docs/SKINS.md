@@ -54,3 +54,8 @@ and against the panel; otherwise a red skin could hide the low battery warning. 
 
 ## Examples
 `assets/skins/` of the repository has `Sunset.json` and `Mint.json` (valid). Copy a file into the skins folder to use it.
+
+<!-- DOC-SYNC: 20261214-FULL-R2 -->
+## In the Designer (2026-12-14)
+
+The Designer's Skin tab lists the five built-in skins and the files of the skins folder (the list is read again at most every 30 seconds, so a new file appears without restarting OpenDeck), and shows the reasons for every file that was refused. The Firmware tab and the previews use the same list. Glass is a global setting that is independent of the skin (ON by default).

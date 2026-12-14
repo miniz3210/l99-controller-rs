@@ -1,6 +1,6 @@
 [package]
 name = "l99-plugin"
-description = "OpenDeck plugin and web Designer for the AULA L99 (single executable) and the firmware tools sbprobe and sbpatch"
+description = "OpenDeck plugin with the web Designer for the AULA L99 (no Python), live data, offline firmware images, and the tools sbprobe and sbpatch"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,11 +8,35 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = []
-# bold and regular weights of the sprite text from the variable font (forwards to l99-render)
+# inproc: the two render tools are compiled into the plugin (one program, no tools folder). The build script turns it on only when it could
+# prepare their source; without it the Designer starts the tools as separate programs.
+default = ["inproc"]
+inproc = []
+# bold and regular weights of the text from the variable font (forwards to l99-render)
 vfont = ["l99-render/vfont"]
 
 [dependencies]
 l99-core = { path = "../l99-core" }
 l99-render = { path = "../l99-render" }
 l99-fw = { path = "../l99-fw" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# the plugin side: versions of the build that is installed today (Cargo.lock of L99-DESIGNER-LAYOUT-UIFIX-R1)
+openaction = "=2.8.0"
+tokio = { version = "=1.54.1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal"] }
+anyhow = "1"
+log = "0.4"
+async-trait = "=0.1.92"
+base64 = "0.22"
+image = "=0.25.10"
+simplelog = "=0.12.2"
+named_pipe = "=0.4.1"
+sha2 = "0.10"
+time = "0.3"
+# live data (versions of the maintainer's live sender L99-LIVE-SENDER-R3, user-tested on 2026-12-11)
+hidapi = "2"
+sysinfo = "0.30"
+ureq = { version = "2", features = ["json"] }
+toml = "0.8"
+chrono = "0.4"
+keyring = { version = "3", features = ["windows-native"] }
