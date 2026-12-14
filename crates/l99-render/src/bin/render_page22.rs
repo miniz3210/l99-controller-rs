@@ -1,7 +1,7 @@
 //! Command line renderer for the Page 22 preview (development and acceptance tool).
 //!
-//! render_page22 (--sample | --layout <layout.json>) --fonts <dir> --out <dir> [--glass on|off] [--skin <name>]
-//!               [--assets <dir>] [--reference <png>] [--name <file stem>]
+//! render_page22 (--sample | --layout <layout.json>) --fonts <dir> --out <dir> [--skin <name>] [--glass on|off]
+//!               [--clip-glass] [--status on|off] [--assets <dir>] [--reference <png>] [--name <file stem>]
 
 use l99_core::layout::{parse_layout, PageSpec};
 use l99_core::skin;
@@ -16,11 +16,21 @@ struct Args {
     sample: bool,
     skin: String,
     glass: bool,
+    clip_glass: bool,
+    status: bool,
     fonts: Option<PathBuf>,
     assets: Option<PathBuf>,
     out: PathBuf,
     reference: Option<PathBuf>,
     name: Option<String>,
+}
+
+fn on_off(key: &str, val: &str) -> Result<bool, String> {
+    match val.to_lowercase().as_str() {
+        "on" | "true" | "1" => Ok(true),
+        "off" | "false" | "0" => Ok(false),
+        _ => Err(format!("{} must be on or off, got {}", key, val)),
+    }
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -29,6 +39,8 @@ fn parse_args() -> Result<Args, String> {
         sample: false,
         skin: "Night Circuit".to_string(),
         glass: true,
+        clip_glass: false,
+        status: true,
         fonts: None,
         assets: None,
         out: PathBuf::from("."),
@@ -44,17 +56,17 @@ fn parse_args() -> Result<Args, String> {
             i += 1;
             continue;
         }
+        if key == "--clip-glass" {
+            a.clip_glass = true;
+            i += 1;
+            continue;
+        }
         let val = argv.get(i + 1).cloned().ok_or_else(|| format!("missing value after {}", key))?;
         match key {
             "--layout" => a.layout = Some(PathBuf::from(val)),
             "--skin" => a.skin = val,
-            "--glass" => {
-                a.glass = match val.to_lowercase().as_str() {
-                    "on" | "true" | "1" => true,
-                    "off" | "false" | "0" => false,
-                    _ => return Err(format!("--glass must be on or off, got {}", val)),
-                }
-            }
+            "--glass" => a.glass = on_off("--glass", &val)?,
+            "--status" => a.status = on_off("--status", &val)?,
             "--fonts" => a.fonts = Some(PathBuf::from(val)),
             "--assets" => a.assets = Some(PathBuf::from(val)),
             "--out" => a.out = PathBuf::from(val),
@@ -72,7 +84,7 @@ fn parse_args() -> Result<Args, String> {
 
 fn run() -> Result<i32, String> {
     let a = parse_args()?;
-    let sk = skin::by_name(&a.skin).ok_or_else(|| format!("unknown skin '{}'; Stage 1 knows only: Night Circuit", a.skin))?;
+    let sk = skin::by_name(&a.skin).ok_or_else(|| format!("unknown skin '{}'; known: Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D", a.skin))?;
     let fdir = a.fonts.clone().ok_or_else(|| "--fonts <folder with Inter*.ttf> is required".to_string())?;
     let fonts = Fonts::load_dir(&fdir)?;
     println!("FONT_UI={}", fonts.ui_path.display());
@@ -80,6 +92,8 @@ fn run() -> Result<i32, String> {
         Some(p) => println!("FONT_MONO={}", p.display()),
         None => println!("FONT_MONO=none"),
     }
+    println!("TEXT_ENGINE={}", fonts.engine());
+    println!("SKIN={}", sk.name);
     let spec: PageSpec = if a.sample {
         println!("INPUT=built-in sample (4x4)");
         sample_page22_4x4()
@@ -96,7 +110,10 @@ fn run() -> Result<i32, String> {
         spec
     };
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {}", a.out.display(), e))?;
-    let opts = RenderOptions { glass: a.glass, assets_dir: a.assets.clone() };
+    let mut opts = RenderOptions::new(a.glass);
+    opts.clip_glass = a.clip_glass;
+    opts.status_values = a.status;
+    opts.assets_dir = a.assets.clone();
     let (cv, rep) = render_page22(&spec, &fonts, &sk, &opts);
     let stem = a.name.clone().unwrap_or_else(|| format!("PAGE22_RUST_GLASS_{}", if a.glass { "ON" } else { "OFF" }));
     let file = a.out.join(format!("{}.png", stem));
@@ -110,7 +127,16 @@ fn run() -> Result<i32, String> {
         let m = metrics(&reference, &cv, &spec);
         let cmp = a.out.join(format!("compare_{}.png", stem));
         side_by_side(&reference, &cv).write_png(&cmp)?;
-        println!("METRICS whole={:.2} body={:.2} frame={:.2} header={:.2} reference={} compare={}", m.whole, m.body, m.frame, m.header, rp.display(), cmp.display());
+        println!(
+            "METRICS whole={:.2} body={:.2} frame={:.2} header={:.2} status={:.2} reference={} compare={}",
+            m.whole,
+            m.body,
+            m.frame,
+            m.header,
+            m.status,
+            rp.display(),
+            cmp.display()
+        );
     }
     Ok(0)
 }

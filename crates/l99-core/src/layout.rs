@@ -1,7 +1,7 @@
 //! 12-unit layout geometry and a tolerant reader for the Designer layout JSON.
 //!
-//! Geometry (measured from the working renderer and its known results):
-//! * a brick is placed on a grid of 12 horizontal units and `rows` rows;
+//! Geometry (verified against the current renderer, l99_units.rect plus the 3 px inset used by render_page22):
+//! * a brick sits on a grid of 12 horizontal units and `rows` rows;
 //! * left margin 3 px, gap between bricks 6 px, body starts at y = 83 and is 400 px high;
 //! * rectangles are `[x1, y1, x2, y2)` with x2 and y2 exclusive, rounded half up.
 
@@ -52,15 +52,19 @@ pub fn unit_rect(x: u32, y: u32, w: u32, h: u32, rows: u32) -> Rect {
 pub struct Brick {
     /// stable Btn id (follows the brick, not its position)
     pub btn: i32,
+    /// open_deck_position: selects the default icon (position modulo 16)
+    pub position: i32,
     pub x: u32,
     pub y: u32,
     pub w: u32,
     pub h: u32,
-    /// `static_icon` as saved: a skin icon name, `asset:<file>` for a custom image, or empty
+    /// `static_icon` as saved: a skin icon name, `icon_NN`, `asset:<file>` for a custom image, or empty
     pub icon: String,
     pub label: String,
     pub label_enabled: bool,
     pub label_position: String,
+    /// per-brick Glass flag as saved (the renderer uses the single global Glass switch instead)
+    pub glass_saved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,21 +147,23 @@ fn find_bricks(root: &Value) -> Option<&Vec<Value>> {
     None
 }
 
+/// Span (columns, rows) of a legacy brick type when no explicit size is given.
 fn legacy_span(kind: &str) -> (u32, u32) {
     let k = kind.to_lowercase();
-    if k.contains("big") || k.contains("2x2") {
+    if k.contains("2x2") || k.contains("big") {
         (2, 2)
-    } else if k.contains("wide") || k.starts_with("h_") || k.contains("h2") || k.contains("2x1") {
+    } else if k.contains("2x1") || k.contains("wide") || k.starts_with("h_") {
         (2, 1)
-    } else if k.contains("tall") || k.starts_with("v_") || k.contains("v2") || k.contains("1x2") {
+    } else if k.contains("1x2") || k.contains("tall") || k.starts_with("v_") {
         (1, 2)
     } else {
         (1, 1)
     }
 }
 
-/// Read the layout JSON saved by the Designer. Accepts the 12-unit format (`unit_x`, `unit_w`) and the legacy
-/// format (`grid_x`, `grid_y`, `brick_type`). Unknown fields are ignored and reported in the diagnostics.
+/// Read the layout JSON saved by the Designer. Accepts the 12-unit format (`unit_x`, `unit_w`, `grid_y`, `grid_height`)
+/// and the legacy format (`grid_x`, `grid_y`, `grid_width`, `grid_height`, `brick_type`). Unknown fields are ignored
+/// and listed in the diagnostics.
 pub fn parse_layout(root: &Value) -> Result<(PageSpec, Diagnostics), String> {
     let mut d = Diagnostics::default();
     let arr = match find_bricks(root) {
@@ -190,36 +196,41 @@ pub fn parse_layout(root: &Value) -> Result<(PageSpec, Diagnostics), String> {
                 keys_seen.push(k.clone());
             }
         }
-        let btn = get_i(o, &["btn_id", "btn", "open_deck_position", "position", "brick_id", "id"]).unwrap_or(i as i64) as i32;
+        let btn = get_i(o, &["btn_id", "btn", "open_deck_position", "position", "id"]).unwrap_or(i as i64) as i32;
         let x: u32;
         let y: u32;
         let w: u32;
         let h: u32;
+        let position: i32;
         if o.contains_key("unit_x") {
             units += 1;
             x = get_i(o, &["unit_x"]).unwrap_or(0).max(0) as u32;
-            w = get_i(o, &["unit_w", "units_w", "w_units"]).unwrap_or(3).max(1) as u32;
-            y = get_i(o, &["row", "grid_y", "y"]).unwrap_or(0).max(0) as u32;
-            h = get_i(o, &["row_span", "unit_h", "rows", "h"]).unwrap_or(1).max(1) as u32;
+            w = get_i(o, &["unit_w", "units_w"]).unwrap_or(3).max(1) as u32;
+            y = get_i(o, &["grid_y", "row", "y"]).unwrap_or(0).max(0) as u32;
+            h = get_i(o, &["grid_height", "row_span", "unit_h"]).unwrap_or(1).max(1) as u32;
+            // the 12-unit reader of the current renderer derives the position from the geometry
+            position = (y * 4 + x / 3) as i32;
         } else {
             legacy += 1;
             let gx = get_i(o, &["grid_x", "x", "col", "column"]).unwrap_or(0).max(0) as u32;
             let gy = get_i(o, &["grid_y", "y", "row"]).unwrap_or(0).max(0) as u32;
             let kind = get_s(o, &["brick_type", "type", "size"]).unwrap_or_default();
             let (sw, sh) = legacy_span(&kind);
-            let gw = get_i(o, &["grid_w", "w", "col_span"]).map(|v| v.max(1) as u32).unwrap_or(sw);
-            let gh = get_i(o, &["grid_h", "h", "row_span"]).map(|v| v.max(1) as u32).unwrap_or(sh);
+            let gw = get_i(o, &["grid_width", "grid_w", "col_span"]).map(|v| v.max(1) as u32).unwrap_or(sw);
+            let gh = get_i(o, &["grid_height", "grid_h", "row_span"]).map(|v| v.max(1) as u32).unwrap_or(sh);
             x = gx * 3;
             w = gw * 3;
             y = gy;
             h = gh;
+            position = get_i(o, &["open_deck_position"]).unwrap_or((gy * 4 + gx) as i64) as i32;
         }
         let icon = get_s(o, &["static_icon", "icon"]).unwrap_or_default();
         let label = get_s(o, &["static_label", "label"]).unwrap_or_default();
-        let label_enabled = get_b(o, &["label_enabled", "labelOn"]).unwrap_or(!label.trim().is_empty());
-        let label_position = get_s(o, &["label_position", "labelPos"]).unwrap_or_else(|| "bottom".to_string());
+        let label_enabled = get_b(o, &["label_enabled"]).unwrap_or(true);
+        let label_position = get_s(o, &["label_position"]).unwrap_or_else(|| "bottom".to_string());
+        let glass_saved = get_b(o, &["glass_enabled"]).unwrap_or(false);
         max_row = max_row.max(y + h);
-        spec.bricks.push(Brick { btn, x, y, w, h, icon, label, label_enabled, label_position });
+        spec.bricks.push(Brick { btn, position, x, y, w, h, icon, label, label_enabled, label_position, glass_saved });
     }
     if spec.bricks.is_empty() {
         return Err("the bricks array is empty".to_string());
@@ -253,11 +264,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn three_third_row_bricks_match_the_validated_rectangles() {
-        let r: Vec<Rect> = (0..3).map(|i| unit_rect(4 * i, 0, 4, 1, 3)).collect();
-        assert_eq!(r[0], Rect { x1: 3, y1: 83, x2: 104, y2: 210 });
-        assert_eq!(r[1], Rect { x1: 110, y1: 83, x2: 210, y2: 210 });
-        assert_eq!(r[2], Rect { x1: 216, y1: 83, x2: 317, y2: 210 });
+    fn rectangles_equal_the_current_renderer() {
+        // values from l99_units.rect (then +3 / -3 as render_page22 does)
+        assert_eq!(unit_rect(0, 0, 3, 1, 4), Rect { x1: 3, y1: 83, x2: 77, y2: 177 });
+        assert_eq!(unit_rect(3, 1, 3, 1, 4), Rect { x1: 83, y1: 183, x2: 157, y2: 277 });
+        assert_eq!(unit_rect(9, 3, 3, 1, 4), Rect { x1: 243, y1: 383, x2: 317, y2: 477 });
+        assert_eq!(unit_rect(0, 0, 12, 1, 3), Rect { x1: 3, y1: 83, x2: 317, y2: 210 });
+        assert_eq!(unit_rect(4, 0, 4, 1, 3), Rect { x1: 110, y1: 83, x2: 210, y2: 210 });
+        assert_eq!(unit_rect(8, 2, 4, 1, 3), Rect { x1: 216, y1: 350, x2: 317, y2: 477 });
+        assert_eq!(unit_rect(0, 0, 6, 2, 4), Rect { x1: 3, y1: 83, x2: 157, y2: 277 });
+        assert_eq!(unit_rect(6, 1, 6, 3, 4), Rect { x1: 163, y1: 183, x2: 317, y2: 477 });
+        assert_eq!(unit_rect(0, 1, 9, 2, 3), Rect { x1: 3, y1: 216, x2: 237, y2: 477 });
+        assert_eq!(unit_rect(3, 0, 3, 1, 3), Rect { x1: 83, y1: 83, x2: 157, y2: 210 });
+        assert_eq!(unit_rect(0, 0, 3, 4, 4), Rect { x1: 3, y1: 83, x2: 77, y2: 477 });
     }
 
     #[test]
@@ -267,31 +286,50 @@ mod tests {
     }
 
     #[test]
-    fn legacy_layout_is_read() {
+    fn real_legacy_layout_excerpt_is_read() {
         let j: Value = serde_json::from_str(
-            r#"{"layout":{"headers":{"22":{"title":"OPENDECK","code":"//SYS.22 OPENDECK"}},
-                "bricks":[{"btn_id":0,"brick_type":"standard","grid_x":0,"grid_y":0,"static_icon":"asset:a.png","static_label":"Open URL"},
-                          {"btn_id":5,"brick_type":"standard","grid_x":1,"grid_y":1,"static_icon":"icon_05"}]}}"#,
+            r#"{"layout":{"bricks":[
+                {"brick_id":"b00","brick_type":"1x1_button","btn_id":0,"glass_enabled":true,"grid_height":1,"grid_width":1,"grid_x":0,"grid_y":0,
+                 "label_enabled":true,"label_position":"bottom","label_source":"opendeck","open_deck_position":0,
+                 "static_icon":"asset:13f3cad1105d6db37d0bb85db94f63c0a3e81ddb9ae99f5469a8149440d04136.png","static_label":"Open URL"},
+                {"brick_id":"b05","brick_type":"1x1_button","btn_id":5,"glass_enabled":true,"grid_height":1,"grid_width":1,"grid_x":1,"grid_y":1,
+                 "label_enabled":true,"label_position":"bottom","label_source":"opendeck","open_deck_position":5,"static_icon":"icon_05","static_label":""}],
+              "grid":{"columns":4,"positions":16,"profile":"4x4","rows":4}}}"#,
         )
         .unwrap();
         let (s, _d) = parse_layout(&j).unwrap();
         assert_eq!(s.bricks.len(), 2);
-        assert_eq!(s.rows, 2);
+        assert_eq!(s.rows, 4);
         assert_eq!((s.bricks[1].x, s.bricks[1].y, s.bricks[1].w, s.bricks[1].h), (3, 1, 3, 1));
+        assert_eq!(s.bricks[1].position, 5);
         assert_eq!(s.bricks[0].label, "Open URL");
-        assert!(s.bricks[0].label_enabled);
+        assert!(s.bricks[0].icon.starts_with("asset:"));
+        assert!(s.bricks[0].glass_saved);
     }
 
     #[test]
-    fn unit_layout_is_read() {
+    fn wide_legacy_brick_uses_grid_width() {
         let j: Value = serde_json::from_str(
-            r#"{"layout":{"grid":{"rows":3,"units":12},"bricks":[{"btn":0,"unit_x":4,"unit_w":4,"row":0},{"btn":1,"unit_x":0,"unit_w":12,"row":2}]}}"#,
+            r#"{"layout":{"bricks":[{"btn_id":0,"grid_x":0,"grid_y":0,"grid_width":2,"grid_height":1,"static_icon":"icon_00"}],"grid":{"rows":3}}}"#,
+        )
+        .unwrap();
+        let (s, _d) = parse_layout(&j).unwrap();
+        assert_eq!((s.bricks[0].x, s.bricks[0].w), (0, 6));
+        assert_eq!(s.rows, 3);
+    }
+
+    #[test]
+    fn unit_layout_is_read_like_l99_units() {
+        let j: Value = serde_json::from_str(
+            r#"{"layout":{"grid":{"rows":3,"units":12},"bricks":[
+                {"btn_id":0,"unit_x":4,"unit_w":4,"grid_y":0,"grid_height":1},
+                {"btn_id":1,"unit_x":0,"unit_w":12,"grid_y":2,"grid_height":1}]}}"#,
         )
         .unwrap();
         let (s, _d) = parse_layout(&j).unwrap();
         assert_eq!(s.rows, 3);
-        assert_eq!((s.bricks[0].x, s.bricks[0].w), (4, 4));
-        assert_eq!((s.bricks[1].y, s.bricks[1].w), (2, 12));
+        assert_eq!((s.bricks[0].x, s.bricks[0].w, s.bricks[0].position), (4, 4, 1));
+        assert_eq!((s.bricks[1].y, s.bricks[1].w, s.bricks[1].position), (2, 12, 8));
     }
 
     #[test]

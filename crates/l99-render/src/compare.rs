@@ -9,10 +9,12 @@ pub struct Metrics {
     pub whole: f32,
     /// rows 80 and below
     pub body: f32,
-    /// the tile frames without their content area (rim, corners, glass) - independent of fonts and icons
+    /// the tile frames without their content area (rim, corners, glass near the edges): independent of fonts and icons
     pub frame: f32,
-    /// rows 0..80
+    /// rows 0..80 (status bar and header: text differs between fonts)
     pub header: f32,
+    /// rows 0..27, the status bar
+    pub status: f32,
 }
 
 fn mad(a: &Canvas, b: &Canvas, x: usize, y: usize) -> f32 {
@@ -28,15 +30,19 @@ pub fn metrics(a: &Canvas, b: &Canvas, spec: &PageSpec) -> Metrics {
     let rows = if spec.rows == 0 { 4 } else { spec.rows };
     for br in spec.bricks.iter() {
         let r = unit_rect(br.x, br.y, br.w, br.h, rows);
-        for y in r.y1.max(0)..r.y2.min(h as i32) {
-            for x in r.x1.max(0)..r.x2.min(w as i32) {
-                let inner = x >= r.x1 + 8 && x < r.x2 - 8 && y >= r.y1 + 14 && y < r.y2 - 14;
+        let mut y = r.y1.max(0);
+        while y < r.y2.min(h as i32) {
+            let mut x = r.x1.max(0);
+            while x < r.x2.min(w as i32) {
+                let inner = x >= r.x1 + 8 && x < r.x2 - 8 && y >= r.y1 + 6 && y < r.y2 - 6;
                 frame[y as usize * w + x as usize] = !inner;
+                x += 1;
             }
+            y += 1;
         }
     }
-    let (mut s_all, mut s_body, mut s_frame, mut s_head) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-    let (mut n_body, mut n_frame, mut n_head) = (0u64, 0u64, 0u64);
+    let (mut s_all, mut s_body, mut s_frame, mut s_head, mut s_stat) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut n_body, mut n_frame, mut n_head, mut n_stat) = (0u64, 0u64, 0u64, 0u64);
     for y in 0..h {
         for x in 0..w {
             let d = mad(a, b, x, y) as f64;
@@ -47,6 +53,10 @@ pub fn metrics(a: &Canvas, b: &Canvas, spec: &PageSpec) -> Metrics {
             } else {
                 s_body += d;
                 n_body += 1;
+            }
+            if y < 27 {
+                s_stat += d;
+                n_stat += 1;
             }
             if frame[y * w + x] {
                 s_frame += d;
@@ -59,6 +69,7 @@ pub fn metrics(a: &Canvas, b: &Canvas, spec: &PageSpec) -> Metrics {
         body: (s_body / n_body.max(1) as f64) as f32,
         frame: (s_frame / n_frame.max(1) as f64) as f32,
         header: (s_head / n_head.max(1) as f64) as f32,
+        status: (s_stat / n_stat.max(1) as f64) as f32,
     }
 }
 
@@ -103,5 +114,6 @@ mod tests {
         let b = Canvas::new(320, 480, [30.0, 30.0, 30.0]);
         let m = metrics(&a, &b, &sample_page22_4x4());
         assert!((m.whole - 30.0).abs() < 1e-3);
+        assert!((m.status - 30.0).abs() < 1e-3);
     }
 }

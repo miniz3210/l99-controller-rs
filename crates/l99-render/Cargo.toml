@@ -4,10 +4,18 @@ description = "Preview renderer for the AULA L99 screen pages (no Python, no sys
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
+
+[features]
+default = []
+# Bold and regular weights from a variable font (Inter-Variable.ttf) through ttf-parser. Without it the renderer uses
+# fontdue with the font's default weight and an emulated bold.
+vfont = ["dep:ttf-parser"]
 
 [dependencies]
 l99-core = { path = "../l99-core" }
 fontdue = "0.9"
 png = "0.17"
 serde_json = "1"
+ttf-parser = { version = "0.25", optional = true }

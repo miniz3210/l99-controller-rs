@@ -1,7 +1,7 @@
 //! l99-core: pure data and geometry. No device access, no rendering, no file access.
 //!
 //! * `layout`: the 12-unit grid, brick rectangles and a tolerant reader for the Designer's layout JSON.
-//! * `skin`: skin parameters (colours) used by the renderer.
+//! * `skin`: the five skins (drawing mode plus colours) used by the renderer.
 
 pub mod layout;
 pub mod skin;

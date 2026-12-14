@@ -1,12 +1,41 @@
-//! Pixel buffers: an opaque RGB canvas, coverage masks, straight-alpha images and PNG input/output.
+//! Pixel buffers: an opaque RGB canvas, coverage masks, straight-alpha layers and PNG input/output.
+//!
+//! Layer and canvas values are kept at whole numbers 0..255 (like an 8-bit image) so that compositing rounds the way
+//! the current renderer's image library does.
 
+use crate::resample::resize_plane;
 use std::fs::File;
 use std::io::{BufWriter, Cursor};
 use std::path::Path;
 
 pub type Rgb = [f32; 3];
 
-/// Coverage values 0..1 for a w x h area.
+pub fn rnd(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+pub fn clip255(v: f64) -> f64 {
+    if v < 0.0 {
+        0.0
+    } else if v > 255.0 {
+        255.0
+    } else {
+        v
+    }
+}
+
+pub fn to_u8(v: f32) -> u8 {
+    let r = (v + 0.5).floor();
+    if r < 0.0 {
+        0
+    } else if r > 255.0 {
+        255
+    } else {
+        r as u8
+    }
+}
+
+/// Coverage values 0..1 for a w x h area (used for text).
 #[derive(Clone, Debug)]
 pub struct Mask {
     pub w: usize,
@@ -19,134 +48,151 @@ impl Mask {
         Mask { w, h, a: vec![0.0; w * h] }
     }
 
-    /// Build a mask by calling `f(px, py)` at every pixel centre (x + 0.5, y + 0.5).
-    pub fn from_fn<F: Fn(f32, f32) -> f32>(w: usize, h: usize, f: F) -> Mask {
-        let mut m = Mask::new(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                m.a[y * w + x] = f(x as f32 + 0.5, y as f32 + 0.5);
-            }
-        }
-        m
-    }
-
     pub fn sum(&self) -> f32 {
         self.a.iter().sum()
     }
-
-    pub fn mul(&self, o: &Mask) -> Mask {
-        let mut m = Mask::new(self.w, self.h);
-        for i in 0..self.a.len().min(o.a.len()) {
-            m.a[i] = self.a[i] * o.a[i];
-        }
-        m
-    }
-
-    pub fn one_minus(&self) -> Mask {
-        let mut m = Mask::new(self.w, self.h);
-        for i in 0..self.a.len() {
-            m.a[i] = 1.0 - self.a[i];
-        }
-        m
-    }
-
-    /// Crisp rounded rectangle: a pixel is inside if its centre lies inside the rectangle inset by `inset`
-    /// whose corners have radius `r - inset`.
-    pub fn rounded_rect(w: usize, h: usize, r: f32, inset: f32) -> Mask {
-        let (x0, y0, x1, y1) = (inset, inset, w as f32 - inset, h as f32 - inset);
-        let rr = (r - inset).max(0.0);
-        Mask::from_fn(w, h, |px, py| {
-            let cx = px.max(x0 + rr).min(x1 - rr);
-            let cy = py.max(y0 + rr).min(y1 - rr);
-            let d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
-            if px >= x0 && px <= x1 && py >= y0 && py <= y1 && d2 <= rr * rr + 1e-9 {
-                1.0
-            } else {
-                0.0
-            }
-        })
-    }
 }
 
-/// Straight-alpha image: colours 0..255, alpha 0..1.
+/// Straight-alpha RGBA layer, colours and alpha both 0..255 and whole numbers.
 #[derive(Clone, Debug)]
-pub struct Image {
+pub struct Layer {
     pub w: usize,
     pub h: usize,
     pub rgb: Vec<f32>,
     pub a: Vec<f32>,
 }
 
-impl Image {
-    pub fn from_rgba8(w: usize, h: usize, data: &[u8]) -> Image {
-        let mut rgb = vec![0.0f32; w * h * 3];
-        let mut a = vec![0.0f32; w * h];
-        for i in 0..w * h {
-            rgb[i * 3] = data[i * 4] as f32;
-            rgb[i * 3 + 1] = data[i * 4 + 1] as f32;
-            rgb[i * 3 + 2] = data[i * 4 + 2] as f32;
-            a[i] = data[i * 4 + 3] as f32 / 255.0;
-        }
-        Image { w, h, rgb, a }
+impl Layer {
+    /// Fully transparent layer.
+    pub fn new(w: usize, h: usize) -> Layer {
+        Layer { w, h, rgb: vec![0.0; w * h * 3], a: vec![0.0; w * h] }
     }
 
-    /// Area-average resize (premultiplied), used to fit a custom icon into its box.
-    pub fn resized(&self, nw: usize, nh: usize) -> Image {
-        let nw = nw.max(1);
-        let nh = nh.max(1);
-        let mut out = Image { w: nw, h: nh, rgb: vec![0.0; nw * nh * 3], a: vec![0.0; nw * nh] };
-        for dy in 0..nh {
-            let sy0 = (dy * self.h) / nh;
-            let sy1 = (((dy + 1) * self.h + nh - 1) / nh).max(sy0 + 1).min(self.h);
-            for dx in 0..nw {
-                let sx0 = (dx * self.w) / nw;
-                let sx1 = (((dx + 1) * self.w + nw - 1) / nw).max(sx0 + 1).min(self.w);
-                let mut ar = 0.0f32;
-                let mut ag = 0.0f32;
-                let mut ab = 0.0f32;
-                let mut aa = 0.0f32;
-                let mut n = 0.0f32;
-                for sy in sy0..sy1 {
-                    for sx in sx0..sx1 {
-                        let i = sy * self.w + sx;
-                        let al = self.a[i];
-                        ar += self.rgb[i * 3] * al;
-                        ag += self.rgb[i * 3 + 1] * al;
-                        ab += self.rgb[i * 3 + 2] * al;
-                        aa += al;
-                        n += 1.0;
-                    }
+    pub fn from_rgba8(w: usize, h: usize, data: &[u8]) -> Layer {
+        let mut l = Layer::new(w, h);
+        for i in 0..w * h {
+            l.rgb[i * 3] = data[i * 4] as f32;
+            l.rgb[i * 3 + 1] = data[i * 4 + 1] as f32;
+            l.rgb[i * 3 + 2] = data[i * 4 + 2] as f32;
+            l.a[i] = data[i * 4 + 3] as f32;
+        }
+        l
+    }
+
+    /// Overwrite one pixel (like drawing a shape with an opaque ink).
+    pub fn set_px(&mut self, x: usize, y: usize, c: Rgb, a: f32) {
+        let i = y * self.w + x;
+        self.rgb[i * 3] = c[0];
+        self.rgb[i * 3 + 1] = c[1];
+        self.rgb[i * 3 + 2] = c[2];
+        self.a[i] = a;
+    }
+
+    /// Straight-alpha "over" of one source pixel onto the pixel (x, y).
+    pub fn over_px(&mut self, x: usize, y: usize, c: [f32; 3], sa255: f32) {
+        let i = y * self.w + x;
+        let sa = sa255 as f64 / 255.0;
+        if sa <= 0.0 {
+            return;
+        }
+        let da = self.a[i] as f64 / 255.0;
+        let oa = sa + da * (1.0 - sa);
+        if oa <= 0.0 {
+            return;
+        }
+        for k in 0..3 {
+            let dv = self.rgb[i * 3 + k] as f64;
+            let sv = c[k] as f64;
+            self.rgb[i * 3 + k] = rnd((sv * sa + dv * da * (1.0 - sa)) / oa) as f32;
+        }
+        self.a[i] = rnd(oa * 255.0) as f32;
+    }
+
+    /// alpha_composite `src` onto this layer with its top-left corner at (x0, y0).
+    pub fn over(&mut self, x0: i32, y0: i32, src: &Layer) {
+        for sy in 0..src.h {
+            let y = y0 + sy as i32;
+            if y < 0 || y >= self.h as i32 {
+                continue;
+            }
+            for sx in 0..src.w {
+                let x = x0 + sx as i32;
+                if x < 0 || x >= self.w as i32 {
+                    continue;
                 }
-                let o = dy * nw + dx;
-                if aa > 0.0 {
-                    out.rgb[o * 3] = ar / aa;
-                    out.rgb[o * 3 + 1] = ag / aa;
-                    out.rgb[o * 3 + 2] = ab / aa;
+                let si = sy * src.w + sx;
+                let a = src.a[si];
+                if a <= 0.0 {
+                    continue;
                 }
-                out.a[o] = if n > 0.0 { aa / n } else { 0.0 };
+                let c = [src.rgb[si * 3], src.rgb[si * 3 + 1], src.rgb[si * 3 + 2]];
+                self.over_px(x as usize, y as usize, c, a);
+            }
+        }
+    }
+
+    /// Text on an RGBA tile: every channel (alpha included) moves towards the ink by the coverage.
+    pub fn blend_mask(&mut self, x0: i32, y0: i32, m: &Mask, color: Rgb) {
+        for my in 0..m.h {
+            let y = y0 + my as i32;
+            if y < 0 || y >= self.h as i32 {
+                continue;
+            }
+            for mx in 0..m.w {
+                let x = x0 + mx as i32;
+                if x < 0 || x >= self.w as i32 {
+                    continue;
+                }
+                let cov = m.a[my * m.w + mx] as f64;
+                if cov <= 0.0 {
+                    continue;
+                }
+                let i = y as usize * self.w + x as usize;
+                for k in 0..3 {
+                    let d = self.rgb[i * 3 + k] as f64;
+                    self.rgb[i * 3 + k] = rnd(d * (1.0 - cov) + color[k] as f64 * cov) as f32;
+                }
+                let da = self.a[i] as f64;
+                self.a[i] = rnd(da * (1.0 - cov) + 255.0 * cov) as f32;
+            }
+        }
+    }
+
+    /// Resize with the Lanczos filter on premultiplied colours (how the current renderer resizes RGBA images).
+    pub fn resized(&self, nw: usize, nh: usize) -> Layer {
+        let n = self.w * self.h;
+        let mut planes: Vec<Vec<f64>> = vec![vec![0.0; n]; 4];
+        for i in 0..n {
+            let a = self.a[i] as f64 / 255.0;
+            for k in 0..3 {
+                planes[k][i] = rnd(self.rgb[i * 3 + k] as f64 * a);
+            }
+            planes[3][i] = self.a[i] as f64;
+        }
+        let mut res: Vec<Vec<f64>> = Vec::new();
+        for k in 0..4 {
+            res.push(resize_plane(&planes[k], self.w, self.h, nw, nh));
+        }
+        let mut out = Layer::new(nw, nh);
+        for i in 0..nw * nh {
+            let al = res[3][i];
+            out.a[i] = al as f32;
+            if al > 0.0 {
+                for k in 0..3 {
+                    out.rgb[i * 3 + k] = clip255(rnd(res[k][i] * 255.0 / al)) as f32;
+                }
             }
         }
         out
     }
 }
 
-/// Opaque RGB canvas, colours 0..255 as f32.
+/// Opaque RGB canvas, colours 0..255 as whole numbers.
 #[derive(Clone, Debug)]
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub px: Vec<f32>,
-}
-
-pub fn to_u8(v: f32) -> u8 {
-    let r = (v + 0.5).floor();
-    if r < 0.0 {
-        0
-    } else if r > 255.0 {
-        255
-    } else {
-        r as u8
-    }
 }
 
 impl Canvas {
@@ -170,60 +216,73 @@ impl Canvas {
         [to_u8(c[0]), to_u8(c[1]), to_u8(c[2])]
     }
 
-    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgb) {
-        for yy in y.max(0)..(y + h).min(self.h as i32) {
-            for xx in x.max(0)..(x + w).min(self.w as i32) {
-                let i = (yy as usize * self.w + xx as usize) * 3;
+    /// Fill the inclusive rectangle x0..=x1, y0..=y1 (clipped), like a drawn rectangle.
+    pub fn fill_rect_incl(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Rgb) {
+        let ya = y0.max(0);
+        let yb = y1.min(self.h as i32 - 1);
+        let xa = x0.max(0);
+        let xb = x1.min(self.w as i32 - 1);
+        let mut y = ya;
+        while y <= yb {
+            let mut x = xa;
+            while x <= xb {
+                let i = (y as usize * self.w + x as usize) * 3;
                 self.px[i] = c[0];
                 self.px[i + 1] = c[1];
                 self.px[i + 2] = c[2];
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+
+    /// alpha_composite a layer onto this opaque canvas.
+    pub fn over_layer(&mut self, x0: i32, y0: i32, src: &Layer) {
+        for sy in 0..src.h {
+            let y = y0 + sy as i32;
+            if y < 0 || y >= self.h as i32 {
+                continue;
+            }
+            for sx in 0..src.w {
+                let x = x0 + sx as i32;
+                if x < 0 || x >= self.w as i32 {
+                    continue;
+                }
+                let si = sy * src.w + sx;
+                let sa = src.a[si] as f64 / 255.0;
+                if sa <= 0.0 {
+                    continue;
+                }
+                let i = (y as usize * self.w + x as usize) * 3;
+                for k in 0..3 {
+                    let dv = self.px[i + k] as f64;
+                    let sv = src.rgb[si * 3 + k] as f64;
+                    self.px[i + k] = rnd(sv * sa + dv * (1.0 - sa)) as f32;
+                }
             }
         }
     }
 
-    /// Blend colour `c` through coverage mask `m` placed with its top-left corner at (x0, y0).
-    pub fn blend_mask(&mut self, x0: i32, y0: i32, m: &Mask, c: Rgb) {
+    /// Text on the canvas: colour towards the ink by the coverage.
+    pub fn blend_mask(&mut self, x0: i32, y0: i32, m: &Mask, color: Rgb) {
         for my in 0..m.h {
-            let yy = y0 + my as i32;
-            if yy < 0 || yy >= self.h as i32 {
+            let y = y0 + my as i32;
+            if y < 0 || y >= self.h as i32 {
                 continue;
             }
             for mx in 0..m.w {
-                let xx = x0 + mx as i32;
-                if xx < 0 || xx >= self.w as i32 {
+                let x = x0 + mx as i32;
+                if x < 0 || x >= self.w as i32 {
                     continue;
                 }
-                let a = m.a[my * m.w + mx];
-                if a <= 0.0 {
+                let cov = m.a[my * m.w + mx] as f64;
+                if cov <= 0.0 {
                     continue;
                 }
-                let i = (yy as usize * self.w + xx as usize) * 3;
+                let i = (y as usize * self.w + x as usize) * 3;
                 for k in 0..3 {
-                    self.px[i + k] = self.px[i + k] * (1.0 - a) + c[k] * a;
-                }
-            }
-        }
-    }
-
-    pub fn blend_image(&mut self, x0: i32, y0: i32, img: &Image) {
-        for iy in 0..img.h {
-            let yy = y0 + iy as i32;
-            if yy < 0 || yy >= self.h as i32 {
-                continue;
-            }
-            for ix in 0..img.w {
-                let xx = x0 + ix as i32;
-                if xx < 0 || xx >= self.w as i32 {
-                    continue;
-                }
-                let a = img.a[iy * img.w + ix];
-                if a <= 0.0 {
-                    continue;
-                }
-                let i = (yy as usize * self.w + xx as usize) * 3;
-                let s = (iy * img.w + ix) * 3;
-                for k in 0..3 {
-                    self.px[i + k] = self.px[i + k] * (1.0 - a) + img.rgb[s + k] * a;
+                    let d = self.px[i + k] as f64;
+                    self.px[i + k] = rnd(d * (1.0 - cov) + color[k] as f64 * cov) as f32;
                 }
             }
         }
@@ -255,7 +314,7 @@ impl Canvas {
         for i in 0..w * h {
             let a = rgba[i * 4 + 3] as f32 / 255.0;
             for k in 0..3 {
-                c.px[i * 3 + k] = rgba[i * 4 + k] as f32 * a;
+                c.px[i * 3 + k] = rnd(rgba[i * 4 + k] as f64 * a as f64) as f32;
             }
         }
         Ok(c)
@@ -313,31 +372,56 @@ mod tests {
     #[test]
     fn png_round_trip() {
         let mut c = Canvas::new(8, 6, [10.0, 20.0, 30.0]);
-        c.fill_rect(2, 2, 3, 2, [200.0, 100.0, 50.0]);
-        let dir = std::env::temp_dir().join("l99_render_png_round_trip.png");
-        c.write_png(&dir).unwrap();
-        let back = Canvas::read_png(&dir).unwrap();
+        c.fill_rect_incl(2, 2, 4, 3, [200.0, 100.0, 50.0]);
+        let file = std::env::temp_dir().join("l99_render_png_round_trip.png");
+        c.write_png(&file).unwrap();
+        let back = Canvas::read_png(&file).unwrap();
         assert_eq!(back.w, 8);
         assert_eq!(back.h, 6);
         assert_eq!(back.get_u8(3, 3), [200, 100, 50]);
         assert_eq!(back.get_u8(0, 0), [10, 20, 30]);
-        let _ = std::fs::remove_file(&dir);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
-    fn rounded_rect_counts_match_the_python_mirror() {
-        // numbers from the Python mirror used to calibrate the renderer
-        let outer = Mask::rounded_rect(74, 94, 8.0, 0.0).sum();
-        let inner = Mask::rounded_rect(74, 94, 8.0, 2.0).sum();
-        assert_eq!(outer as i64, 6908);
-        assert_eq!(inner as i64, 6268);
+    fn over_rounds_like_an_8_bit_image() {
+        let mut l = Layer::new(1, 1);
+        l.set_px(0, 0, [0.0, 0.0, 0.0], 255.0);
+        l.over_px(0, 0, [255.0, 255.0, 255.0], 128.0);
+        // 255 * 128 / 255 = 128
+        assert_eq!(l.rgb[0], 128.0);
+        assert_eq!(l.a[0], 255.0);
     }
 
     #[test]
-    fn area_resize_keeps_a_flat_colour() {
-        let img = Image::from_rgba8(4, 4, &vec![100u8; 4 * 4 * 4]);
-        let r = img.resized(2, 2);
-        assert!((r.rgb[0] - 100.0).abs() < 1e-3);
-        assert!((r.a[0] - 100.0 / 255.0).abs() < 1e-3);
+    fn transparent_layer_takes_the_colour_of_a_half_covered_source() {
+        let mut l = Layer::new(1, 1);
+        l.over_px(0, 0, [10.0, 20.0, 30.0], 100.0);
+        assert_eq!(l.rgb[0], 10.0);
+        assert_eq!(l.a[0], 100.0);
+    }
+
+    #[test]
+    fn inclusive_rectangle() {
+        let mut c = Canvas::new(10, 10, [0.0, 0.0, 0.0]);
+        c.fill_rect_incl(2, 3, 4, 3, [9.0, 9.0, 9.0]);
+        assert_eq!(c.get_u8(2, 3), [9, 9, 9]);
+        assert_eq!(c.get_u8(4, 3), [9, 9, 9]);
+        assert_eq!(c.get_u8(5, 3), [0, 0, 0]);
+        assert_eq!(c.get_u8(3, 4), [0, 0, 0]);
+    }
+
+    #[test]
+    fn layer_resize_keeps_a_flat_colour() {
+        let mut l = Layer::new(8, 8);
+        for y in 0..8 {
+            for x in 0..8 {
+                l.set_px(x, y, [100.0, 50.0, 200.0], 255.0);
+            }
+        }
+        let r = l.resized(2, 2);
+        assert_eq!(r.rgb[0], 100.0);
+        assert_eq!(r.rgb[2], 200.0);
+        assert_eq!(r.a[3], 255.0);
     }
 }

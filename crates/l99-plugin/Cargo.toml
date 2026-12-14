@@ -4,6 +4,7 @@ description = "OpenDeck plugin and web Designer for the AULA L99 (single executa
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
