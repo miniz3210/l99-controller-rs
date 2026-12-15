@@ -17,7 +17,7 @@
 //!
 //! This module never talks to a device. Writing an image to a file is done by the caller after `validate()`.
 
-use crate::hash::sha256_hex;
+use crate::hash::{crc32_screen, sha256_hex};
 use std::fmt;
 use std::ops::Range;
 
@@ -258,6 +258,32 @@ impl InterfaceFile {
     /// Opens the trusted original (SHA-256, size, table positions and the anchor icon are all checked).
     pub fn open_trusted(bytes: Vec<u8>) -> Res<InterfaceFile> {
         InterfaceFile::open_with(bytes, Profile::screen_a())
+    }
+
+    /// Opens an image that is NOT the original but a candidate built on top of it (the merged build), pinned by the SHA-256 and the screen CRC32 that the caller names.
+    /// The file is still checked for its size, the tables and the project end; only the checks that are about the ORIGINAL are replaced by the pin: the stock SHA-256, and the
+    /// anchor icon (a candidate may have restyled it). From here on the opened image is the reference of every check: `stock()`, `stock_icon()`, `validate()` and the status bar
+    /// gate compare with THIS image, so they prove that nothing but the planned edits differs from the pinned base.
+    pub fn open_on_base_with(bytes: Vec<u8>, mut profile: Profile, base_sha256: &str, base_crc32: u32) -> Res<InterfaceFile> {
+        if base_sha256.len() != 64 || !base_sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return refused(format!("The pinned base SHA-256 '{}' is not 64 hex digits. Stopped.", base_sha256));
+        }
+        let got = sha256_hex(&bytes);
+        if !got.eq_ignore_ascii_case(base_sha256) {
+            return Err(Failure::NotStock(format!("SHA-256 {} is not the pinned base {}", got, base_sha256.to_ascii_uppercase())));
+        }
+        let crc = crc32_screen(&bytes);
+        if crc != base_crc32 {
+            return Err(Failure::NotStock(format!("screen CRC32 {:08X} is not the pinned base {:08X}", crc, base_crc32)));
+        }
+        profile.stock_sha256 = None;
+        profile.anchor = None;
+        InterfaceFile::open_with(bytes, profile)
+    }
+
+    /// `open_on_base_with` for the maintainer's screen image layout.
+    pub fn open_on_base(bytes: Vec<u8>, base_sha256: &str, base_crc32: u32) -> Res<InterfaceFile> {
+        InterfaceFile::open_on_base_with(bytes, Profile::screen_a(), base_sha256, base_crc32)
     }
 
     pub fn open_with(bytes: Vec<u8>, profile: Profile) -> Res<InterfaceFile> {
@@ -800,6 +826,100 @@ mod tests {
         assert_eq!(b, a + 340);
         assert_eq!(b % 4, 0);
         f.validate().unwrap();
+    }
+
+    #[test]
+    fn a_base_pinned_by_sha_and_crc_opens_and_becomes_the_reference() {
+        use crate::hash::{crc32_screen, sha256_hex};
+        let mut f0 = open();
+        f0.place_icon(100, 8, 8, &vec![5u16; 64], FORMAT_ARGB4444).unwrap();
+        let base: Vec<u8> = f0.bytes().to_vec();
+        let sha = sha256_hex(&base);
+        let crc = crc32_screen(&base);
+        // an anchor that the base does not satisfy is not asked for: the base is pinned by its hashes instead
+        let mut p = synthetic::profile();
+        p.anchor = Some((14, [0u8; 12]));
+        let mut g = InterfaceFile::open_on_base_with(base.clone(), p, &sha, crc).expect("the pinned base opens");
+        assert_eq!(g.stock(), &base[..]);
+        assert_eq!(g.project_end(), synthetic::PROJECT_END + 128);
+        assert_eq!(g.stock_project_end(), synthetic::PROJECT_END + 128);
+        assert_eq!(g.stock_icon(100, 0).unwrap().size, 128, "the base, not the original, is the reference");
+        // lower case hex is the same hash
+        assert!(InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &sha.to_lowercase(), crc).is_ok());
+        // a change on top of the base is checked against the base
+        let at = g.place_icon(21, 13, 13, &vec![1u16; 169], FORMAT_ARGB4444).unwrap();
+        assert_eq!(at, synthetic::PROJECT_END + 128);
+        g.validate().unwrap();
+        assert_eq!(&g.bytes()[synthetic::PROJECT_END..synthetic::PROJECT_END + 128], &base[synthetic::PROJECT_END..synthetic::PROJECT_END + 128]);
+    }
+
+    #[test]
+    fn a_base_with_another_sha_crc_or_size_is_refused() {
+        use crate::hash::{crc32_screen, sha256_hex};
+        let base = synthetic::image();
+        let sha = sha256_hex(&base);
+        let crc = crc32_screen(&base);
+        assert!(InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &sha, crc).is_ok());
+        let wrong_sha = "0".repeat(64);
+        assert!(matches!(InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &wrong_sha, crc), Err(Failure::NotStock(_))));
+        assert!(matches!(InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &sha, crc ^ 1), Err(Failure::NotStock(_))));
+        // text that is not a SHA-256 at all
+        assert!(matches!(InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), "abc", crc), Err(Failure::Refused(_))));
+        assert!(matches!(InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &"g".repeat(64), crc), Err(Failure::Refused(_))));
+        // a file of another size cannot have the pinned hash
+        let short = base[..base.len() - 1].to_vec();
+        assert!(InterfaceFile::open_on_base_with(short, synthetic::profile(), &sha, crc).is_err());
+        // a damaged file
+        let mut damaged = base.clone();
+        damaged[0x3000] ^= 1;
+        assert!(InterfaceFile::open_on_base_with(damaged, synthetic::profile(), &sha, crc).is_err());
+    }
+
+    #[test]
+    fn the_status_bar_patch_on_a_base_keeps_everything_else_of_the_base() {
+        use crate::hash::{crc32_screen, sha256_hex};
+        use crate::statusbar::{apply, gate};
+        let mut f0 = open();
+        f0.place_icon(100, 8, 8, &vec![5u16; 64], FORMAT_ARGB4444).unwrap();
+        let base: Vec<u8> = f0.bytes().to_vec();
+        let mut f = InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &sha256_hex(&base), crc32_screen(&base)).unwrap();
+        let other = f.icon(100, 0).unwrap();
+        let rep = apply(&mut f, &synthetic::sprites()).unwrap();
+        assert_eq!(rep.applied.len(), 35);
+        assert_eq!(rep.data_bytes, 26_606);
+        assert_eq!(rep.project_end_before, synthetic::PROJECT_END + 128);
+        assert_eq!(rep.project_end_after, 0x1688A);
+        assert_eq!(rep.applied[0].address, synthetic::PROJECT_END + 128);
+        let g = gate(&f);
+        assert!(g.ok, "{:#?}", g.lines);
+        f.validate().unwrap();
+        assert_eq!(f.icon(100, 0).unwrap(), other, "an icon that is not a status bar icon keeps what the base gave it");
+        assert_eq!(f.icon(100, 1).unwrap(), other);
+        assert_eq!(&f.bytes()[synthetic::PROJECT_END..synthetic::PROJECT_END + 128], &base[synthetic::PROJECT_END..synthetic::PROJECT_END + 128], "the art of the base is where it was");
+        for s in synthetic::sprites().iter() {
+            for bank in 0..2usize {
+                assert_eq!(f.pixels(s.id, bank).unwrap(), s.pixels, "icon {} bank {}", s.id, bank);
+            }
+        }
+        let kinds: Vec<Kind> = f.changes().iter().map(|c| c.kind).collect();
+        assert!(!kinds.contains(&Kind::Record));
+    }
+
+    #[test]
+    fn the_gate_on_a_base_notices_a_change_of_a_record_of_the_base() {
+        use crate::hash::{crc32_screen, sha256_hex};
+        use crate::statusbar::{apply, gate};
+        let mut f0 = open();
+        f0.place_icon(100, 8, 8, &vec![5u16; 64], FORMAT_ARGB4444).unwrap();
+        let base: Vec<u8> = f0.bytes().to_vec();
+        let mut f = InterfaceFile::open_on_base_with(base.clone(), synthetic::profile(), &sha256_hex(&base), crc32_screen(&base)).unwrap();
+        apply(&mut f, &synthetic::sprites()).unwrap();
+        assert!(gate(&f).ok);
+        let rec = f.display_records(5).unwrap()[2].offset;
+        f.xor_byte(rec, 0xFF);
+        let g = gate(&f);
+        assert!(!g.ok);
+        assert!(g.lines.iter().any(|l| l.starts_with("FAIL")));
     }
 
     #[test]

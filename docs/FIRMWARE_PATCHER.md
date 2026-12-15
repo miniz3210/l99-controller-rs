@@ -42,3 +42,13 @@ After that: the new art is read back from both banks, and the status bar drawn f
 ## The Designer's Firmware tab (2026-12-14)
 
 The Designer's Firmware tab calls the same code as `sbpatch` (`firmware_build` in `l99-plugin`): it verifies the user's original (size and SHA-256), optionally keeps a verified copy in `%APPDATA%\L99Live\firmware\stock`, builds the status bar sprites of the chosen skin, runs the output gate, reads the new art back from both language banks, compares the bar drawn from the image with the preview, and writes at most one new file `OFFLINE_ONLY_STATUSBAR_<skin>_<time>_NOT_FOR_FLASH.bin` to `%APPDATA%\L99Live\firmware\out` (never overwriting). "Check only" does everything except writing the file. For the five built-in skins the images are the ones listed in STATUSBAR.md (with the variable font engine). Nothing in the tab flashes or opens a device; the flash step, the Firmware tab's flash button and a supervised device check are still not built.
+
+<!-- DOC-SYNC: 20261215-SB-BASE -->
+## The status bar on a pinned base (2026-12-15)
+
+`sbpatch --base <image> --base-sha256 <64 hex> --base-crc32 <8 hex>` puts the 35 status bar sprites on top of a candidate that was built from the original (for example the merged build with the Width layouts, the skin on every page and the probe records) instead of on the original itself.
+
+* The image is opened with `InterfaceFile::open_on_base`: its SHA-256 and screen CRC32 must be the ones named, the size, the tables and the project end are checked as before; the checks about the original (the stock SHA-256 and the anchor icon, which a candidate may have restyled) are replaced by the pin.
+* From then on that image is the reference of every check: `validate()` and the output gate prove that nothing but the 70 icon descriptors, the new sprite data after the base's project end and the project size field differs from the base; records, the page table, the background table, the header and every other icon are identical to the base.
+* The image is written as `OFFLINE_ONLY_MERGED_<SKIN>_STATUSBAR_NOT_FOR_FLASH.bin`. The sprites must be drawn with the skin of the base, because the base's plates are drawn for that skin.
+* The screen CRC32 to expect after a flash is the CRC32 of the new image, not the base's.

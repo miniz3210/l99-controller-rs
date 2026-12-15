@@ -73,3 +73,15 @@ Until steps 6 and 7 are done the application must not offer to install a status 
 
 * Of the 21 pages with a status bar, 12 have no background picture of their own (pages 1, 2, 3, 4, 8, 9, 10, 11, 14, 18, 21 and 22; the background entry has size 0) and nine have a compressed picture (pages 5, 12, 13, 15, 16, 17, 19, 20 and 23). An earlier text said 11.
 * The Designer's Firmware tab builds these status bar images with the same code and the same checks (see FIRMWARE_PATCHER.md).
+
+<!-- DOC-SYNC: 20261215-FULL-R4 -->
+## Observed on a real screen (2026-12-15)
+
+An image that was made with this repository's status bar patch on top of a candidate image (the candidate comes from the maintainer's own pipeline, which is not part of this repository) was flashed with the maintainer's own installer (also not part of this repository). The screen's own verify step answered with the CRC32 that the patch tool had computed offline. What was seen afterwards, by eye and on photographs:
+
+* **Music (Play), Numpad and OpenDeck pages:** the status bar shows the new sprites in the outline style of the skin (clock, WIN or MAC badge, connection badge, lock badge, Caps and Num badges, battery percentage and battery).
+* **Home page:** the same items sit on filled coloured boxes, a different look from the other three pages. **The cause is not established.** The build code shows that Home (and the two timer pages) are made differently from the other pages: they get a full-page picture that is placed as an indicator and moved to the front of the page's display records, while the other pages use an ordinary background. Hypotheses: the top bar records of the Home page refer to icons outside the 35 that the patch replaces, so the Home page still shows the original sprites; or the full-page picture changes what is visible. The check that settles it is a read-only listing of the display records of the Home page and of another page and a comparison of their icon ids with the 35.
+* **The lock badge** follows the keyboard's Windows-key lock (confirmed by the maintainer).
+* **The horizontal line** that crosses the status bar in the preview picture of the Gaming 3D skin is part of that preview only; it is not on the screen.
+
+Not tested: the on and off meaning of the Caps and Num badges separately.

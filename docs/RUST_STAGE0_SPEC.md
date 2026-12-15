@@ -375,3 +375,8 @@ This section replaces the stage tables of sections 16 and 18 where they differ.
 | Live data | Built (off by default, wired keyboard only); not yet run on a device by this work |
 
 Open items: the wire layer and a first supervised flash (the owner's explicit approval); what the all-pages image flashed on 2026-12-11 drew behind the status bar; the on and off meaning of the Caps, Num and padlock icon pairs; keyboard effects, audio spectrum, upload and library, 2.4G dongle and Bluetooth (protocol evidence needed first); a read-only probe of the Real-Time Data page's records to decide what the screen can draw for the CPU and GPU; the licence audit of the dependencies; OpenDeck images to the physical Page 22.
+
+<!-- DOC-SYNC: 20261215-FULL-R4 -->
+## Hardware observation, 2026-12-15
+
+The first image with the status bar sprites was flashed and accepted by the screen (its verify answer matched the offline CRC32 of the image). The outputs of the touch pages did not change: the Numpad page and the OpenDeck page typed what they typed before. The status bar sprites appear on the Music, Numpad and OpenDeck pages; the Home page shows a different style, cause open (see [STATUSBAR.md](STATUSBAR.md)). The flash engine of this repository has still never sent a packet to a device: the flash was made with the maintainer's own installer. Open items: the cause of the Home page's status bar style; a transport for the engine and a supervised first flash with it; what the page with the live CPU and GPU data should look like (the firmware draws its numbers and rings).

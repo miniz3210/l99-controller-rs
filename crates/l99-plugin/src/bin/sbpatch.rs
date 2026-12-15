@@ -1,6 +1,11 @@
 //! sbpatch: builds an OFFLINE image with the status bar in the chosen skin, from the trusted original, and proves what it changed.
 //!
 //! sbpatch --stock <UartTFT-II_Flash.bin> --fonts <dir> --skin <name> --out <report folder> [--image-out <folder>] [--dry-run]
+//! sbpatch --base <a candidate image> --base-sha256 <64 hex> --base-crc32 <8 hex> --fonts <dir> --skin <name> --out <report folder> [--image-out <folder>] [--dry-run]
+//!
+//! BASE MODE (--base): the status bar sprites go on top of a candidate that the project built from the original (the merged build with the Width layouts, the skin on every page and the probe
+//! records), pinned by its SHA-256 and screen CRC32. Every check then compares with THAT image: nothing but the 70 icon descriptors, the new sprite data after the candidate's project end and the
+//! project size field may differ from it. The file is written as OFFLINE_ONLY_MERGED_<SKIN>_STATUSBAR_NOT_FOR_FLASH.bin.
 //!
 //! What it does: opens the trusted original (SHA-256 and tables are checked), draws the 35 status bar sprites of the skin, rounds them to
 //! the screen's ARGB4444, appends them after the project's end and repoints the 35 icon descriptors in both language banks. The records
@@ -36,6 +41,9 @@ fn main() {
 fn run() -> Result<i32, String> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut stock: Option<PathBuf> = None;
+    let mut base: Option<PathBuf> = None;
+    let mut base_sha: Option<String> = None;
+    let mut base_crc: Option<String> = None;
     let mut fonts_dir: Option<PathBuf> = None;
     let mut out = PathBuf::from(".");
     let mut image_out: Option<PathBuf> = None;
@@ -52,6 +60,9 @@ fn run() -> Result<i32, String> {
         let val = argv.get(i + 1).cloned().ok_or_else(|| format!("missing value after {}", key))?;
         match key {
             "--stock" => stock = Some(PathBuf::from(val)),
+            "--base" => base = Some(PathBuf::from(val)),
+            "--base-sha256" => base_sha = Some(val),
+            "--base-crc32" => base_crc = Some(val),
             "--fonts" => fonts_dir = Some(PathBuf::from(val)),
             "--skin" => skin_name = val,
             "--out" => out = PathBuf::from(val),
@@ -60,7 +71,23 @@ fn run() -> Result<i32, String> {
         }
         i += 2;
     }
-    let stock = stock.ok_or_else(|| "--stock <UartTFT-II_Flash.bin> is required".to_string())?;
+    let on_base = base.is_some();
+    if on_base == stock.is_some() {
+        return Err("give exactly one of --stock <UartTFT-II_Flash.bin> and --base <image> (with --base-sha256 and --base-crc32)".to_string());
+    }
+    let (base_sha_text, base_crc_value) = if on_base {
+        let s = base_sha.ok_or_else(|| "--base needs --base-sha256 <64 hex digits>".to_string())?;
+        let c = base_crc.ok_or_else(|| "--base needs --base-crc32 <8 hex digits>".to_string())?;
+        let v = u32::from_str_radix(c.trim_start_matches("0x"), 16).map_err(|_| format!("--base-crc32 {} is not hex", c))?;
+        (s, v)
+    } else {
+        (String::new(), 0u32)
+    };
+    let stock: PathBuf = match (stock, base) {
+        (Some(s), None) => s,
+        (None, Some(b)) => b,
+        _ => return Err("give exactly one of --stock and --base".to_string()),
+    };
     let fdir = fonts_dir.ok_or_else(|| "--fonts <folder with Inter*.ttf> is required".to_string())?;
     let sk = l99_render::skins::find(&skin_name).ok_or_else(|| format!("unknown skin '{}'; known: the five built-in skins and the files in the skins folder", skin_name))?;
     let fonts = Fonts::load_dir(&fdir)?;
@@ -72,10 +99,11 @@ fn run() -> Result<i32, String> {
 
     r.line("SBPATCH (offline image, never flashes, never opens a device)");
     r.line(format!("SKIN={} TEXT_ENGINE={}", sk.name, fonts.engine()));
-    r.line(format!("STOCK={}", stock.display()));
+    r.line(format!("{}={}", if on_base { "BASE" } else { "STOCK" }, stock.display()));
     r.line(format!("MODE={}", if dry_run { "dry run: nothing is written" } else { "write an OFFLINE_ONLY ... NOT_FOR_FLASH image" }));
     let bytes = std::fs::read(&stock).map_err(|e| format!("{}: {}", stock.display(), e))?;
-    let mut file = match InterfaceFile::open_trusted(bytes) {
+    let opened = if on_base { InterfaceFile::open_on_base(bytes, &base_sha_text, base_crc_value) } else { InterfaceFile::open_trusted(bytes) };
+    let mut file = match opened {
         Ok(f) => f,
         Err(e) => {
             r.line(format!("BLOCKED: {}", e));
@@ -84,7 +112,11 @@ fn run() -> Result<i32, String> {
             return Ok(3);
         }
     };
-    r.line(format!("OPENED_AS_TRUSTED=YES ({})", file.profile().name));
+    if on_base {
+        r.line(format!("OPENED_ON_PINNED_BASE=YES (SHA-256 {}, screen CRC32 0x{:08X}; every check below compares with THIS image, not with the original)", base_sha_text.to_uppercase(), base_crc_value));
+    } else {
+        r.line(format!("OPENED_AS_TRUSTED=YES ({})", file.profile().name));
+    }
     r.line(format!("PROJECT_END_BEFORE=0x{:08X}", file.project_end()));
 
     // ------------------------------------------------------------------------------------------ the sprites of the skin
@@ -219,7 +251,11 @@ fn run() -> Result<i32, String> {
     } else {
         let dir = image_out.ok_or_else(|| "--image-out <folder> is required unless --dry-run".to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
-        let name = format!("OFFLINE_ONLY_STATUSBAR_{}_NOT_FOR_FLASH.bin", tag);
+        let name = if on_base {
+            format!("OFFLINE_ONLY_MERGED_{}_STATUSBAR_NOT_FOR_FLASH.bin", tag.to_uppercase())
+        } else {
+            format!("OFFLINE_ONLY_STATUSBAR_{}_NOT_FOR_FLASH.bin", tag)
+        };
         let path = dir.join(&name);
         {
             let mut fh = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
@@ -237,6 +273,9 @@ fn run() -> Result<i32, String> {
         }
         let mut profile = Profile::screen_a();
         profile.stock_sha256 = None;
+        if on_base {
+            profile.anchor = None;
+        }
         match InterfaceFile::open_with(back, profile) {
             Ok(g2) => {
                 let mut bad = 0usize;
@@ -269,6 +308,10 @@ fn run() -> Result<i32, String> {
     }
     r.line("");
     r.line("NOTES");
+    if on_base {
+        r.line("  - BASE MODE: the image is the pinned base plus the 35 status bar sprites. After a flash the screen must answer the verify step with 7E 31 and the screen CRC32 above;");
+        r.line("    the CRC32 of the base is NOT the one to expect.");
+    }
     r.line("  - The image is for OFFLINE use. Flashing it is a separate step that needs the owner's explicit approval, a verified original,");
     r.line("    the device identity check and the typed confirmation of the Firmware tab. Nothing here talks to a device.");
     r.line("  - The final verify value that the screen reports after a flash is the CRC32 of the image for the modified images flashed on 2026-12-11;");
