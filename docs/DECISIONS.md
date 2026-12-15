@@ -43,3 +43,18 @@ The full list with rationale is in `RUST_STAGE0_SPEC.md`.
 - **Not done on purpose:** keyboard effects, the audio spectrum feed, upload and library, the 2.4G dongle and Bluetooth: their protocols have not been verified on this project's hardware, and code that writes to a device is not written from a third-party description alone.
 - **Everything except flashing is finished in one pass, and results are copied into the repository only when all tests are green.**
 - **Documents of the two repositories stay different on purpose:** this one records the Rust rewrite; the maintainer's own project history lives elsewhere and is not mirrored here.
+
+<!-- DOC-SYNC: 20261215-FULL-R3 -->
+## Decisions log, 2026-12-15
+
+- **"Stock" is the word for the verified copy of the original firmware.** It is a copy of the maintainer's own file, kept so that a restore is possible; it is not a backup of the device's content, which this work has not read back.
+- **The Firmware tab starts from a file the user opens or drops.** The page checks size and SHA-256 first, the plugin checks them again while the pieces arrive and keeps the file only if they equal the trusted original, then records the time of the check so that the file does not have to be opened again.
+- **The status bar of a custom image uses the saved global skin.** The Firmware tab has no skin list of its own; a skin chosen for preview in the Skin tab is not used until it is saved.
+- **The flow is one column from top to bottom**, a finished step shows a check mark and a one line summary, and a step that cannot start says why.
+- **The flash is shown as a simulation first.** The warning asks for "Agree" and the word L99, the progress bar is a HUD style bar with a transfer and a verify part, and the end asks for a power cycle. The estimate is 10 minutes until a real flash has been measured, then the speed of the last flash.
+- **The engine of a flash is built and tested before the wire layer.** A state machine with a simulated link, so that every path (retries, cancel, mismatch, unknown answers) is tested without a device; the wire layer comes from the logs of real flashes, not from memory.
+- **Retries are off by default.** Whether sending a block again is safe depends on the protocol, so the default is to stop at the first failure.
+- **A flash is a success only when the device's verify step answers Match.** Cancelling or failing after the device was prepared is reported as a possibly incomplete image, and a failed flash never replaces the record of the last good one.
+- **The Real-Time Data preview draws HUD style CPU and GPU gauges** (30 segments over 270 degrees, in the skin's colours). On the screen the firmware draws the number and the ring; the gauge is a preview.
+- **Before a flash, the image is checked against the stock firmware by reproduction:** stock plus the sprites found in the image must give the image byte for byte.
+- **Skin preview is not saving.** "Render pages with skin" shows the chosen skin on all five pages; "Save global skin" keeps it.

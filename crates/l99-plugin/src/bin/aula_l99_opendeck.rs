@@ -366,6 +366,25 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
 .hudnums b{color:#e6faff;font-size:20px;letter-spacing:.04em}
 .hudmsg{margin-top:8px;font-size:14px}
 .hudpower{margin-top:10px;padding:10px 12px;border:1px solid #2ee59d;border-radius:10px;background:rgba(46,229,157,.08);font-size:14px}
+.fwcol{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.fwhead h2{margin:0 0 4px}
+.fwcard{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;min-width:0}
+.fwcard.done{border-color:rgba(46,229,157,.45)}
+.fwcard.wait{opacity:.62}
+.fwcard h3{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:10px;letter-spacing:.2px}
+.fwnum{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#1d2540;border:1px solid var(--accent2);color:var(--accent2);font-size:13px;flex:none}
+.fwcard.done .fwnum{background:rgba(46,229,157,.15);border-color:var(--ok);color:var(--ok)}
+.fwok{margin-left:auto;color:var(--ok);font-size:12px;font-weight:600}
+.fwtext{font-size:13px;margin:6px 0;overflow-wrap:anywhere}
+.fwkv{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;gap:4px 12px;align-items:start;font-size:13px;margin:8px 0}
+.fwkv .k{color:var(--muted)}
+.fwkv .v{overflow-wrap:anywhere;word-break:break-all;font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
+.fwkv .v.plain{font-family:inherit;font-size:13px;word-break:normal;overflow-wrap:anywhere}
+.fwkv button.btn{padding:2px 9px;font-size:12px}
+.fwwhy{color:var(--warn);font-size:12px;margin:6px 0 0;min-height:16px}
+.fwcard details{margin-top:8px}
+.fwcard summary{cursor:pointer;color:var(--muted);font-size:12px}
+.fwcard pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto;margin:6px 0 0}
 </style></head><body>
 <div id="l99d">
 <header><div class="logo"></div><h1>AULA L99 Designer</h1>
@@ -462,34 +481,39 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
  </div>
 </section>
 <section id="pFirmware" class="hidden">
-<div class="cols">
- <div class="card">
+<div class="fwcol">
+ <div class="fwhead">
   <h2>Firmware<span class="simtag" id="fwSimTag">SIMULATION</span></h2>
-  <p class="sub" id="fwMode">Simulation only: this version never sends anything to the device. It shows the flash steps, the warning and the progress bar so that you can check them first.</p>
-  <div class="fwstep">1. Stock firmware</div>
+  <p class="sub" id="fwMode">Simulation only: nothing is sent to the device. The steps, the warning and the progress bar are shown so that you can check them first.</p>
+ </div>
+ <div class="fwcard" id="fwC1">
+  <h3><span class="fwnum">1</span>Stock firmware<span class="fwok hidden" id="fwOk1" aria-live="polite"></span></h3>
+  <div id="fwStockSum" class="hidden"></div>
+  <p class="fwtext" id="fwStock"></p>
   <div id="fwPick">
    <div class="drop" id="fwDrop" tabindex="0" role="button" aria-label="Choose your original UartTFT-II_Flash.bin">Drop UartTFT-II_Flash.bin here, or click to open</div>
    <input type="file" id="fwFile" accept=".bin" class="hidden">
    <p class="sub" id="fwPicked" aria-live="polite"></p>
    <div class="row"><button type="button" class="btn" id="fwCheck" disabled>Check hash</button><button type="button" class="btn primary" id="fwCopy" disabled>Copy to stock</button></div>
   </div>
-  <p class="sub" id="fwStock" style="margin-top:8px"></p>
-  <div class="row"><button type="button" class="btn hidden" id="fwRecheck">Re-check stock</button><button type="button" class="btn hidden" id="fwOther">Use a different file</button></div>
-  <div class="fwstep">2. Custom firmware</div>
-  <label class="f" for="fwSkin">Skin for the status bar</label>
-  <select id="fwSkin"></select>
-  <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="fwBuild" disabled>Build offline image</button><button type="button" class="btn" id="fwDry" disabled>Check only (no file)</button></div>
-  <div id="fwMsg" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
-  <pre id="fwOut" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:260px;overflow:auto;margin-top:8px"></pre>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn hidden" id="fwRecheck">Re-check stock</button><button type="button" class="btn hidden" id="fwOther">Use a different file</button></div>
  </div>
- <div class="card">
-  <h2>Custom firmware images</h2>
+ <div class="fwcard" id="fwC2">
+  <h3><span class="fwnum">2</span>Custom firmware<span class="fwok hidden" id="fwOk2" aria-live="polite"></span></h3>
+  <p class="fwtext" id="fwSkinLine"></p>
+  <div class="row"><button type="button" class="btn primary" id="fwBuild" disabled>Build offline image</button><button type="button" class="btn" id="fwDry" disabled>Check only</button><button type="button" class="btn" id="fwGoSkin">Change skin</button></div>
+  <p class="fwwhy" id="fwWhy2"></p>
+  <div id="fwMsg" role="status" aria-live="polite" class="fwtext"></div>
+  <details id="fwDetails" class="hidden"><summary>Check details</summary><pre id="fwOut"></pre></details>
   <ul class="fwimgs" id="fwImages"></ul>
   <p class="sub" id="fwFolder"></p>
-  <p class="sub" id="fwLast" aria-live="polite"></p>
-  <div class="fwstep">3. Flash</div>
-  <p class="sub">Put the screen in update mode first: press Fn + X + 0 + 6 on the keyboard. The screen goes black and a COM port appears.</p>
+ </div>
+ <div class="fwcard" id="fwC3">
+  <h3><span class="fwnum">3</span>Flash</h3>
+  <p class="fwtext">Put the screen in update mode first: press Fn + X + 0 + 6 on the keyboard. The screen goes black.</p>
   <div class="row"><button type="button" class="btn primary" id="fwFlash" disabled>Flash custom firmware (simulation)</button></div>
+  <p class="fwwhy" id="fwWhy3"></p>
+  <p class="sub" id="fwLast" aria-live="polite"></p>
   <div class="hudwrap hidden" id="fwHud">
    <div class="hudsteps" id="fwSteps"><span data-s="0"><i></i>Connect</span><span data-s="1"><i></i>Transfer</span><span data-s="2"><i></i>Verify</span><span data-s="3"><i></i>Done</span></div>
    <div class="hud ok" id="fwBarMain" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
@@ -1028,30 +1052,49 @@ function fwLastText(st){var f=st&&st.last_flash;if(!f||!f.time)return 'No flash 
 function fwHex(buf){var a=new Uint8Array(buf),o='',i;for(i=0;i<a.length;i++){o+=(a[i]<16?'0':'')+a[i].toString(16);}return o.toUpperCase();}
 function fwB64(buf){var a=new Uint8Array(buf),s='',i;for(i=0;i<a.length;i+=32768){s+=String.fromCharCode.apply(null,a.subarray(i,Math.min(i+32768,a.length)));}return btoa(s);}
 function fwStockOk(){return !!(FW.st&&FW.st.stock&&FW.st.stock.verified);}
+function fwSkinName(){var sk=S.server&&S.server.skin;return (sk&&(sk.active||sk.page22))||'Factory';}
+function fwCopyText(txt,what){
+ function done(){fwMsg((what||'Text')+' copied.','ok');}
+ function fallback(){var ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);if(ok)done();else fwMsg('Copy failed: select the text and press Ctrl+C.','warn');}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(fallback);}else fallback();}
 function fwButtons(){
- var ok=fwStockOk();
+ var ok=fwStockOk(),has=!!(FW.st&&(FW.st.images||[]).length);
  q('fwBuild').disabled=!ok||FW.busy;q('fwDry').disabled=!ok||FW.busy;
  q('fwFlash').disabled=!(ok&&FW.sel)||FW.busy||!!FW.sim;
  q('fwCheck').disabled=!FW.file||FW.busy;
  q('fwCopy').disabled=!(FW.file&&FW.hashOk!==false)||FW.busy;
  q('fwRecheck').classList.toggle('hidden',!ok);q('fwOther').classList.toggle('hidden',!ok||FW.showPick);
- q('fwPick').classList.toggle('hidden',ok&&!FW.showPick);}
+ q('fwPick').classList.toggle('hidden',ok&&!FW.showPick);
+ q('fwWhy2').textContent=ok?'':'Complete step 1 first.';
+ q('fwWhy3').textContent=!ok?'Complete step 1 first.':(!FW.sel?'Build an image in step 2, or choose one, first.':'');
+ q('fwC1').classList.toggle('done',ok);q('fwC2').classList.toggle('done',ok&&!!FW.sel);q('fwC2').classList.toggle('wait',!ok);q('fwC3').classList.toggle('wait',!(ok&&FW.sel));
+ var o1=q('fwOk1');o1.classList.toggle('hidden',!ok);o1.textContent=ok?'\u2714 Verified':'';
+ var o2=q('fwOk2');o2.classList.toggle('hidden',!(ok&&FW.sel));o2.textContent=(ok&&FW.sel)?'\u2714 Image ready':'';}
+function fwKv(parent,k,v,plain,copyLabel){
+ parent.appendChild(el('div',{class:'k',text:k}));parent.appendChild(el('div',{class:'v'+(plain?' plain':''),text:v}));
+ if(copyLabel){parent.appendChild(el('button',{type:'button',class:'btn',text:'Copy','aria-label':'Copy '+copyLabel,onclick:function(){fwCopyText(v,copyLabel);}}));}else parent.appendChild(el('span'));}
 function fwShow(st){
  FW.st=st;var s=st.stock||{};
  q('fwSimTag').classList.toggle('hidden',st.mode!=='SIMULATION');
- var t;
- if(s.verified){t='Stock firmware: verified on '+(s.verified_at||'?')+'. File '+(s.file||'')+', SHA-256 '+(s.sha256||'').slice(0,16)+'... ('+(st.trusted&&st.trusted.label?st.trusted.label:'trusted original')+'). Folder: '+s.dir_display;}
- else if(s.present){t='A stock file is in '+s.dir_display+' but it did not pass the check ('+(s.problem||'unknown problem')+'). Choose your original file again.';}
- else{t='No stock firmware yet. Open your original UartTFT-II_Flash.bin, check its hash, then copy it to '+s.dir_display+'.';}
- q('fwStock').textContent=t;
- var sel=q('fwSkin'),cur=sel.value;sel.textContent='';(st.skins||[]).forEach(function(n){sel.appendChild(el('option',{value:n,text:n}));});if(cur)sel.value=cur;
+ var sum=q('fwStockSum');sum.textContent='';
+ if(s.verified){
+  var tl=(st.trusted&&st.trusted.label)?st.trusted.label:'trusted original';
+  sum.appendChild(el('p',{class:'fwtext',text:'Stock verified on '+(s.verified_at||'?')+' ('+tl+'). You do not need to open the file again.'}));
+  var g=el('div',{class:'fwkv'});fwKv(g,'File',s.file||'',false,'');fwKv(g,'SHA-256',s.sha256||'',false,'the SHA-256');fwKv(g,'Folder',s.dir_display||'',false,'the folder path');sum.appendChild(g);
+  sum.classList.remove('hidden');q('fwStock').textContent='';}
+ else{sum.classList.add('hidden');
+  if(s.present)q('fwStock').textContent='A stock file is in '+s.dir_display+' but it did not pass the check ('+(s.problem||'unknown problem')+'). Choose your original file again.';
+  else q('fwStock').textContent='No stock firmware yet. Open your original UartTFT-II_Flash.bin, check its hash, then copy it to '+s.dir_display+'.';}
+ q('fwSkinLine').textContent='Status bar skin: '+fwSkinName()+' (the saved skin of the Skin tab; the same skin as all pages). To use another skin, change it in the Skin tab and press Save global skin.';
  var ul=q('fwImages');ul.textContent='';
- (st.images||[]).forEach(function(im,i){
+ var imgs=st.images||[];
+ if(FW.sel&&!imgs.some(function(x){return x.name===FW.sel;}))FW.sel='';
+ if(!FW.sel&&imgs.length)FW.sel=imgs[0].name;
+ imgs.forEach(function(im,i){
   var id='fwImg'+i;var r=el('input',{type:'radio',name:'fwImg',id:id,value:im.name});if(FW.sel===im.name)r.checked=true;
   r.addEventListener('change',function(){FW.sel=im.name;fwButtons();});
   var lab=el('label',{for:id,text:im.name+'  ('+fwBytes(im.size)+')'});ul.appendChild(el('li',{},[r,lab]));});
- if(!(st.images||[]).length)ul.appendChild(el('li',{text:'None yet. Build an offline image first.'}));
- if(FW.sel&&!(st.images||[]).some(function(x){return x.name===FW.sel;}))FW.sel='';
+ if(!imgs.length)ul.appendChild(el('li',{text:'No image built yet.'}));
  q('fwFolder').textContent='Images folder: '+st.out_dir_display;
  q('fwLast').textContent=fwLastText(st);
  fwButtons();}
@@ -1093,13 +1136,14 @@ q('fwRecheck').addEventListener('click',function(){FW.busy=true;fwButtons();fwMs
  apiD('POST','/api/flash/stock/recheck','{}').then(function(st){FW.busy=false;fwShow(st);fwMsg(fwStockOk()?'Stock is still the trusted original.':'The stock file no longer passes the check.',fwStockOk()?'ok':'err');})
  .catch(function(e){FW.busy=false;fwButtons();fwMsg('Check failed: '+e.message,'err');});});
 function fwBuildRun(dry){
- var skin=q('fwSkin').value;if(!skin){fwMsg('Choose a skin.','warn');return;}
- FW.busy=true;fwButtons();q('fwOut').textContent='';fwMsg(dry?'Checking (no file is written)...':'Building the offline image, this takes a few seconds...');
+ var skin=fwSkinName();
+ FW.busy=true;fwButtons();q('fwOut').textContent='';q('fwDetails').classList.add('hidden');fwMsg((dry?'Checking (no file is written)':'Building the offline image')+' with the skin "'+skin+'"...');
  apiD('POST','/api/firmware/build',JSON.stringify({skin:skin,dry_run:dry})).then(function(j){FW.busy=false;
-  q('fwOut').textContent=(j.lines||[]).join('\n');
-  if(j.ok)fwMsg((dry?'All checks passed. ':'Built and checked. ')+'SHA-256 '+(j.sha256||'').slice(0,16)+'..., screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'.','ok');
-  else fwMsg('The image was not built: see the lines below.','err');
+  q('fwOut').textContent=(j.lines||[]).join('\n');q('fwDetails').classList.toggle('hidden',!(j.lines||[]).length);
+  if(j.ok){if(!dry&&j.image)FW.sel=j.image;fwMsg((dry?'All checks passed. ':'Built and checked. ')+'Skin "'+skin+'", screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'. The SHA-256 is in the details.','ok');}
+  else fwMsg('The image was not built: see the details.','err');
   fwLoad();}).catch(function(e){FW.busy=false;fwButtons();fwMsg('Failed: '+e.message,'err');});}
+q('fwGoSkin').addEventListener('click',function(){q('tabSkin').click();});
 q('fwBuild').addEventListener('click',function(){fwBuildRun(false);});
 q('fwDry').addEventListener('click',function(){fwBuildRun(true);});
 // ---- the HUD progress bars ----

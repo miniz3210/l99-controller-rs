@@ -1,16 +1,17 @@
-<!-- DOC-SYNC: 20261214-FULL-R2 -->
+<!-- DOC-SYNC: 20261215-FULL-R3 -->
 # Architecture
 
 ## Rules the code follows
 
 1. **The core is pure.** `l99-core` has no file access, no drawing and no device access: it holds layouts, geometry and skins. Everything that reads or writes files is in the tools and the plugin.
 2. **Fail closed.** Opening the screen image checks the SHA-256, the size, the table positions and an anchor icon before anything else. A change is only recorded together with the byte range it may touch, and `validate()` and the output gate refuse the image when any other byte differs from the original.
-3. **One place touches the device.** There is no flash code and no serial or USB code for the screen in this repository. The firmware tools only read one file and may write one new `NOT_FOR_FLASH` file. The only code that opens a device is `live_hid` in the plugin (the wired keyboard's vendor channel); it runs only after the user switched live sending on, or asked for one packet, with a confirmation each time.
+3. **One place touches a device, and it is not the screen.** There is no serial or USB code for the screen in this repository; the flash engine in `l99-fw` drives a link that exists only as a simulation (`flash_sim`). The only code that opens a device is `live_hid` in the plugin (the wired keyboard's vendor channel); it runs only after the user switched live sending on, or asked for one packet, with a confirmation each time.
 4. **Preview equals install.** The status bar sprites are drawn once, rounded to the screen's format, and the same pixels are used for the preview and for the image. The image build decodes the sprites back from the patched image and compares them with the preview (expected: 0 differing pixels).
 5. **Checked against a reference.** Drawing code is tested against values produced by the maintainer's existing renderer, not against pictures drawn for this repository. Each test says what it compares.
-6. **Nothing is guessed silently.** Assumptions are written down where they are made (for example which icon of a pair is the "on" state), and documents separate what was measured, what is an assumption, and what is not established.
-7. **Nothing happens by itself.** Live sending, a place search, an image build and a Glass change all start from a user action; the only automatic start is live sending when the saved settings say it was switched on.
+6. **Nothing is guessed silently.** Assumptions are written down where they are made (for example which icon of a pair is the "on" state, or that a flash takes 10 minutes until one has been measured), and documents separate what was measured, what is an assumption, and what is not established.
+7. **Nothing happens by itself.** Live sending, a place search, an image build, a stock copy and a Glass change all start from a user action; the only automatic start is live sending when the saved settings say it was switched on.
 8. **Privacy by default.** No place is built in, the settings live in the user's own folder, keys live in the credential store, and error texts are cleaned of keys.
+9. **A flash is only a success when the device says so.** The engine accepts the verify answer Match and nothing else, reports every other end (cancelled, failed, mismatch) with what it means for the device, and keeps the record of the last good flash untouched by a failed one.
 
 ## Crates
 
@@ -46,7 +47,7 @@ External crates: `serde_json` (core, render, plugin), `fontdue` and `png` (rende
 | `tiles`, `panel`, `icondata`, `icons`, `glass` | Tile bodies, panels with the soft glow, 31 icons, the glass overlay |
 | `fonts`, `vfont`, `glyphfill` | Text: font loading and runs; with the `vfont` feature the weights come from the variable font itself |
 | `statusbar` | The status bar: the screen's records and sprite sizes, the sprites for every skin shape, ARGB4444 encoding and decoding, the bar's plate |
-| `page22`, `pages` | The page renderers |
+| `page22`, `pages` | The page renderers, including the HUD style gauges of the Real-Time Data preview |
 | `skins` | Finding skins: the built-in ones and the user's Skin Pack files |
 | `compare` | Difference measures and side by side pictures |
 
@@ -61,6 +62,8 @@ Programs: `render_page22`, `render_pages`, `render_statusbar`.
 | `statusbar` | Placing the 35 sprites and the output gate |
 | `lt` | The compressed page background picture, read only |
 | `synthetic` | A small test image with the real structure (not firmware) |
+| `flash` | The flash engine: a state machine over a `FlashLink` (identify, begin, write block, verify) with progress, time left, retries, cancelling, the verify answer, the record and the log line; see [FLASH_ENGINE.md](FLASH_ENGINE.md) |
+| `flash_sim` | A simulated link and a simulated clock for the engine |
 | `trust_builtin.json` | The built-in trust list |
 
 ### l99-plugin
@@ -70,11 +73,12 @@ Programs: `render_page22`, `render_pages`, `render_statusbar`.
 | `bin/aula_l99_opendeck.rs` | The OpenDeck plugin (action registration, IPC pipe), the Designer's HTTP server and its page |
 | `designer_render`, `inproc`, `cli_args`, `cli_transform`, `build.rs` | Previews inside the plugin: the build script turns the sources of `render_pages` and `render_page22` into modules, the embedded Inter is written once to the runtime folder, and a test draws everything both ways and compares the pictures |
 | `glass` | The global Glass setting, its sync into the Page 22 layout, and the one-click apply |
-| `designer_extra`, `firmware_build` | The routes of the Firmware and Live tabs, and the library form of the offline image build (same code as `sbpatch`) |
+| `designer_extra`, `firmware_build` | The routes of the older Firmware and Live tabs, and the library form of the offline image build (same code as `sbpatch`) |
+| `flash_ui` | The stock firmware (pieces arrive, hash, kept copy, record of the check), the images built here, the independent check of an image against the stock, the estimate of a flash, and the `/api/flash` routes. No flash route exists |
 | `live`, `live_config`, `live_protocol`, `live_stats`, `live_weather`, `live_search`, `live_hid` | Live data: the settings, the packet, CPU and GPU load, weather, the place search, and the keyboard's vendor channel |
 | `sbtools` | Shared helpers of the firmware tools |
 
-Programs: `aula_l99_opendeck`, `sbprobe`, `sbpatch`, `designer_smoke`, `glass_check`, `live_search_try`.
+Programs: `aula_l99_opendeck`, `sbprobe`, `sbpatch`, `designer_smoke`, `glass_check`, `live_search_try`. A test-only module ties the engine's flash record to the plugin's estimate.
 
 ## Data flow
 
@@ -86,14 +90,21 @@ skin JSON  ----> l99-core (check, contrast rules) -^
 Designer page ---> plugin (in-plugin render code) ---> PNG shown in the page
 ```
 
-Screen image (offline):
+Screen image (offline) and the Firmware tab:
 
 ```
-original .bin --> l99-fw InterfaceFile (trusted open) --+
-skin ------------> l99-render sprites (ARGB4444) -------+--> apply --> gate --> readback
-                                                                         |         |
-                                                                         |   preview equals install
-                                                                         +--> OFFLINE_ONLY_..._NOT_FOR_FLASH.bin (never flashed here)
+user's file --> (page: size and SHA-256) --> pieces --> plugin: hashes them, keeps the stock copy, records the time
+stock --> l99-fw InterfaceFile (trusted open) --+
+saved skin --> l99-render sprites (ARGB4444) ---+--> apply --> gate --> readback --> OFFLINE_ONLY_..._NOT_FOR_FLASH.bin
+before a flash: stock + the sprites found in the image must reproduce the image byte for byte
+flash (simulation): warning (Agree + L99) --> HUD progress bar --> power cycle
+```
+
+Flash engine (tested with the simulated link):
+
+```
+identify --> identity check by the caller --> begin --> blocks (progress, time left, optional retries) --> verify (Match = success)
+cancel is read between blocks; after begin, a cancel or failure means "the device may hold an incomplete image"
 ```
 
 Live data (only when switched on):
@@ -108,9 +119,10 @@ settings (config.toml) + clock + CPU/GPU load + weather (only with a chosen loca
 - **A new skin with the existing shapes:** a JSON file, no code ([SKINS.md](SKINS.md)).
 - **A new shape family for the status bar:** a new `BarShape` in `l99-core::skin` with its drawing in `l99-render::statusbar` and tests.
 - **Another firmware version:** a new `Profile` and trust entry in `l99-fw` with its own survey; the trust list is keyed by the SHA-256 of the original, and today it has one entry.
+- **A real flash link:** an implementation of `FlashLink` (the wire layer) with replay tests built from logs of real flashes; the engine, the page and the plugin's routes do not change.
 - **A new page:** a geometry module in `l99-core::pages` and a renderer in `l99-render::pages`, checked against the reference.
 - **A new Designer tab or route:** a module in `l99-plugin` with its routes and tests, and the page text in the plugin source.
 
 ## Not covered by this repository
 
-The flash transport, keyboard lighting effects, the audio spectrum feed, image upload and library, the 2.4G dongle and Bluetooth, and the 3D art of the Gaming 3D skin. See the plan in [RUST_STAGE0_SPEC.md](RUST_STAGE0_SPEC.md).
+The wire layer of a flash and a real flash, keyboard lighting effects, the audio spectrum feed, image upload and library, the 2.4G dongle and Bluetooth, and the 3D art of the Gaming 3D skin. See the plan in [RUST_STAGE0_SPEC.md](RUST_STAGE0_SPEC.md).

@@ -352,3 +352,26 @@ Open items: what the all-pages image flashed on 2026-12-11 drew behind the statu
 ## 19. Correction on the flash verify (2026-12-15)
 
 Sections 16 and 18 list "the final verify value for a patched image" as open. That item is closed: the device answers the verify step with `7E 31` (match) or `7E 32` (mismatch); `7E 30` carries no CRC. According to the project record, the later flashes of 2026-12-11 (the 4x4 image and the all-pages image) completed, and the first reading of the `7E 30` reply as a running CRC was a misreading of the reply. The flash transport itself is still not part of this repository (stage 3d); the Firmware tab only simulates it.
+<!-- DOC-SYNC: 20261215-R7 -->
+## 20. The flash engine without a wire layer (2026-12-15)
+
+Stage 3d is split. The part that does not depend on the bytes of the protocol is done and tested: `l99-fw::flash` (state machine, progress and time left, retries, cancelling, the verify answer, the record) and `l99-fw::flash_sim` (a simulated link and clock); see docs/FLASH_ENGINE.md. The wire layer (a real `FlashLink` for the wired screen) is not written: it needs the maintainer's installer and the logs of the flashes of 2026-12-11 as its source, and it will come with replay tests built from those logs. No code in this repository opens the screen's port.
+
+<!-- DOC-SYNC: 20261215-FULL-R3 -->
+## 21. Where the work stands, 2026-12-15
+
+This section replaces the stage tables of sections 16 and 18 where they differ.
+
+| Stage | State |
+|---|---|
+| 1 Page 22 preview, 2 Home, Play, Numpad, Real-Time Data | Done (the Real-Time Data page has HUD style gauges in the preview) |
+| Status bar, skins, Skin Pack, Glass | Done (offline) |
+| 3a Firmware import and trust | Done for one firmware version: the trusted original is checked, kept as stock and recorded by the Firmware tab |
+| 3b Image codec, CRC, patcher | Partly: the status bar patch is done; page backgrounds, a new Page 22 and Home layout in a full image, and the touch table are not |
+| 3c Output gate | Done for the status bar patch, plus the check of an image against the stock before a flash |
+| 3d Flash transport | Split. The engine (progress, retries, cancelling, the verify answer, the record) is done and tested with a simulated link. The wire layer (a real link) is not written; it needs logs of real flashes as its source and will come with replay tests. No code in this repository opens the screen's port |
+| 4 No Python | Done for the plugin and the Designer (the previews no longer start Python) |
+| Firmware tab | One column; stock flow, offline builds and a simulated flash; the real flash is not built |
+| Live data | Built (off by default, wired keyboard only); not yet run on a device by this work |
+
+Open items: the wire layer and a first supervised flash (the owner's explicit approval); what the all-pages image flashed on 2026-12-11 drew behind the status bar; the on and off meaning of the Caps, Num and padlock icon pairs; keyboard effects, audio spectrum, upload and library, 2.4G dongle and Bluetooth (protocol evidence needed first); a read-only probe of the Real-Time Data page's records to decide what the screen can draw for the CPU and GPU; the licence audit of the dependencies; OpenDeck images to the physical Page 22.

@@ -57,3 +57,5 @@ mod tests {
         assert!(TRUST_BUILTIN_JSON.contains("Chinese 1.0.1.4"));
     }
 }
+pub mod flash;
+pub mod flash_sim;

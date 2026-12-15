@@ -39,3 +39,5 @@ mod render_page22_cli {
 mod render_pages_cli {
     include!(concat!(env!("OUT_DIR"), "/render_pages_cli.rs"));
 }
+#[cfg(test)]
+mod flash_engine_contract;

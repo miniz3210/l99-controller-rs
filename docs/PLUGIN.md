@@ -145,3 +145,33 @@ The estimated time is 10 minutes (the owner's figure) until a real flash has bee
 **Real-Time Data preview.** The CPU and GPU rings are HUD style gauges: 30 segments over 270 degrees that follow the sample value, in the skin's colours. On the screen the firmware draws the number; a ring that follows the value is not known to exist there.
 
 Routes added: `GET /api/flash/state`, `POST /api/flash/stock/begin`, `/stock/chunk`, `/stock/finish`, `/stock/abort`, `/stock/recheck`, `/api/flash/prepare`. The render routes accept an optional `skin` in the request.
+<!-- DOC-SYNC: 20261215-R7 -->
+## Firmware tab, round 3 (2026-12-15): one column, top to bottom
+
+* The tab is one column of three steps. A step that is done shows a check mark and a one line summary; a step that cannot start yet is dimmed and says why ("Complete step 1 first.").
+* **1 Stock firmware.** Drop or open `UartTFT-II_Flash.bin`, Check hash, Copy to stock. When the stock is verified the step shows the time of the check, the file name, the full SHA-256 and the folder (long values wrap; each has a Copy button) and the drop zone is hidden; Re-check stock hashes the file again on the PC.
+* **2 Custom firmware.** There is no skin list of its own: the status bar uses the saved skin of the Skin tab (the same skin as all pages; "Change skin" opens the Skin tab). Build offline image and Check only; the gate lines are in a folded "Check details"; the newest image is chosen automatically.
+* **3 Flash.** "Put the screen in update mode first: press Fn + X + 0 + 6 on the keyboard. The screen goes black." The flash is still a SIMULATION (warning, Agree and the word L99, the HUD bars, power cycle at the end).
+* The flash engine that a real flash will use is in `l99-fw` ([FLASH_ENGINE.md](FLASH_ENGINE.md)); the page does not use it yet.
+
+<!-- DOC-SYNC: 20261215-FULL-R3 -->
+## Current behaviour (2026-12-15)
+
+The sections above were written step by step; where they differ from this one, this one is right.
+
+* **Tabs:** Layout, Home, Skin, Settings, Firmware, Live. The plugin keeps the OpenDeck integration, the IPC pipe and the Designer API of the earlier plugin (45 tests travel with it).
+* **Skin tab:** "Render pages with skin" draws the skin chosen in the list on all five pages (Page 22 and the other four use the same skin and the same Glass value, saved or not) and says which skin is previewed and which is saved. "Save global skin" keeps it. Glass is one global setting, ON by default, with the checkbox and "Save page settings"; the per-brick Glass checkbox of the Layout tab is greyed out.
+* **Firmware tab:** one column of three steps. 1 Stock firmware: open or drop `UartTFT-II_Flash.bin`, Check hash, Copy to stock (sent in pieces, hashed while it arrives, kept in `%USERPROFILE%\AppData\Roaming\L99Live\firmware\stock` only if it equals the trusted original, time of the check recorded); once verified the step shows the time, the file, the full SHA-256 and the folder, each with a Copy button, and the file is not opened again. 2 Custom firmware: the status bar of the saved skin, Build offline image, Check only, the gate lines folded, the newest image chosen automatically. 3 Flash: **a simulation**.
+* **The simulated flash:** before it starts, `POST /api/flash/prepare` checks the chosen image against the verified stock (stock plus the sprites found in the image must give the image byte for byte), and the page shows the image name, SHA-256, screen CRC32, the estimate, what is and is not changed, and asks for "Agree" and the word L99. A HUD style progress bar shows Connect, Transfer, Verify, Done, and at the end "unplug the USB cable, wait 5 seconds, plug it in again". Nothing is sent to any device, no route starts a flash, and no flash record is written.
+* **The estimate:** 10 minutes until a real flash has been measured; the tab then shows the last flash (time, duration, speed) and uses that speed. It reads `result` "OK", `bytes` and `duration_s` from `flash_state.json`, which only a real flash will write.
+* **Live tab:** off by default, wired keyboard only. Open-Meteo is the default weather source; the location is empty until the user chooses a place ("Find your location": type a town or city, Search, choose one of up to five places, Save settings; or type the coordinates, both or none). Without a location no weather is requested.
+* **Real-Time Data preview:** HUD style CPU and GPU gauges that follow the sample value; on the screen the firmware draws the number and the ring.
+* **Routes:** `GET /api/flash/state`, `POST /api/flash/stock/begin`, `/stock/chunk`, `/stock/finish`, `/stock/abort`, `/stock/recheck`, `/api/flash/prepare`; `GET /api/glass`, `POST /api/glass/sync`, `/api/glass/apply`; `POST /api/live/search`; the earlier routes of the Firmware and Live tabs. All POST bodies must be JSON and the Host check applies to every route.
+
+### Known limits and observations
+
+* The Live tab's sending and the Firmware tab have not been run against a device by this work.
+* The Page 22 preview draws the glass unclipped (the Stage 2 pages clip it); aligning them is open.
+* The Gaming 3D skin is drawn in the Neon style (its 3D art is not ported), so a Page 22 preview in that skin reports one warning.
+* The plugin's image backend is still the earlier mock: OpenDeck button images do not reach the physical screen.
+* The flash engine ([FLASH_ENGINE.md](FLASH_ENGINE.md)) is not used by the page yet: the page's simulation is its own script.
