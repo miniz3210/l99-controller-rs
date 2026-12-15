@@ -336,7 +336,37 @@ ul.happs li button.btn{padding:4px 10px;font-size:12px;flex:none}
 .sfig{cursor:pointer;border:2px solid transparent;border-radius:12px;padding:3px}.sfig[aria-pressed="true"]{border-color:var(--accent2)}
 .sfig:focus-visible{outline:2px solid var(--accent2)}
 #hMsg{min-height:20px;font-size:13px;margin:10px 0 0}#hMsg.ok{color:var(--ok)}#hMsg.warn{color:var(--warn)}#hMsg.err{color:var(--err)}
-ul.happs{overflow-x:hidden} ul.happs li{display:grid;grid-template-columns:minmax(0,1fr) auto} ul.happs li button.btn{width:auto} ul.happs li .an{overflow-wrap:normal} .card{min-width:0}.hidden{display:none!important}@media(max-width:1050px){.cols{grid-template-columns:minmax(0,1fr)}} ul.happs li .an{overflow-wrap:anywhere}.screen{max-width:100%}.hshots{grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}</style></head><body>
+ul.happs{overflow-x:hidden} ul.happs li{display:grid;grid-template-columns:minmax(0,1fr) auto} ul.happs li button.btn{width:auto} ul.happs li .an{overflow-wrap:normal} .card{min-width:0}.hidden{display:none!important}@media(max-width:1050px){.cols{grid-template-columns:minmax(0,1fr)}} ul.happs li .an{overflow-wrap:anywhere}.screen{max-width:100%}.hshots{grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}.drop{border:1.5px dashed var(--line);border-radius:12px;padding:18px 12px;text-align:center;color:var(--muted);cursor:pointer;background:var(--panel2)}
+.drop:hover,.drop:focus,.drop.over{border-color:var(--accent2);color:var(--text);outline:none}
+.fwstep{font-size:13px;color:var(--accent2);letter-spacing:.04em;text-transform:uppercase;margin:12px 0 4px}
+ul.fwimgs{list-style:none;padding:0;margin:6px 0}
+ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px solid var(--line);border-radius:8px;margin:4px 0;background:var(--panel2);word-break:break-all}
+.simtag{display:inline-block;font-size:11px;letter-spacing:.12em;color:#06121c;background:var(--warn);border-radius:4px;padding:1px 7px;margin-left:8px;vertical-align:middle}
+.fwm{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(5,8,16,.82);display:flex;align-items:center;justify-content:center;z-index:60;padding:16px}
+.fwm .box{max-width:620px;width:100%;max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--accent2);border-radius:14px;padding:18px 20px;box-shadow:0 0 28px rgba(0,229,255,.18)}
+.fwm h2{margin:0 0 6px}
+.fwm ul{margin:8px 0 8px 18px;padding:0;font-size:13px}.fwm li{margin:3px 0}
+.fwm .agree{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.hudwrap{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#070b16}
+.hudsteps{display:flex;justify-content:space-between;gap:6px;margin:0 6px 8px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#4d6a86}
+.hudsteps span{display:flex;align-items:center;gap:6px}
+.hudsteps i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#16324a;box-shadow:none}
+.hudsteps .on{color:#9fefff}.hudsteps .on i{background:#2bd4ff;box-shadow:0 0 8px #2bd4ff}
+.hudsteps .done{color:#2ee59d}.hudsteps .done i{background:#2ee59d;box-shadow:0 0 8px #2ee59d}
+.hudsteps .bad{color:#ff6b6b}.hudsteps .bad i{background:#ff6b6b;box-shadow:0 0 8px #ff6b6b}
+.hud{--hc:#2bd4ff;--h1:#1796ff;--h2:#8ff6ff;display:block;width:100%}
+.hud.ok{--hc:#2bd4ff;--h1:#1796ff;--h2:#8ff6ff}
+.hud.good{--hc:#2ee59d;--h1:#12a56b;--h2:#a6ffd8}
+.hud.bad{--hc:#ff6b6b;--h1:#c83a3a;--h2:#ffb0b0}
+.hud svg{display:block;width:100%;height:auto;overflow:visible}
+.hud .flow{animation:hudflow 1.1s linear infinite}
+@keyframes hudflow{from{transform:translateX(0)}to{transform:translateX(-24px)}}
+@media (prefers-reduced-motion:reduce){.hud .flow{animation:none}}
+.hudnums{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;margin-top:8px;font-size:13px;color:#b5d7ee;font-variant-numeric:tabular-nums}
+.hudnums b{color:#e6faff;font-size:20px;letter-spacing:.04em}
+.hudmsg{margin-top:8px;font-size:14px}
+.hudpower{margin-top:10px;padding:10px 12px;border:1px solid #2ee59d;border-radius:10px;background:rgba(46,229,157,.08);font-size:14px}
+</style></head><body>
 <div id="l99d">
 <header><div class="logo"></div><h1>AULA L99 Designer</h1>
 <nav role="tablist"><button type="button" role="tab" id="tabLayout" aria-selected="true">Layout</button><button type="button" role="tab" id="tabHome" aria-selected="false">Home</button><button type="button" role="tab" id="tabSkin" aria-selected="false">Skin</button><button type="button" role="tab" id="tabSettings" aria-selected="false">Settings</button><button type="button" role="tab" id="tabFirmware" aria-selected="false">Firmware</button><button type="button" role="tab" id="tabLive" aria-selected="false">Live</button></nav>
@@ -434,25 +464,54 @@ ul.happs{overflow-x:hidden} ul.happs li{display:grid;grid-template-columns:minma
 <section id="pFirmware" class="hidden">
 <div class="cols">
  <div class="card">
-  <h2>Firmware (offline)</h2>
-  <p class="sub">Builds a screen image with the status bar of the chosen skin from your trusted original. It only writes a file in the plugin folder. Nothing is flashed or sent to the device from this tab.</p>
-  <label class="f" for="fwPath">Path of your original UartTFT-II_Flash.bin</label>
-  <input type="text" id="fwPath" autocomplete="off" spellcheck="false">
-  <label class="chk"><input type="checkbox" id="fwCopy" checked> Keep a verified copy next to the plugin</label>
-  <div class="row" style="margin-top:8px"><button type="button" class="btn" id="fwVerify">Verify original</button></div>
-  <p class="sub" id="fwOrig" style="margin-top:8px"></p>
-  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-  <label class="f" for="fwSkin">Skin</label>
+  <h2>Firmware<span class="simtag" id="fwSimTag">SIMULATION</span></h2>
+  <p class="sub" id="fwMode">Simulation only: this version never sends anything to the device. It shows the flash steps, the warning and the progress bar so that you can check them first.</p>
+  <div class="fwstep">1. Stock firmware</div>
+  <div id="fwPick">
+   <div class="drop" id="fwDrop" tabindex="0" role="button" aria-label="Choose your original UartTFT-II_Flash.bin">Drop UartTFT-II_Flash.bin here, or click to open</div>
+   <input type="file" id="fwFile" accept=".bin" class="hidden">
+   <p class="sub" id="fwPicked" aria-live="polite"></p>
+   <div class="row"><button type="button" class="btn" id="fwCheck" disabled>Check hash</button><button type="button" class="btn primary" id="fwCopy" disabled>Copy to stock</button></div>
+  </div>
+  <p class="sub" id="fwStock" style="margin-top:8px"></p>
+  <div class="row"><button type="button" class="btn hidden" id="fwRecheck">Re-check stock</button><button type="button" class="btn hidden" id="fwOther">Use a different file</button></div>
+  <div class="fwstep">2. Custom firmware</div>
+  <label class="f" for="fwSkin">Skin for the status bar</label>
   <select id="fwSkin"></select>
-  <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="fwBuild">Build offline image</button><button type="button" class="btn" id="fwDry">Check only (no file)</button></div>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="fwBuild" disabled>Build offline image</button><button type="button" class="btn" id="fwDry" disabled>Check only (no file)</button></div>
   <div id="fwMsg" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
-  <pre id="fwOut" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:340px;overflow:auto;margin-top:8px"></pre>
+  <pre id="fwOut" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:260px;overflow:auto;margin-top:8px"></pre>
  </div>
  <div class="card">
-  <h2>Images built here</h2>
-  <ul id="fwImages" style="padding-left:18px;margin:6px 0"></ul>
+  <h2>Custom firmware images</h2>
+  <ul class="fwimgs" id="fwImages"></ul>
   <p class="sub" id="fwFolder"></p>
-  <p class="sub">Flashing is a separate step that needs your explicit approval. It is not part of this tab.</p>
+  <p class="sub" id="fwLast" aria-live="polite"></p>
+  <div class="fwstep">3. Flash</div>
+  <p class="sub">Put the screen in update mode first: press Fn + X + 0 + 6 on the keyboard. The screen goes black and a COM port appears.</p>
+  <div class="row"><button type="button" class="btn primary" id="fwFlash" disabled>Flash custom firmware (simulation)</button></div>
+  <div class="hudwrap hidden" id="fwHud">
+   <div class="hudsteps" id="fwSteps"><span data-s="0"><i></i>Connect</span><span data-s="1"><i></i>Transfer</span><span data-s="2"><i></i>Verify</span><span data-s="3"><i></i>Done</span></div>
+   <div class="hud ok" id="fwBarMain" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+   <div class="hud ok" id="fwBarVerify" role="progressbar" aria-label="Verify progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="width:46%;margin-top:6px"></div>
+   <div class="hudnums"><span><b id="fwPct">0%</b> sent</span><span id="fwSent"></span><span id="fwEta"></span></div>
+   <div class="hudmsg" id="fwHudMsg" aria-live="polite"></div>
+   <div class="hudpower hidden" id="fwPower"><b>Power cycle the device now.</b> Unplug the USB cable, wait 5 seconds, plug it in again, then look at the screen.</div>
+  </div>
+ </div>
+</div>
+<div class="fwm hidden" id="fwModal" role="dialog" aria-modal="true" aria-labelledby="fwModalTitle">
+ <div class="box">
+  <h2 id="fwModalTitle">Flash custom firmware <span class="simtag">SIMULATION</span></h2>
+  <p class="sub" id="fwModalNote">Nothing is sent to the device in this version. The text below is what a real flash will show.</p>
+  <ul id="fwModalList"></ul>
+  <div class="agree">
+   <label class="chk"><input type="checkbox" id="fwAgree"> Agree</label>
+   <label class="f" for="fwWord">Type L99 to confirm</label>
+   <input type="text" id="fwWord" autocomplete="off" spellcheck="false" style="max-width:160px">
+   <label class="chk" style="margin-top:12px"><input type="checkbox" id="fwFail"> Simulate a failure at 60 %</label>
+  </div>
+  <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn" id="fwCancel">Cancel</button><button type="button" class="btn primary" id="fwStart" disabled>Start simulation</button></div>
  </div>
 </div>
 </section>
@@ -843,7 +902,7 @@ function hRender(){var L=HS.lay;if(!L)return;
   var c2=el('div',{style:'flex:1'});field('Height',hs).forEach(function(x){c2.appendChild(x);});sz.appendChild(c1);sz.appendChild(c2);p.appendChild(sz);
   p.appendChild(el('div',{class:'row',style:'margin-top:12px'},[el('button',{type:'button',class:'btn danger',text:'Hide app',onclick:function(){hShow(s.app,false);}})]));}
  q('hHeaders').classList.add('hidden');
- q('hReady').textContent=HS.ready?('Render uses the Home skin "'+HS.skin+'". The screen changes only after the next flash.'):'Render is not set up yet: the Rust tools render_pages and render_page22 and the Inter fonts must be next to the plugin (or named in designer.json: tools_dir, fonts_dir).';}
+ q('hReady').textContent=HS.ready?('Render uses the Home skin "'+HS.skin+'". The screen changes only after the next flash.'):'Render is not ready: the fonts could not be prepared. Check that the L99Live folder in your user profile can be written to.';}
 function sRender(){var L=HS.lay;if(!L)return;q('sGlass').checked=L.glass!==false;
  var g=q('sShots');g.textContent='';
  SPAGES.forEach(function(pg){var shot=SS.shots&&SS.shots[pg[0]];
@@ -858,7 +917,7 @@ function homeLoad(force){if(HS.loaded&&!force){sRender();return;}
  api('GET','/api/home').then(function(st){HS.loaded=true;HS.ready=!!st.render_ready;HS.skin=st.skin||'';
   var L=st.layout?st.layout:hClone(HDEF);var note='';
   if(L.cols!==12){var mul=L.cols===4?3:2;L.bricks.forEach(function(b){b.x*=mul;b.w*=mul;});L.cols=12;note=' Legacy layout converted; save to keep it.';}
-  if(L.rows!==3&&L.rows!==4)L.rows=3;if(!Array.isArray(L.bricks))L.bricks=[];L.headers=L.headers||{};if(typeof L.glass!=='boolean')L.glass=false;
+  if(L.rows!==3&&L.rows!==4)L.rows=3;if(!Array.isArray(L.bricks))L.bricks=[];L.headers=L.headers||{};if(typeof L.glass!=='boolean')L.glass=true;
   Object.keys(HDEF.headers).forEach(function(k){L.headers[k]=Object.assign({},HDEF.headers[k],L.headers[k]||{});});
   HS.lay=L;HS.sel=null;hDirty(!!note);hSay((st.layout?'Home layout loaded.':'No saved Home layout yet: showing the 4 x 3 default.')+note,(st.layout&&!note)?'ok':'warn');hRender();sRender();renderScreen();})
  .catch(function(e){hSay('Cannot load the Home layout: '+e.message,'err');});}
@@ -874,10 +933,10 @@ q('hDefault').addEventListener('click',function(){if(!window.confirm('Reset Home
  var keep=HS.lay?{headers:HS.lay.headers,glass:HS.lay.glass}:null;HS.lay=hClone(HDEF);if(keep){HS.lay.glass=keep.glass;['1','18','19','21','22'].forEach(function(k){HS.lay.headers[k]=keep.headers[k];});}
  HS.sel=null;hDirty(true);hSay('Default loaded.','ok');hRender();});
 function uiRender(path,btn,say,done){var b=q(btn);b.disabled=true;say('Rendering with the current (unsaved) settings, about 10-20 s...');
- api('POST',path,JSON.stringify(HS.lay)).then(function(j){b.disabled=false;var m=/CHECK=(\S+)/.exec(j.log||'');done(j);say('Rendered. Check vs flashed image: '+(m?m[1]:'?')+'.','ok');})
+ api('POST',path,JSON.stringify(path==='/api/skin/render-pages'?Object.assign({},HS.lay,{skin:q('skinSel').value}):HS.lay)).then(function(j){b.disabled=false;var m=/CHECK=(\S+)/.exec(j.log||'');done(j);say('Rendered. Check vs flashed image: '+(m?m[1]:'?')+'.','ok');})
  .catch(function(e){b.disabled=false;say('Render failed: '+e.message,'err');});}
 q('hRenderBtn').addEventListener('click',function(){uiRender('/api/home/render','hRenderBtn',hSay,function(j){var pg=(j.pages||[])[0];var im=q('hShot');if(pg){im.src=pg.url+'?t='+j.id;im.classList.remove('hidden');}});});
-q('sRender').addEventListener('click',function(){uiRender('/api/skin/render-pages','sRender',sSay,function(j){SS.shots={};SS.id=j.id;(j.pages||[]).forEach(function(pg){if(pg.page!=='22')SS.shots[pg.page]=pg.url;});sRender();var l=toLayout(S.rows,S.bricks);l.layout.headers={'22':HS.lay.headers['22']};api('POST','/api/render',JSON.stringify({skin:q('skinSel').value,layout:l})).then(function(r){SS.shots['22']=r.full;sRender();}).catch(function(e){sSay('OpenDeck preview failed: '+e.message,'err');});});});
+q('sRender').addEventListener('click',function(){uiRender('/api/skin/render-pages','sRender',sSay,function(j){SS.shots={};SS.id=j.id;(j.pages||[]).forEach(function(pg){if(pg.page!=='22')SS.shots[pg.page]=pg.url;});sRender();var l=toLayout(S.rows,S.bricks);l.layout.headers={'22':HS.lay.headers['22']};(l.layout.bricks||[]).forEach(function(b){b.glass_enabled=HS.lay.glass!==false;});api('POST','/api/render',JSON.stringify({skin:q('skinSel').value,layout:l})).then(function(r){SS.shots['22']=r.full;sRender();sPreviewNote();}).catch(function(e){sSay('OpenDeck preview failed: '+e.message,'err');});});});
 window.addEventListener('beforeunload',function(e){if(HS.dirty){e.preventDefault();e.returnValue='';}});
 window.addEventListener('beforeunload',function(e){if(S.dirty){e.preventDefault();e.returnValue='';}});
 load();homeLoad(false);
@@ -885,37 +944,7 @@ load();homeLoad(false);
 function apiD(method,path,body){var o={method:method,cache:'no-store',headers:{}};if(body!==undefined){o.body=body;o.headers['Content-Type']='application/json';}
  return fetch(path,o).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error||('HTTP '+r.status))+(j.detail?(': '+j.detail):''));return j;});});}
 function colourOf(c){return c==='ok'?'var(--ok)':c==='err'?'var(--err)':c==='warn'?'var(--warn)':'';}
-function fwMsg(t,c){var m=q('fwMsg');m.textContent=t||'';m.style.color=colourOf(c);}
-function fwShow(st){
- var o=st.original||{};
- var t='No original verified yet. Enter the path of your UartTFT-II_Flash.bin and press Verify original.';
- if(o.path){t=(o.exists?'Original: ':'File is missing: ')+o.path;if(o.verified_sha256){t+=' (verified, SHA-256 '+o.verified_sha256.slice(0,8)+'...';if(o.copy_kept)t+=', a copy is kept next to the plugin';t+=')';}}
- q('fwOrig').textContent=t;
- var sel=q('fwSkin');var cur=sel.value;sel.textContent='';
- (st.skins||[]).forEach(function(n){sel.appendChild(el('option',{value:n,text:n}));});
- if(cur)sel.value=cur;
- var ul=q('fwImages');ul.textContent='';
- (st.images||[]).forEach(function(im){ul.appendChild(el('li',{text:im.name+'  ('+Math.round(im.size/1048576)+' MB)'}));});
- if(!(st.images||[]).length)ul.appendChild(el('li',{text:'None yet.'}));
- q('fwFolder').textContent='Folder: '+(st.out_dir||'');
-}
-function fwLoad(){apiD('GET','/api/firmware').then(fwShow).catch(function(e){fwMsg('Could not read the firmware state: '+e.message,'err');});}
-q('fwVerify').addEventListener('click',function(){
- var p=q('fwPath').value.trim();if(!p){fwMsg('Enter the path of the original file first.','warn');return;}
- var b=q('fwVerify');b.disabled=true;fwMsg('Checking the file (it is about 127 MB)...');
- apiD('POST','/api/firmware/original',JSON.stringify({path:p,keep_copy:q('fwCopy').checked})).then(function(st){b.disabled=false;fwShow(st);fwMsg('Verified: this is the trusted original.','ok');})
- .catch(function(e){b.disabled=false;fwMsg('Not accepted: '+e.message,'err');});});
-function fwRun(dry){
- var skin=q('fwSkin').value;if(!skin){fwMsg('Choose a skin.','warn');return;}
- var bb=q('fwBuild'),bd=q('fwDry');bb.disabled=true;bd.disabled=true;q('fwOut').textContent='';
- fwMsg(dry?'Checking (no file is written)...':'Building the offline image, this takes a few seconds...');
- apiD('POST','/api/firmware/build',JSON.stringify({skin:skin,dry_run:dry})).then(function(j){bb.disabled=false;bd.disabled=false;
-  q('fwOut').textContent=(j.lines||[]).join('\n');if(j.state)fwShow(j.state);
-  if(j.ok)fwMsg((dry?'All checks passed. ':'Built and checked. ')+'SHA-256 '+(j.sha256||'').slice(0,16)+'..., screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'. Not flashed.','ok');
-  else fwMsg('The image was not built: see the lines below.','err');})
- .catch(function(e){bb.disabled=false;bd.disabled=false;fwMsg('Failed: '+e.message,'err');});}
-q('fwBuild').addEventListener('click',function(){fwRun(false);});
-q('fwDry').addEventListener('click',function(){fwRun(true);});
+
 var LV={st:null};
 function lvMsg(t,c){var m=q('lvMsg');m.textContent=t||'';m.style.color=colourOf(c);}
 function lvShow(st){
@@ -982,13 +1011,181 @@ q('lvStop').addEventListener('click',function(){
  apiD('POST','/api/live/stop','{}').then(function(st){lvShow(st);lvMsg('Live sending is switched off.','ok');}).catch(function(e){lvMsg('Could not stop: '+e.message,'err');});});
 q('tabFirmware').addEventListener('click',function(){tab('firmware');fwLoad();});
 q('tabLive').addEventListener('click',function(){tab('live');lvLoad();});
+// ---- Firmware tab: stock firmware, custom images and a SIMULATED flash (no device is used) ----
+var FW={st:null,file:null,hashOk:null,busy:false,sel:'',prep:null,sim:null,timer:null,showPick:false};
+function fwMsg(t,c){var m=q('fwMsg');m.textContent=t||'';m.style.color=colourOf(c);}
+function fwBytes(n){return n>=1048576?(Math.round(n/104857.6)/10+' MB'):(n>=1024?(Math.round(n/102.4)/10+' KB'):(n+' B'));}
+function fwDur(s){s=Math.max(0,Math.round(s));var m=Math.floor(s/60),r=s%60;return m?(m+' min '+(r<10?'0':'')+r+' s'):(r+' s');}
+function fwMin(s){s=Math.max(0,Math.round(s));if(s>=60&&s%60===0){var m=s/60;return m+(m===1?' minute':' minutes');}return fwDur(s);}
+function fwEstText(e,est){
+ if(e&&e.basis==='measured'&&e.measured){var m=e.measured;return 'Estimated time: about '+fwMin(est)+', from your last flash ('+(m.time||'time unknown')+': '+fwDur(m.duration_s)+', '+fwBytes(Math.round(m.bytes_per_s))+'/s).';}
+ return 'Estimated time: about '+fwMin(est)+' (an estimate until a real flash has been measured; after that the speed of your last flash is used).';}
+function fwLastText(st){var f=st&&st.last_flash;if(!f||!f.time)return 'No flash has been recorded yet.';
+ var t='Last flash: '+f.time;
+ if(f.result==='OK'&&typeof f.duration_s==='number'&&f.duration_s>0&&f.bytes>0)t+=', took '+fwDur(f.duration_s)+' ('+fwBytes(Math.round(f.bytes/f.duration_s))+'/s).';
+ else if(f.result)t+=', result '+f.result+'.';else t+='.';
+ return t;}
+function fwHex(buf){var a=new Uint8Array(buf),o='',i;for(i=0;i<a.length;i++){o+=(a[i]<16?'0':'')+a[i].toString(16);}return o.toUpperCase();}
+function fwB64(buf){var a=new Uint8Array(buf),s='',i;for(i=0;i<a.length;i+=32768){s+=String.fromCharCode.apply(null,a.subarray(i,Math.min(i+32768,a.length)));}return btoa(s);}
+function fwStockOk(){return !!(FW.st&&FW.st.stock&&FW.st.stock.verified);}
+function fwButtons(){
+ var ok=fwStockOk();
+ q('fwBuild').disabled=!ok||FW.busy;q('fwDry').disabled=!ok||FW.busy;
+ q('fwFlash').disabled=!(ok&&FW.sel)||FW.busy||!!FW.sim;
+ q('fwCheck').disabled=!FW.file||FW.busy;
+ q('fwCopy').disabled=!(FW.file&&FW.hashOk!==false)||FW.busy;
+ q('fwRecheck').classList.toggle('hidden',!ok);q('fwOther').classList.toggle('hidden',!ok||FW.showPick);
+ q('fwPick').classList.toggle('hidden',ok&&!FW.showPick);}
+function fwShow(st){
+ FW.st=st;var s=st.stock||{};
+ q('fwSimTag').classList.toggle('hidden',st.mode!=='SIMULATION');
+ var t;
+ if(s.verified){t='Stock firmware: verified on '+(s.verified_at||'?')+'. File '+(s.file||'')+', SHA-256 '+(s.sha256||'').slice(0,16)+'... ('+(st.trusted&&st.trusted.label?st.trusted.label:'trusted original')+'). Folder: '+s.dir_display;}
+ else if(s.present){t='A stock file is in '+s.dir_display+' but it did not pass the check ('+(s.problem||'unknown problem')+'). Choose your original file again.';}
+ else{t='No stock firmware yet. Open your original UartTFT-II_Flash.bin, check its hash, then copy it to '+s.dir_display+'.';}
+ q('fwStock').textContent=t;
+ var sel=q('fwSkin'),cur=sel.value;sel.textContent='';(st.skins||[]).forEach(function(n){sel.appendChild(el('option',{value:n,text:n}));});if(cur)sel.value=cur;
+ var ul=q('fwImages');ul.textContent='';
+ (st.images||[]).forEach(function(im,i){
+  var id='fwImg'+i;var r=el('input',{type:'radio',name:'fwImg',id:id,value:im.name});if(FW.sel===im.name)r.checked=true;
+  r.addEventListener('change',function(){FW.sel=im.name;fwButtons();});
+  var lab=el('label',{for:id,text:im.name+'  ('+fwBytes(im.size)+')'});ul.appendChild(el('li',{},[r,lab]));});
+ if(!(st.images||[]).length)ul.appendChild(el('li',{text:'None yet. Build an offline image first.'}));
+ if(FW.sel&&!(st.images||[]).some(function(x){return x.name===FW.sel;}))FW.sel='';
+ q('fwFolder').textContent='Images folder: '+st.out_dir_display;
+ q('fwLast').textContent=fwLastText(st);
+ fwButtons();}
+function fwLoad(){apiD('GET','/api/flash/state').then(fwShow).catch(function(e){fwMsg('Could not read the firmware state: '+e.message,'err');});}
+function fwPicked(f){
+ FW.file=f||null;FW.hashOk=null;
+ q('fwPicked').textContent=f?('Selected: '+f.name+' ('+fwBytes(f.size)+'). Press Check hash.'):'';
+ fwMsg('');fwButtons();}
+q('fwDrop').addEventListener('click',function(){q('fwFile').click();});
+q('fwDrop').addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();q('fwFile').click();}});
+q('fwDrop').addEventListener('dragover',function(e){e.preventDefault();q('fwDrop').classList.add('over');});
+q('fwDrop').addEventListener('dragleave',function(){q('fwDrop').classList.remove('over');});
+q('fwDrop').addEventListener('drop',function(e){e.preventDefault();q('fwDrop').classList.remove('over');var f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(f)fwPicked(f);});
+q('fwFile').addEventListener('change',function(){var f=q('fwFile').files&&q('fwFile').files[0];if(f)fwPicked(f);});
+q('fwOther').addEventListener('click',function(){FW.showPick=true;fwButtons();});
+q('fwCheck').addEventListener('click',function(){
+ var f=FW.file,tr=FW.st&&FW.st.trusted;if(!f||!tr)return;
+ if(f.size!==tr.size){FW.hashOk=false;fwMsg('Not the trusted original: this file has '+f.size+' bytes, the trusted file has '+tr.size+'.','err');fwButtons();return;}
+ if(!(window.crypto&&window.crypto.subtle)){FW.hashOk=null;fwMsg('This browser cannot compute the hash here. The size is right; Copy to stock checks the file on the PC.','warn');fwButtons();return;}
+ FW.busy=true;fwButtons();fwMsg('Checking the hash (about 127 MB)...');
+ f.arrayBuffer().then(function(b){return window.crypto.subtle.digest('SHA-256',b);}).then(function(d){
+  FW.busy=false;var h=fwHex(d);
+  if(h===String(tr.sha256).toUpperCase()){FW.hashOk=true;fwMsg('Hash OK: this is the trusted original ('+h.slice(0,16)+'...). You can copy it to stock now.','ok');}
+  else{FW.hashOk=false;fwMsg('Hash does not match the trusted original (SHA-256 '+h.slice(0,16)+'...). It is not copied.','err');}
+  fwButtons();}).catch(function(e){FW.busy=false;FW.hashOk=null;fwMsg('The hash could not be computed: '+e.message,'err');fwButtons();});});
+q('fwCopy').addEventListener('click',function(){
+ var f=FW.file;if(!f)return;FW.busy=true;fwButtons();fwMsg('Copying to stock: 0 %');
+ apiD('POST','/api/flash/stock/begin',JSON.stringify({name:f.name,size:f.size})).then(function(b){
+  var id=b.id,chunk=(FW.st&&FW.st.chunk_bytes)||524288,off=0;
+  function next(){
+   if(off>=f.size)return apiD('POST','/api/flash/stock/finish',JSON.stringify({id:id}));
+   var end=Math.min(off+chunk,f.size);
+   return f.slice(off,end).arrayBuffer().then(function(buf){return apiD('POST','/api/flash/stock/chunk',JSON.stringify({id:id,offset:off,data:fwB64(buf)}));})
+    .then(function(){off=end;fwMsg('Copying to stock: '+Math.floor(off*100/f.size)+' %');return next();});}
+  return next().catch(function(e){return apiD('POST','/api/flash/stock/abort',JSON.stringify({id:id})).catch(function(){}).then(function(){throw e;});});
+ }).then(function(st){FW.busy=false;FW.file=null;FW.hashOk=null;FW.showPick=false;q('fwFile').value='';q('fwPicked').textContent='';fwShow(st);fwMsg('Stock saved and verified. You do not need to open the file again.','ok');})
+ .catch(function(e){FW.busy=false;fwButtons();fwMsg('Not copied: '+e.message,'err');});});
+q('fwRecheck').addEventListener('click',function(){FW.busy=true;fwButtons();fwMsg('Checking the stock file on the PC...');
+ apiD('POST','/api/flash/stock/recheck','{}').then(function(st){FW.busy=false;fwShow(st);fwMsg(fwStockOk()?'Stock is still the trusted original.':'The stock file no longer passes the check.',fwStockOk()?'ok':'err');})
+ .catch(function(e){FW.busy=false;fwButtons();fwMsg('Check failed: '+e.message,'err');});});
+function fwBuildRun(dry){
+ var skin=q('fwSkin').value;if(!skin){fwMsg('Choose a skin.','warn');return;}
+ FW.busy=true;fwButtons();q('fwOut').textContent='';fwMsg(dry?'Checking (no file is written)...':'Building the offline image, this takes a few seconds...');
+ apiD('POST','/api/firmware/build',JSON.stringify({skin:skin,dry_run:dry})).then(function(j){FW.busy=false;
+  q('fwOut').textContent=(j.lines||[]).join('\n');
+  if(j.ok)fwMsg((dry?'All checks passed. ':'Built and checked. ')+'SHA-256 '+(j.sha256||'').slice(0,16)+'..., screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'.','ok');
+  else fwMsg('The image was not built: see the lines below.','err');
+  fwLoad();}).catch(function(e){FW.busy=false;fwButtons();fwMsg('Failed: '+e.message,'err');});}
+q('fwBuild').addEventListener('click',function(){fwBuildRun(false);});
+q('fwDry').addEventListener('click',function(){fwBuildRun(true);});
+// ---- the HUD progress bars ----
+function hudSvg(pct,small,uid){
+ var W=small?300:640,H=small?22:54,pad=small?14:32,inner=W-2*pad,y1=small?5:12,y2=small?17:42,x=pad+inner*Math.max(0,Math.min(100,pct))/100;
+ var c=small?7:16,fr=[c,1,W-c-2,1,W-1,c,W-1,H-c,W-c-2,H-1,c,H-1,1,H-c,1,c];
+ var pts=''; for(var i=0;i<fr.length;i+=2){pts+=fr[i]+','+fr[i+1]+' ';}
+ var s='<svg viewBox="0 0 '+W+' '+H+'" aria-hidden="true" focusable="false"><defs>'
+  +'<linearGradient id="g'+uid+'" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--h1)"/><stop offset="1" style="stop-color:var(--h2)"/></linearGradient>'
+  +'<pattern id="c'+uid+'" width="96" height="'+(y2-y1)+'" patternUnits="userSpaceOnUse"><path d="M0 '+((y2-y1)/2)+' H18 L26 4 H52 L60 '+((y2-y1)/2)+' H96 M30 '+((y2-y1)/2)+' V'+(y2-y1-3)+' H44 M70 3 V'+((y2-y1)/2)+'" style="fill:none;stroke:var(--hc);stroke-opacity:.35;stroke-width:1"/><circle cx="26" cy="4" r="1.5" style="fill:var(--hc);fill-opacity:.5"/><circle cx="60" cy="'+((y2-y1)/2)+'" r="1.5" style="fill:var(--hc);fill-opacity:.5"/></pattern>'
+  +'<filter id="f'+uid+'" x="-5%" y="-40%" width="110%" height="180%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'
+  +'<pattern id="h'+uid+'" width="24" height="'+(y2-y1)+'" patternUnits="userSpaceOnUse" patternTransform="skewX(-35)"><rect width="8" height="'+(y2-y1)+'" fill="#ffffff" fill-opacity=".20"/></pattern>'
+  +'<clipPath id="p'+uid+'"><polygon points="'+pad+','+y1+' '+(x+(y2-y1)*0.7)+','+y1+' '+x+','+y2+' '+pad+','+y2+'"/></clipPath>'
+  +'<clipPath id="k'+uid+'"><rect x="'+pad+'" y="'+y1+'" width="'+inner+'" height="'+(y2-y1)+'"/></clipPath></defs>'
+  +'<polygon points="'+pts+'" style="fill:rgba(6,22,40,.9);stroke:var(--hc);stroke-width:1.5" filter="url(#f'+uid+')"/>'
+  +'<g clip-path="url(#k'+uid+')"><rect x="'+pad+'" y="'+y1+'" width="'+inner+'" height="'+(y2-y1)+'" fill="url(#c'+uid+')"/>';
+ if(pct>0){
+  var sl=(y2-y1)*0.7;
+  s+='<g filter="url(#f'+uid+')"><polygon points="'+pad+','+y1+' '+(x+sl)+','+y1+' '+x+','+y2+' '+pad+','+y2+'" fill="url(#g'+uid+')"/></g>';
+  if(pct<100&&!small){for(var k=0;k<4;k++){var xt=x+sl+10+k*13;s+='<polygon points="'+xt+','+y1+' '+(xt+6)+','+y1+' '+(xt-sl+6)+','+y2+' '+(xt-sl)+','+y2+'" style="fill:var(--h2);fill-opacity:'+(0.55-k*0.12)+'"/>';}}
+  s+='<g clip-path="url(#p'+uid+')"><g class="flow"><rect x="'+(pad-24)+'" y="'+y1+'" width="'+(Math.max(0,x-pad)+sl+48)+'" height="'+(y2-y1)+'" fill="url(#h'+uid+')"/></g></g>';
+ }
+ s+='</g>';
+ if(!small){s+='<polygon points="4,'+(H/2-10)+' 16,8 28,8 28,'+(H-8)+' 16,'+(H-8)+' 4,'+(H/2+10)+'" style="fill:var(--hc);fill-opacity:.16"/>'
+  +'<path d="M8 '+(H-6)+' l7 -9 M15 '+(H-6)+' l7 -9 M22 '+(H-6)+' l7 -9" style="stroke:var(--hc);stroke-width:1.3;fill:none"/>'
+  +'<polygon points="'+(W-30)+',8 '+(W-14)+',8 '+(W-5)+','+(H/2)+' '+(W-14)+','+(H-8)+' '+(W-30)+','+(H-8)+'" style="fill:var(--hc);fill-opacity:.10"/>';}
+ return s+'</svg>';}
+function hudSet(id,pct,cls,uid){var e=q(id);var small=id==='fwBarVerify';e.innerHTML=hudSvg(pct,small,uid);e.className='hud '+cls;e.setAttribute('aria-valuenow',String(Math.floor(pct)));}
+function hudSteps(active,bad){var s=q('fwSteps').children,i;for(i=0;i<s.length;i++){var cls='';if(i<active)cls='done';else if(i===active)cls=bad?'bad':'on';s[i].className=cls;}}
+// ---- the simulated flash ----
+function fwSimDraw(f,fail){
+ var tp=Math.max(0,Math.min(1,(f-0.06)/0.78)),vp=Math.max(0,Math.min(1,(f-0.84)/0.14));
+ var done=f>=1&&!fail;var cls=fail?'bad':(done?'good':'ok');
+ hudSet('fwBarMain',tp*100,cls,'m');hudSet('fwBarVerify',vp*100,cls,'v');
+ var stage=f<0.06?0:(f<0.84?1:(f<1?2:3));hudSteps(done?4:stage,fail);
+ var size=(FW.prep&&FW.prep.size)||0;
+ q('fwPct').textContent=Math.floor(tp*100)+'%';
+ q('fwSent').textContent=fwBytes(Math.round(size*tp))+' of '+fwBytes(size)+' (simulated)';
+ var estS=(FW.st&&FW.st.estimate&&FW.st.estimate.seconds)||600;
+ q('fwEta').textContent=done||fail?'':('about '+fwMin(estS*(1-f))+' left at the estimated speed (this simulation runs faster)');
+ q('fwHudMsg').textContent=fail?('Simulated failure at '+Math.floor(tp*100)+' %. In a real flash: check the cable, then power cycle the device. Nothing was written.'):(done?'Flash complete (simulation). Nothing was sent to the device and no flash record was written.':(stage===0?'Connecting (simulated)...':(stage===1?'Transferring (simulated)...':'Verifying (simulated)...')));
+ q('fwPower').classList.toggle('hidden',!done);}
+function fwSimTick(){
+ var S=FW.sim;if(!S)return;
+ var f=Math.min(1,(Date.now()-S.t0)/S.total);var fail=false;
+ if(S.failAt&&f>=S.failAt){f=S.failAt;fail=true;}
+ fwSimDraw(f,fail);
+ if(fail||f>=1){clearInterval(FW.timer);FW.timer=null;FW.sim=null;fwButtons();}}
+function fwSimStart(failAt){
+ var secs=(window.L99_SIM_SECONDS&&window.L99_SIM_SECONDS>0)?window.L99_SIM_SECONDS:30;
+ FW.sim={t0:Date.now(),total:secs*1000,failAt:failAt?(0.06+0.78*failAt):0};
+ q('fwHud').classList.remove('hidden');fwButtons();fwSimDraw(0,false);
+ FW.timer=setInterval(fwSimTick,100);}
+function fwModalClose(){q('fwModal').classList.add('hidden');}
+function fwModalCheck(){q('fwStart').disabled=!(q('fwAgree').checked&&q('fwWord').value.trim().toUpperCase()==='L99');}
+q('fwAgree').addEventListener('change',fwModalCheck);
+q('fwWord').addEventListener('input',fwModalCheck);
+q('fwCancel').addEventListener('click',fwModalClose);
+q('fwModal').addEventListener('keydown',function(e){if(e.key==='Escape')fwModalClose();});
+q('fwStart').addEventListener('click',function(){var fail=q('fwFail').checked;fwModalClose();fwSimStart(fail?0.6:0);});
+q('fwFlash').addEventListener('click',function(){
+ if(!FW.sel)return;FW.busy=true;fwButtons();fwMsg('Checking the image against your stock firmware...');
+ apiD('POST','/api/flash/prepare',JSON.stringify({image:FW.sel})).then(function(p){
+  FW.busy=false;fwButtons();FW.prep=p;
+  if(!p.gate||!p.gate.ok){fwMsg('This image did not pass the check against your stock firmware: '+((p.gate&&p.gate.lines)||[]).join(' '),'err');return;}
+  fwMsg('');var est=(FW.st&&FW.st.estimate&&FW.st.estimate.seconds)||600;
+  var L=q('fwModalList');L.textContent='';
+  [['Image: '+p.name+' ('+fwBytes(p.size)+')'],
+   ['SHA-256 '+p.sha256+', screen CRC32 '+p.crc32],
+   ['Check against your stock firmware: PASS. '+p.gate.lines[0]],
+   ['This replaces the screen\'s resources (pages and icons). The keyboard\'s own firmware and its bootloader are not changed.'],
+   [fwEstText(FW.st&&FW.st.estimate,est)],
+   ['Do not unplug the cable and do not let the PC sleep. What happens if power or the cable is lost during a flash has not been tested.'],
+   ['When the bar is full and the check passes, unplug the USB cable, wait 5 seconds and plug it in again.'],
+   ['To go back to your stock firmware, flash the stock file kept in '+((FW.st&&FW.st.stock&&FW.st.stock.dir_display)||'the stock folder')+'.']].forEach(function(r){L.appendChild(el('li',{text:r[0]}));});
+  q('fwAgree').checked=false;q('fwWord').value='';q('fwFail').checked=false;fwModalCheck();
+  q('fwModal').classList.remove('hidden');q('fwAgree').focus();
+ }).catch(function(e){FW.busy=false;fwButtons();fwMsg('The image could not be checked: '+e.message,'err');});});
+function sPreviewNote(){
+ var sk=q('skinSel').value,saved=(S.server&&S.server.skin&&S.server.skin.active)?S.server.skin.active:'?';
+ var m=q('sMsg');if(m){m.textContent='Previewing "'+sk+'" on all five pages (not saved). Saved global skin: "'+saved+'".'+(sk!==saved?' Press Save global skin to keep "'+sk+'".':'');m.style.color='var(--ok)';}}
 // ---- Global Glass: one setting for every page (the Skin tab checkbox is the only control) ----
 var GG={note:null};
 function ggNote(){
  if(!GG.note){var host=q('sGlass');var lab=host&&host.parentNode;if(!lab||!lab.parentNode)return null;
-  GG.note=el('p',{class:'sub',id:'glassNote','aria-live':'polite',style:'margin-top:4px'});lab.parentNode.insertBefore(GG.note,lab.nextSibling);
-  GG.btn=el('button',{type:'button',class:'btn',id:'glassApply',text:'Apply Glass ON to all pages'});lab.parentNode.insertBefore(GG.btn,GG.note.nextSibling);
-  GG.btn.addEventListener('click',function(){ggApply();});}
+  GG.note=el('p',{class:'sub',id:'glassNote','aria-live':'polite',style:'margin-top:4px'});lab.parentNode.insertBefore(GG.note,lab.nextSibling);}
  return GG.note;}
 function ggShow(st){var n=ggNote();if(!n)return;n.textContent=(st&&st.message)?st.message:'';n.style.color=(st&&st.consistent)?'':'var(--warn)';
  if(GG.btn){GG.btn.disabled=!!(st&&st.consistent&&st.effective===true&&st.global===true);}}
@@ -1546,15 +1743,27 @@ fn designer_home_state(ctx: &DesignerCtx) -> serde_json::Value {
     })
 }
 
-/// Home, Play, Real-Time Data and Numpad previews: the Rust tool render_pages (no Python, never a firmware image).
+/// Home, Play, Real-Time Data and Numpad previews, drawn by the render code of the plugin (no Python, never a firmware image).
 fn designer_run_home_render(ctx: &DesignerCtx, id: &str, layout: &serde_json::Value) -> Result<String, String> {
+    designer_run_home_render_skin(ctx, id, layout, None)
+}
+
+/// The same with a chosen skin: the Skin tab's "Render pages with skin" previews the skin chosen in its list, whatever is saved. Without one the saved skin of the Home page is used.
+fn designer_run_home_render_skin(ctx: &DesignerCtx, id: &str, layout: &serde_json::Value, skin: Option<&str>) -> Result<String, String> {
     let base = ctx.dir.join("render").join(id);
     let layout_file = base.join("home_layout.json");
-    designer_write(&layout_file, serde_json::to_vec_pretty(layout).unwrap_or_default().as_slice())
+    let mut lay = layout.clone();
+    if let Some(o) = lay.as_object_mut() {
+        o.remove("skin");
+    }
+    designer_write(&layout_file, serde_json::to_vec_pretty(&lay).unwrap_or_default().as_slice())
         .map_err(|e| format!("WRITE_FAILED {}", e))?;
     let out_dir = base.join("out");
-    let skin = designer_page22_skin(&ctx.repo);
-    l99_plugin::designer_render::render_pages(&ctx.tools, &ctx.fonts, &layout_file, &out_dir, &skin, l99_plugin::glass::home_effective(layout))
+    let skin_name = match skin {
+        Some(s) => s.to_string(),
+        None => designer_page_skin(&ctx.repo, "1"),
+    };
+    l99_plugin::designer_render::render_pages(&ctx.tools, &ctx.fonts, &layout_file, &out_dir, &skin_name, l99_plugin::glass::home_effective(&lay))
 }
 
 fn designer_state(ctx: &DesignerCtx) -> serde_json::Value {
@@ -1766,7 +1975,14 @@ fn designer_route(
                 .unwrap_or_else(|_| "0".to_string());
             designer_prune_renders(&ctx.dir);
             let list: &[&str] = if rp == "/api/home/render" { &HOME_PAGES } else { &SKIN_PAGES };
-            match designer_run_home_render(ctx, &id, &v) {
+            let requested_skin: Option<String> = match v.get("skin") {
+                None => None,
+                Some(x) => match x.as_str() {
+                    Some(s) if DESIGNER_SKINS.contains(&s) => Some(s.to_string()),
+                    _ => return designer_error("400 Bad Request", "UNKNOWN_SKIN"),
+                },
+            };
+            match designer_run_home_render_skin(ctx, &id, &v, requested_skin.as_deref()) {
                 Ok(log) => designer_json("200 OK", &serde_json::json!({ "id": id, "pages": designer_render_pages(&id, list), "log": log })),
                 Err(e) => designer_json("500 Internal Server Error", &serde_json::json!({ "error": e })),
             }
@@ -1799,6 +2015,12 @@ fn designer_route(
             match std::fs::read(ctx.assets.join(name)) {
                 Ok(bytes) => DesignerResponse { status: "200 OK", content_type, body: bytes },
                 Err(_) => designer_error("404 Not Found", "NOT_FOUND"),
+            }
+        }
+        (m, p) if p.starts_with("/api/flash") => {
+            match l99_plugin::flash_ui::route(m, p, is_json, body, &ctx.dir, &ctx.fonts) {
+                Some((status, v)) => designer_json(status, &v),
+                None => designer_error("404 Not Found", "NOT_FOUND"),
             }
         }
         (m, p) if p.starts_with("/api/glass") => {

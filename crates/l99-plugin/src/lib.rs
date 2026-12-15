@@ -14,6 +14,7 @@ pub mod cli_transform;
 pub mod designer_extra;
 pub mod designer_render;
 pub mod firmware_build;
+pub mod flash_ui;
 pub mod glass;
 pub mod live;
 pub mod live_config;

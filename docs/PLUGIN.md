@@ -129,3 +129,19 @@ The sections above were written step by step; where they differ from this one, t
 * The plugin's image backend is still the earlier mock: OpenDeck button images do not reach the physical screen.
 * The Home tab's own default layout (used when no Home layout has been saved) has Glass ON in this version.
 * Nothing audits the licences of the plugin's dependencies yet; see THIRD_PARTY_NOTICES.md.
+
+
+<!-- DOC-SYNC: 20261215-R6 -->
+## Firmware tab, round 2 (stock, simulated flash) and the Skin tab (2026-12-15)
+
+**Skin tab.** "Render pages with skin" previews the skin chosen in the list on all five pages, whatever is saved; Page 22 and the other four pages use the same skin and the same Glass value (the checkbox, saved or not). A note says which skin is previewed and which is saved; "Save global skin" keeps it. The "Apply Glass ON to all pages" button is removed (the checkbox with Save page settings does the same, and can also switch Glass off); the route `/api/glass/apply` stays. A Home layout without a Glass value means ON everywhere.
+
+**Firmware tab.** Paths are shown with `%USERPROFILE%` instead of the account name.
+1. *Stock firmware.* Open or drop your original `UartTFT-II_Flash.bin`; "Check hash" compares its size and SHA-256 with the trusted original in the browser; "Copy to stock" sends the file in pieces (`/api/flash/stock/begin`, `chunk`, `finish`); the plugin hashes the pieces as they arrive and keeps the file in `%USERPROFILE%\AppData\Roaming\L99Live\firmware\stock` only if size and SHA-256 equal the trusted original. The time of the check is recorded (`stock.json`), so the file does not have to be opened again; "Re-check stock" hashes it again on the PC.
+2. *Custom firmware.* "Build offline image" and "Check only" are the same as before and need a verified stock.
+3. *Flash.* The button is enabled when the stock is verified and an image built here is chosen. **This version only SIMULATES the flash** (a SIMULATION tag is shown and nothing is sent to any device, no route exists that starts a flash, and no flash record is written). Before it starts, `/api/flash/prepare` re-checks the chosen image against the verified stock file (an independent check: the image must be exactly your stock firmware with the status bar sprites found in the image applied to it, so any other changed byte shows up) and the page shows the image name, SHA-256, screen CRC32, the estimated time, what is and is not changed, and asks for "Agree" and the word L99. A HUD style progress bar shows the stages Connect, Transfer, Verify, Done and, at the end, "unplug the USB cable, wait 5 seconds, plug it in again". "Simulate a failure at 60 %" shows the failed state.
+The estimated time is 10 minutes (the owner's figure) until a real flash has been measured. After a real flash the tab shows the last flash (time, duration, speed) and uses its speed for the estimate; it reads `result` "OK", `bytes` and `duration_s` from `flash_state.json`, which this version never writes.
+
+**Real-Time Data preview.** The CPU and GPU rings are HUD style gauges: 30 segments over 270 degrees that follow the sample value, in the skin's colours. On the screen the firmware draws the number; a ring that follows the value is not known to exist there.
+
+Routes added: `GET /api/flash/state`, `POST /api/flash/stock/begin`, `/stock/chunk`, `/stock/finish`, `/stock/abort`, `/stock/recheck`, `/api/flash/prepare`. The render routes accept an optional `skin` in the request.

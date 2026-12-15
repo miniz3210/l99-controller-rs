@@ -109,7 +109,7 @@ pub fn state(dir: &Path) -> Value {
         }
     } else {
         format!(
-            "Pages differ: Home, Play, Real-Time Data and Numpad follow the setting ({}), Page 22 has Glass on for {} of {} bricks. Press Apply to make every page the same.",
+            "Pages differ: Home, Play, Real-Time Data and Numpad follow the setting ({}), Page 22 has Glass on for {} of {} bricks. Press Save page settings to make every page the same.",
             on_off(eff),
             on,
             n
@@ -366,7 +366,7 @@ mod tests {
         assert_eq!((s["page22_bricks"].as_u64(), s["page22_on"].as_u64()), (Some(3), Some(2)));
         assert_eq!(s["consistent"], false);
         assert!(s["message"].as_str().unwrap().contains("Page 22 has Glass on for 2 of 3 bricks"));
-        assert!(s["message"].as_str().unwrap().contains("Press Apply"));
+        assert!(s["message"].as_str().unwrap().contains("Press Save page settings"));
         write(&d, LAYOUT_FILE, &layout(&[Some(false), Some(false)]));
         assert_eq!(state(&d)["message"], "Glass is OFF for all pages.");
         write(&d, HOME_FILE, &json!({ "glass": true }));

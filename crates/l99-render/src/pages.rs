@@ -86,6 +86,48 @@ fn ellipse_ring(w: usize, h: usize, x0: f64, y0: f64, x1: f64, y1: f64, wd: i32)
     m
 }
 
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+/// The gauge has 30 segments over 270 degrees (from 135 to 405 degrees, clockwise from 3 o'clock, like the reference renderer's arcs).
+pub const GAUGE_SEGMENTS: i32 = 30;
+
+/// How many of the 30 segments are lit for a percentage (0 to 100; other values are clamped).
+pub fn gauge_lit(pct: i32) -> i32 {
+    (((pct.clamp(0, 100) as f64) / 100.0) * GAUGE_SEGMENTS as f64).round() as i32
+}
+
+/// A HUD style gauge for the Real-Time Data preview, in the skin's colours: a thin dashed outer ring, a ring of 30 segments of which the lit ones
+/// follow the value (accent colour; the others a dim tone), a marker on the last lit segment, and a thin inner ring around the number.
+/// Centre (cx, cy), outer radius 52. Preview only: on the screen the firmware draws the number, and a ring that follows the value is not known to exist there.
+fn draw_gauge(cv: &mut Canvas, cx: i32, cy: i32, pct: i32, sk: &SkinParams) {
+    let (w, h) = (cv.w, cv.h);
+    let dim = mix(sk.panel, sk.accent, 0.30);
+    let off = mix(sk.panel, sk.accent, 0.22);
+    let (fx, fy) = (cx as f64, cy as f64);
+    for k in 0..24 {
+        let s = k as f64 * 15.0 + 3.0;
+        let a = p_arc(w, h, fx - 52.0, fy - 52.0, fx + 52.0, fy + 52.0, s, s + 9.0, 1);
+        stamp_cv(cv, &a, dim);
+    }
+    let inner = ellipse_ring(w, h, fx - 34.0, fy - 34.0, fx + 34.0, fy + 34.0, 1);
+    stamp_cv(cv, &inner, dim);
+    let lit = gauge_lit(pct);
+    for i in 0..GAUGE_SEGMENTS {
+        let s = 135.0 + i as f64 * 9.0 + 1.0;
+        let e = 135.0 + (i + 1) as f64 * 9.0 - 1.0;
+        let a = p_arc(w, h, fx - 46.0, fy - 46.0, fx + 46.0, fy + 46.0, s, e, 8);
+        stamp_cv(cv, &a, if i < lit { sk.accent } else { off });
+    }
+    if lit > 0 {
+        let th = (135.0 + lit as f64 * 9.0 - 4.5).to_radians();
+        let (tx, ty) = (fx + 42.0 * th.cos(), fy + 42.0 * th.sin());
+        let dot = p_ellipse(w, h, tx - 3.0, ty - 3.0, tx + 3.0, ty + 3.0);
+        stamp_cv(cv, &dot, sk.text);
+    }
+}
+
 fn stamp_cv(cv: &mut Canvas, plane: &Plane, color: Rgb) {
     let w = cv.w;
     for (i, v) in plane.iter().enumerate() {
@@ -372,11 +414,8 @@ impl<'a> Painter<'a> {
         cv.over_layer(90, 230, &il);
         let il = self.icon_layer("cloud", 18);
         cv.over_layer(90, 260, &il);
-        for (cx, lb) in [(84i32, "CPU"), (236i32, "GPU")].iter() {
-            let ring = ellipse_ring(W as usize, H as usize, (cx - 52) as f64, 302.0, (cx + 52) as f64, 406.0, 8);
-            stamp_cv(&mut cv, &ring, sk.panel);
-            let arc = p_arc(W as usize, H as usize, (cx - 52) as f64, 302.0, (cx + 52) as f64, 406.0, 135.0, 405.0, 2);
-            stamp_cv(&mut cv, &arc, sk.accent);
+        for (cx, lb, pct) in [(84i32, "CPU", d.cpu), (236i32, "GPU", d.gpu)].iter() {
+            draw_gauge(&mut cv, *cx, 354, *pct, sk);
             self.text_cv(&mut cv, lb, *cx as f32, 430.0, 13.0, sk.text, Anchor::Middle, true);
         }
         // sample values (firmware widgets on the device)
@@ -501,9 +540,51 @@ mod tests {
         let mut p = Painter::new(&f, &sk, &o);
         let cv = p.render_data(&Headers::defaults());
         assert_eq!(cv.get_u8(150, 150), [13, 18, 32]);
-        // the CPU ring: accent arc at 3 o'clock, none at 6 o'clock inside the open gap
+        // the CPU gauge: 88 percent lights 26 of the 30 segments; segment 10 is lit, segment 28 is not, the bottom is an open gap
         let accent = [45u8, 226, 230];
-        assert_eq!(cv.get_u8(84 + 51, 354), accent);
+        let (x, y) = seg_mid(84, 354, 10);
+        assert_eq!(cv.get_u8(x, y), accent);
+        let (x, y) = seg_mid(84, 354, 28);
+        assert_ne!(cv.get_u8(x, y), accent);
+        assert_ne!(cv.get_u8(84, 354 + 42), accent);
+    }
+
+    /// The middle of segment `i` of a gauge with centre (cx, cy), on the middle of the segment ring (radius 42).
+    fn seg_mid(cx: i32, cy: i32, i: i32) -> (usize, usize) {
+        let th = (135.0 + i as f64 * 9.0 + 4.5).to_radians();
+        ((cx as f64 + 42.0 * th.cos()).round() as usize, (cy as f64 + 42.0 * th.sin()).round() as usize)
+    }
+
+    #[test]
+    fn the_gauge_lights_segments_in_proportion_to_the_value() {
+        assert_eq!((gauge_lit(0), gauge_lit(7), gauge_lit(50), gauge_lit(88), gauge_lit(100)), (0, 2, 15, 26, 30));
+        assert_eq!((gauge_lit(-5), gauge_lit(250)), (0, 30));
+        let f = match fonts() {
+            Some(f) => f,
+            None => return,
+        };
+        let sk = by_name("Night Circuit").unwrap();
+        let accent = [45u8, 226, 230];
+        let mut o = no_text();
+        o.data.cpu = 0;
+        o.data.gpu = 100;
+        let cv = Painter::new(&f, &sk, &o).render_data(&Headers::defaults());
+        let (x, y) = seg_mid(84, 354, 10);
+        assert_ne!(cv.get_u8(x, y), accent, "CPU 0 percent: no segment is lit");
+        let (x, y) = seg_mid(236, 354, 10);
+        assert_eq!(cv.get_u8(x, y), accent, "GPU 100 percent: every segment is lit");
+        // the marker dot sits on the middle of the last lit segment (29), so the segment before it shows the accent colour
+        let (x, y) = seg_mid(236, 354, 28);
+        assert_eq!(cv.get_u8(x, y), accent);
+        let (x, y) = seg_mid(236, 354, 29);
+        assert_eq!(cv.get_u8(x, y), [233u8, 251, 255], "the marker dot (the skin's text colour) is on the last lit segment");
+        o.data.cpu = 100;
+        o.data.gpu = 0;
+        let cv2 = Painter::new(&f, &sk, &o).render_data(&Headers::defaults());
+        let (x, y) = seg_mid(84, 354, 10);
+        assert_eq!(cv2.get_u8(x, y), accent);
+        let (x, y) = seg_mid(236, 354, 10);
+        assert_ne!(cv2.get_u8(x, y), accent);
     }
 
     #[test]

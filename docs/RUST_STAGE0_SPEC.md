@@ -346,3 +346,9 @@ This section replaces the stage table of section 16 where they differ.
 | Designer | Six tabs; the open items of the earlier Designer list (Auto Refresh, Layout fit and similar) are not done |
 
 Open items: what the all-pages image flashed on 2026-12-11 drew behind the status bar; the on and off meaning of the Caps, Num and padlock icon pairs; the final verify value for a patched image; keyboard effects, audio spectrum, upload and library, 2.4G dongle and Bluetooth (protocol evidence needed first); the licence audit of the dependencies; OpenDeck images to the physical Page 22.
+
+
+<!-- DOC-SYNC: 20261215-R6 -->
+## 19. Correction on the flash verify (2026-12-15)
+
+Sections 16 and 18 list "the final verify value for a patched image" as open. That item is closed: the device answers the verify step with `7E 31` (match) or `7E 32` (mismatch); `7E 30` carries no CRC. According to the project record, the later flashes of 2026-12-11 (the 4x4 image and the all-pages image) completed, and the first reading of the `7E 30` reply as a running CRC was a misreading of the reply. The flash transport itself is still not part of this repository (stage 3d); the Firmware tab only simulates it.
