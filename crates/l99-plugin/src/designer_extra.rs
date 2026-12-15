@@ -42,7 +42,7 @@ fn fail(code: &str, detail: &str) -> Reply {
     Some(("500 Internal Server Error", json!({ "error": code, "detail": detail })))
 }
 
-static BUILDING: AtomicBool = AtomicBool::new(false);
+pub static BUILDING: AtomicBool = AtomicBool::new(false);
 
 /// Clears the "an image is being built" flag when it goes out of scope, also if the build panics.
 struct BuildGuard;
@@ -231,9 +231,35 @@ fn route_firmware_build(x: &Extra, body: &[u8]) -> Reply {
     }
     let _guard = BuildGuard;
     let out = fw_out_dir(x.dir);
-    let report = build_trusted(Path::new(orig), &fonts, &sk, if dry { None } else { Some(out.as_path()) });
+    let staging = out.join("staging");
+    if !dry {
+        // an earlier build that was interrupted may have left an image in the staging folder: it is never a finished image
+        let _ = crate::flash_ui::clear_staging(x.dir);
+    }
+    let mut report = build_trusted(Path::new(orig), &fonts, &sk, if dry { None } else { Some(staging.as_path()) });
+    let mut replaced: Vec<String> = Vec::new();
+    if !dry && report.ok {
+        if let Some(staged) = report.image.clone() {
+            // the new image becomes THE custom firmware: it is moved into place first, and only then are the older ones removed
+            match crate::flash_ui::adopt_image(x.dir, &staged) {
+                Ok(names) => {
+                    replaced = names;
+                    report.image = Some(out.join(staged.file_name().unwrap_or(std::ffi::OsStr::new(""))));
+                }
+                Err(e) => {
+                    report.ok = false;
+                    report.image = None;
+                    report.lines.push(format!("BLOCKED: {}", e));
+                }
+            }
+        }
+    }
+    for l in report.lines.iter_mut() {
+        *l = crate::flash_ui::scrub_line(l, &staging, &out);
+    }
     let mut j = report_json(&report);
     j["dry_run"] = Value::Bool(dry);
+    j["replaced"] = json!(replaced);
     j["state"] = firmware_json(x.dir);
     ok(j)
 }

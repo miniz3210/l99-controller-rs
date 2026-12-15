@@ -59,3 +59,5 @@ mod tests {
 }
 pub mod flash;
 pub mod flash_sim;
+pub mod flash_wire;
+pub mod flash_replay;

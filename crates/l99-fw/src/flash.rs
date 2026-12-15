@@ -109,7 +109,8 @@ pub trait FlashLink {
     /// Prepare the device for an image of `total` bytes. From here on the device may hold part of an image.
     fn begin(&mut self, total: u64) -> Result<(), LinkError>;
     fn write_block(&mut self, offset: u64, data: &[u8]) -> Result<(), LinkError>;
-    fn verify(&mut self) -> Result<VerifyOutcome, LinkError>;
+    /// Ask the device to read back and check what it holds. The device sends a progress report every so often; each one is passed on as (position, total) in bytes of the image.
+    fn verify(&mut self, on_progress: &mut dyn FnMut(u64, u64)) -> Result<VerifyOutcome, LinkError>;
 }
 
 /// Time, in milliseconds, and waiting. Simulated in the tests.
@@ -199,6 +200,8 @@ pub struct Progress {
     pub eta_s: Option<f64>,
     pub elapsed_s: f64,
     pub message: String,
+    /// The verify phase: how far the device's read-back has come, in percent (None in the other phases).
+    pub verify_percent: Option<f64>,
 }
 
 /// Why a flash did not succeed.
@@ -432,6 +435,39 @@ impl<'a> Emitter<'a> {
             eta_s: eta,
             elapsed_s: now.saturating_sub(self.t0) as f64 / 1000.0,
             message: message.to_string(),
+            verify_percent: match phase {
+                Phase::Verify => Some(0.0),
+                Phase::Done => Some(100.0),
+                _ => None,
+            },
+        };
+        (self.obs)(&p);
+    }
+
+    /// A progress report of the verify step: the position the device has read back to, and the time left by the speed of the read-back so far.
+    fn emit_verify(&mut self, now: u64, t_start: u64, pos: u64, tot: u64) {
+        let last = tot > 0 && pos >= tot;
+        if !last {
+            if let Some(l) = self.last_ms {
+                if now.saturating_sub(l) < self.min_ms {
+                    return;
+                }
+            }
+        }
+        self.last_ms = Some(now);
+        let frac = if tot == 0 { 0.0 } else { (pos as f64 / tot as f64).min(1.0) };
+        let elapsed_v = now.saturating_sub(t_start) as f64 / 1000.0;
+        let eta = if frac > 0.0 && elapsed_v > 0.0 { Some(elapsed_v * (1.0 - frac) / frac) } else { None };
+        let p = Progress {
+            phase: Phase::Verify,
+            sent: self.total,
+            total: self.total,
+            percent: 100.0,
+            speed_bps: None,
+            eta_s: eta,
+            elapsed_s: now.saturating_sub(self.t0) as f64 / 1000.0,
+            message: "Verifying".to_string(),
+            verify_percent: Some(frac * 100.0),
         };
         (self.obs)(&p);
     }
@@ -532,7 +568,7 @@ pub fn run(
 
     let t_v = clock.now_ms();
     em.emit(t_v, Phase::Verify, total, "Verifying", true);
-    let answer = link.verify();
+    let answer = link.verify(&mut |pos: u64, tot: u64| em.emit_verify(clock.now_ms(), t_v, pos, tot));
     r.verify_s = ms_to_s(clock.now_ms().saturating_sub(t_v));
     match answer {
         Ok(VerifyOutcome::Match) => {

@@ -496,12 +496,12 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
    <p class="sub" id="fwPicked" aria-live="polite"></p>
    <div class="row"><button type="button" class="btn" id="fwCheck" disabled>Check hash</button><button type="button" class="btn primary" id="fwCopy" disabled>Copy to stock</button></div>
   </div>
-  <div class="row" style="margin-top:8px"><button type="button" class="btn hidden" id="fwRecheck">Re-check stock</button><button type="button" class="btn hidden" id="fwOther">Use a different file</button></div>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn hidden" id="fwRecheck">Re-check stock</button><button type="button" class="btn hidden" id="fwOther">Use a different file</button><button type="button" class="btn danger hidden" id="fwRemoveStock">Remove stock</button></div>
  </div>
  <div class="fwcard" id="fwC2">
   <h3><span class="fwnum">2</span>Custom firmware<span class="fwok hidden" id="fwOk2" aria-live="polite"></span></h3>
   <p class="fwtext" id="fwSkinLine"></p>
-  <div class="row"><button type="button" class="btn primary" id="fwBuild" disabled>Build offline image</button><button type="button" class="btn" id="fwDry" disabled>Check only</button><button type="button" class="btn" id="fwGoSkin">Change skin</button></div>
+  <div class="row"><button type="button" class="btn primary" id="fwBuild" disabled>Build offline image</button><button type="button" class="btn" id="fwDry" disabled>Check only</button><button type="button" class="btn" id="fwGoSkin">Change skin</button><button type="button" class="btn danger hidden" id="fwDelCustom">Delete custom firmware</button></div>
   <p class="fwwhy" id="fwWhy2"></p>
   <div id="fwMsg" role="status" aria-live="polite" class="fwtext"></div>
   <details id="fwDetails" class="hidden"><summary>Check details</summary><pre id="fwOut"></pre></details>
@@ -536,6 +536,17 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
    <label class="chk" style="margin-top:12px"><input type="checkbox" id="fwFail"> Simulate a failure at 60 %</label>
   </div>
   <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn" id="fwCancel">Cancel</button><button type="button" class="btn primary" id="fwStart" disabled>Start simulation</button></div>
+ </div>
+</div>
+<div class="fwm hidden" id="fwDelModal" role="dialog" aria-modal="true" aria-labelledby="fwDelTitle">
+ <div class="box">
+  <h2 id="fwDelTitle">Delete</h2>
+  <ul id="fwDelList"></ul>
+  <div class="agree">
+   <label class="f" for="fwDelWord">Type DELETE to confirm</label>
+   <input type="text" id="fwDelWord" autocomplete="off" spellcheck="false" style="max-width:160px">
+  </div>
+  <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn" id="fwDelCancel">Cancel</button><button type="button" class="btn danger" id="fwDelGo" disabled>Delete</button></div>
  </div>
 </div>
 </section>
@@ -1053,6 +1064,7 @@ function fwHex(buf){var a=new Uint8Array(buf),o='',i;for(i=0;i<a.length;i++){o+=
 function fwB64(buf){var a=new Uint8Array(buf),s='',i;for(i=0;i<a.length;i+=32768){s+=String.fromCharCode.apply(null,a.subarray(i,Math.min(i+32768,a.length)));}return btoa(s);}
 function fwStockOk(){return !!(FW.st&&FW.st.stock&&FW.st.stock.verified);}
 function fwSkinName(){var sk=S.server&&S.server.skin;return (sk&&(sk.active||sk.page22))||'Factory';}
+function fwSkinKey(){return fwSkinName().replace(/[^A-Za-z0-9]/g,'_');}
 function fwCopyText(txt,what){
  function done(){fwMsg((what||'Text')+' copied.','ok');}
  function fallback(){var ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);if(ok)done();else fwMsg('Copy failed: select the text and press Ctrl+C.','warn');}
@@ -1066,8 +1078,10 @@ function fwButtons(){
  q('fwRecheck').classList.toggle('hidden',!ok);q('fwOther').classList.toggle('hidden',!ok||FW.showPick);
  q('fwPick').classList.toggle('hidden',ok&&!FW.showPick);
  q('fwWhy2').textContent=ok?'':'Complete step 1 first.';
- q('fwWhy3').textContent=!ok?'Complete step 1 first.':(!FW.sel?'Build an image in step 2, or choose one, first.':'');
+ q('fwWhy3').textContent=!ok?'Complete step 1 first.':(!FW.sel?'Build an image in step 2 first.':'');
  q('fwC1').classList.toggle('done',ok);q('fwC2').classList.toggle('done',ok&&!!FW.sel);q('fwC2').classList.toggle('wait',!ok);q('fwC3').classList.toggle('wait',!(ok&&FW.sel));
+ q('fwRemoveStock').classList.toggle('hidden',!(FW.st&&FW.st.stock&&FW.st.stock.present));q('fwRemoveStock').disabled=!!(FW.busy||FW.sim);
+ q('fwDelCustom').classList.toggle('hidden',!has);q('fwDelCustom').disabled=!!(FW.busy||FW.sim);
  var o1=q('fwOk1');o1.classList.toggle('hidden',!ok);o1.textContent=ok?'\u2714 Verified':'';
  var o2=q('fwOk2');o2.classList.toggle('hidden',!(ok&&FW.sel));o2.textContent=(ok&&FW.sel)?'\u2714 Image ready':'';}
 function fwKv(parent,k,v,plain,copyLabel){
@@ -1088,13 +1102,16 @@ function fwShow(st){
  q('fwSkinLine').textContent='Status bar skin: '+fwSkinName()+' (the saved skin of the Skin tab; the same skin as all pages). To use another skin, change it in the Skin tab and press Save global skin.';
  var ul=q('fwImages');ul.textContent='';
  var imgs=st.images||[];
- if(FW.sel&&!imgs.some(function(x){return x.name===FW.sel;}))FW.sel='';
- if(!FW.sel&&imgs.length)FW.sel=imgs[0].name;
- imgs.forEach(function(im,i){
-  var id='fwImg'+i;var r=el('input',{type:'radio',name:'fwImg',id:id,value:im.name});if(FW.sel===im.name)r.checked=true;
-  r.addEventListener('change',function(){FW.sel=im.name;fwButtons();});
-  var lab=el('label',{for:id,text:im.name+'  ('+fwBytes(im.size)+')'});ul.appendChild(el('li',{},[r,lab]));});
- if(!imgs.length)ul.appendChild(el('li',{text:'No image built yet.'}));
+ FW.sel=imgs.length?imgs[0].name:'';
+ if(imgs.length){
+  var im=imgs[0],differs=!!(im.skin_key&&im.skin_key!==fwSkinKey());
+  var txt='Custom firmware: '+(im.skin_name?('skin '+im.skin_name):'skin not known')+(im.built_at?(', built '+im.built_at):'')+' ('+fwBytes(im.size)+')';
+  var li=el('li',{},[el('span',{text:txt})]);
+  if(differs)li.appendChild(el('span',{class:'simtag',text:'SKIN DIFFERS'}));
+  ul.appendChild(li);
+  if(differs)ul.appendChild(el('li',{text:'The saved skin is '+fwSkinName()+'. Press Build offline image to make the custom firmware with it.'}));
+  if(imgs.length>1)ul.appendChild(el('li',{text:(imgs.length-1)+' older image(s) are also in the folder. Build offline image or Delete custom firmware removes them.'}));
+ }else ul.appendChild(el('li',{text:'No custom firmware yet.'}));
  q('fwFolder').textContent='Images folder: '+st.out_dir_display;
  q('fwLast').textContent=fwLastText(st);
  fwButtons();}
@@ -1140,12 +1157,45 @@ function fwBuildRun(dry){
  FW.busy=true;fwButtons();q('fwOut').textContent='';q('fwDetails').classList.add('hidden');fwMsg((dry?'Checking (no file is written)':'Building the offline image')+' with the skin "'+skin+'"...');
  apiD('POST','/api/firmware/build',JSON.stringify({skin:skin,dry_run:dry})).then(function(j){FW.busy=false;
   q('fwOut').textContent=(j.lines||[]).join('\n');q('fwDetails').classList.toggle('hidden',!(j.lines||[]).length);
-  if(j.ok){if(!dry&&j.image)FW.sel=j.image;fwMsg((dry?'All checks passed. ':'Built and checked. ')+'Skin "'+skin+'", screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'. The SHA-256 is in the details.','ok');}
+  if(j.ok){if(!dry&&j.image)FW.sel=j.image;fwMsg((dry?'All checks passed. ':'Built and checked. ')+'Skin "'+skin+'", screen CRC32 '+j.crc32+(j.image?(', file '+j.image):'')+'. The SHA-256 is in the details.'+((!dry&&j.replaced&&j.replaced.length)?' The older custom firmware was replaced.':''),'ok');}
   else fwMsg('The image was not built: see the details.','err');
   fwLoad();}).catch(function(e){FW.busy=false;fwButtons();fwMsg('Failed: '+e.message,'err');});}
 q('fwGoSkin').addEventListener('click',function(){q('tabSkin').click();});
 q('fwBuild').addEventListener('click',function(){fwBuildRun(false);});
 q('fwDry').addEventListener('click',function(){fwBuildRun(true);});
+// ---- deleting: the stock firmware and the custom firmware ----
+var DEL={kind:''};
+function fwDelOpen(kind){
+ var st=FW.st||{},s=st.stock||{},imgs=st.images||[],L=q('fwDelList'),i,total=0;L.textContent='';DEL.kind=kind;
+ for(i=0;i<imgs.length;i++)total+=imgs[i].size||0;
+ var lines;
+ if(kind==='stock'){
+  q('fwDelTitle').textContent='Remove stock firmware';
+  lines=['This deletes the verified copy of your original firmware ('+(s.file||'the stock file')+') and its record from '+(s.dir_display||'the stock folder')+'.',
+   'Your custom firmware is not deleted, and neither is the original file that you opened.',
+   'Without a stock firmware you cannot build or flash. You can open the original file again later.'];
+ }else{
+  q('fwDelTitle').textContent='Delete custom firmware';
+  lines=['This deletes the custom firmware in '+(st.out_dir_display||'the images folder')+' ('+imgs.length+' file'+(imgs.length===1?'':'s')+', '+fwBytes(total)+').',
+   'Your stock firmware is not touched. You can build the custom firmware again at any time.'];
+ }
+ lines.forEach(function(t){L.appendChild(el('li',{text:t}));});
+ q('fwDelWord').value='';q('fwDelGo').disabled=true;q('fwDelModal').classList.remove('hidden');q('fwDelWord').focus();}
+function fwDelCheck(){q('fwDelGo').disabled=q('fwDelWord').value.trim().toUpperCase()!=='DELETE';}
+function fwDelClose(){q('fwDelModal').classList.add('hidden');}
+q('fwRemoveStock').addEventListener('click',function(){fwDelOpen('stock');});
+q('fwDelCustom').addEventListener('click',function(){fwDelOpen('custom');});
+q('fwDelWord').addEventListener('input',fwDelCheck);
+q('fwDelCancel').addEventListener('click',fwDelClose);
+q('fwDelModal').addEventListener('keydown',function(e){if(e.key==='Escape')fwDelClose();});
+q('fwDelGo').addEventListener('click',function(){
+ var kind=DEL.kind;fwDelClose();FW.busy=true;fwButtons();
+ apiD('POST',kind==='stock'?'/api/flash/stock/delete':'/api/flash/custom/delete',JSON.stringify({confirm:true,word:'DELETE'})).then(function(j){
+  FW.busy=false;FW.file=null;FW.hashOk=null;FW.showPick=false;q('fwPicked').textContent='';q('fwFile').value='';
+  if(j.state){fwShow(j.state);}else{fwLoad();}
+  var n=(j.deleted||[]).length;
+  fwMsg((kind==='stock'?'Stock firmware removed':'Custom firmware deleted')+(n?(' ('+n+' file'+(n===1?'':'s')+', '+fwBytes(j.freed_bytes||0)+').'):'. Nothing was there to delete.'),'ok');
+ }).catch(function(e){FW.busy=false;fwButtons();fwMsg('Not deleted: '+e.message,'err');});});
 // ---- the HUD progress bars ----
 function hudSvg(pct,small,uid){
  var W=small?300:640,H=small?22:54,pad=small?14:32,inner=W-2*pad,y1=small?5:12,y2=small?17:42,x=pad+inner*Math.max(0,Math.min(100,pct))/100;

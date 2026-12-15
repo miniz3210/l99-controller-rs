@@ -229,7 +229,20 @@ pub fn list_images(dir: &Path) -> Vec<Value> {
         }
     }
     v.sort_by(|a, b| b.2.cmp(&a.2).then(b.0.cmp(&a.0)));
-    v.into_iter().take(30).map(|(n, s, t)| json!({ "name": n, "size": s, "modified_unix": t })).collect()
+    v.into_iter()
+        .take(30)
+        .map(|(n, s, t)| {
+            let parsed = parse_image_name(&n);
+            json!({
+                "name": n,
+                "size": s,
+                "modified_unix": t,
+                "skin_key": parsed.as_ref().map(|p| p.0.clone()),
+                "skin_name": parsed.as_ref().map(|p| p.0.replace('_', " ")),
+                "built_at": parsed.as_ref().map(|p| p.1.clone())
+            })
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------------- the state for the page
@@ -527,8 +540,161 @@ pub fn prepare_with(dir: &Path, trust: &Trust, profile: Profile, image: &str, fo
 }
 
 // ---------------------------------------------------------------------------------------------------- the routes
+// ---------------------------------------------------------------------------------------------------- one custom firmware, and deleting
+/// `UartTFT-II_Flash-<8 hex digits>.bin`: the only file names that the stock folder is allowed to lose in a delete.
+pub fn stock_name_ok(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("UartTFT-II_Flash-") else { return false };
+    let Some(hex) = rest.strip_suffix(".bin") else { return false };
+    hex.len() == 8 && hex.bytes().all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c) || (b'a'..=b'f').contains(&c))
+}
+
+/// `OFFLINE_ONLY_STATUSBAR_<skin>_<YYYYMMDD>-<HHMMSS>_NOT_FOR_FLASH.bin` gives the skin as it is written in the name (spaces are underscores there) and "YYYY-MM-DD HH:MM:SS".
+pub fn parse_image_name(name: &str) -> Option<(String, String)> {
+    if !image_name_ok(name) {
+        return None;
+    }
+    let rest = name.strip_prefix("OFFLINE_ONLY_STATUSBAR_")?;
+    let rest = rest.strip_suffix("_NOT_FOR_FLASH.bin")?;
+    let cut = rest.rfind('_')?;
+    let skin = &rest[..cut];
+    let stamp = &rest[cut + 1..];
+    let b = stamp.as_bytes();
+    let ok = b.len() == 15 && b[8] == b'-' && b[..8].iter().all(|c| c.is_ascii_digit()) && b[9..].iter().all(|c| c.is_ascii_digit());
+    if !ok || skin.is_empty() {
+        return None;
+    }
+    Some((skin.to_string(), format!("{}-{}-{} {}:{}:{}", &stamp[0..4], &stamp[4..6], &stamp[6..8], &stamp[9..11], &stamp[11..13], &stamp[13..15])))
+}
+
+/// One line per delete in `firmware\delete.log`: the time, what, the file names (never a path) and the size.
+fn delete_log(dir: &Path, what: &str, names: &[String], bytes: u64) {
+    let list = if names.is_empty() { "nothing".to_string() } else { names.join(", ") };
+    let line = format!("{} | {} | {} | {} bytes\n", now_text(), what, list, bytes);
+    let p = fw_dir(dir).join("delete.log");
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Delete the plain files of `folder` whose names pass `ok`; links and folders are never touched. Gives the names (sorted) and the size.
+fn remove_matching(folder: &Path, ok: &dyn Fn(&str) -> bool) -> Result<(Vec<String>, u64), Failure> {
+    let mut names: Vec<String> = Vec::new();
+    let mut bytes = 0u64;
+    let rd = match std::fs::read_dir(folder) {
+        Ok(r) => r,
+        Err(_) => return Ok((names, bytes)),
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !ok(&name) {
+            continue;
+        }
+        let Ok(ft) = e.file_type() else { continue };
+        if !ft.is_file() {
+            continue;
+        }
+        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+        std::fs::remove_file(e.path()).map_err(|er| ("IO_FAILED", format!("{}: {}", name, er)))?;
+        names.push(name);
+        bytes += size;
+    }
+    names.sort();
+    Ok((names, bytes))
+}
+
+/// Remove what an interrupted build left in the staging folder.
+pub fn clear_staging(dir: &Path) -> Result<(), Failure> {
+    let staging = out_dir(dir).join("staging");
+    remove_matching(&staging, &|n: &str| image_name_ok(n))?;
+    let _ = std::fs::remove_dir(&staging);
+    Ok(())
+}
+
+/// Make a freshly built image THE custom firmware: move it from the staging folder into the images folder, and only then remove every other image there.
+/// If the move fails nothing else is touched. Gives the names of the images that were replaced.
+pub fn adopt_image(dir: &Path, staged: &Path) -> Result<Vec<String>, String> {
+    let out = out_dir(dir);
+    let staging = out.join("staging");
+    let name = staged.file_name().map(|n| n.to_string_lossy().to_string()).ok_or_else(|| "the built image has no file name".to_string())?;
+    if !image_name_ok(&name) {
+        return Err(format!("the built image has an unexpected name: {}", name));
+    }
+    if staged.parent() != Some(staging.as_path()) {
+        return Err("the built image is not in the staging folder".to_string());
+    }
+    std::fs::rename(staged, out.join(&name)).map_err(|e| format!("the built image could not be moved into place: {}", e))?;
+    let (names, _bytes) = remove_matching(&out, &|n: &str| image_name_ok(n) && n != name.as_str()).map_err(|e| e.1)?;
+    let _ = std::fs::remove_dir(&staging);
+    Ok(names)
+}
+
+/// In a line of text, the staging folder becomes the images folder and the profile folder is written %USERPROFILE%.
+pub fn scrub_line(line: &str, staging: &Path, out: &Path) -> String {
+    let from = staging.to_string_lossy().to_string();
+    let to = out.to_string_lossy().to_string();
+    let mut s = line.replace(from.as_str(), to.as_str());
+    if let Ok(up) = std::env::var("USERPROFILE") {
+        if !up.is_empty() {
+            s = s.replace(up.as_str(), "%USERPROFILE%");
+        }
+    }
+    s
+}
+
+fn require_delete_confirmation(v: &Value) -> Result<(), Failure> {
+    let confirmed = v.get("confirm").and_then(|c| c.as_bool()) == Some(true);
+    let word_ok = v.get("word").and_then(|w| w.as_str()).map(|w| w.trim().eq_ignore_ascii_case("DELETE")).unwrap_or(false);
+    if confirmed && word_ok {
+        Ok(())
+    } else {
+        fail("CONFIRM_REQUIRED", "deleting needs confirm: true and the word DELETE")
+    }
+}
+
+/// Delete the custom firmware: every `OFFLINE_ONLY_..._NOT_FOR_FLASH.bin` in the images folder (and what a build left in its staging folder). Nothing else.
+pub fn delete_custom(dir: &Path, trust: &Trust) -> Result<Value, Failure> {
+    if crate::designer_extra::BUILDING.load(Ordering::SeqCst) {
+        return fail("BUSY", "an image is being built");
+    }
+    let out = out_dir(dir);
+    let (mut names, mut bytes) = remove_matching(&out, &|n: &str| image_name_ok(n))?;
+    let (n2, b2) = remove_matching(&out.join("staging"), &|n: &str| image_name_ok(n))?;
+    names.extend(n2);
+    bytes += b2;
+    let _ = std::fs::remove_dir(out.join("staging"));
+    delete_log(dir, "custom firmware", &names, bytes);
+    Ok(json!({ "deleted": names, "freed_bytes": bytes, "state": state_json(dir, trust) }))
+}
+
+/// Remove the stock firmware: the verified copy in the stock folder (its name has to be `UartTFT-II_Flash-<8 hex digits>.bin`), what an interrupted copy left there, and the two records.
+/// The user's own original file, the custom firmware and the flash record are not touched.
+pub fn delete_stock(dir: &Path, trust: &Trust) -> Result<Value, Failure> {
+    {
+        let g = UPLOAD.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_some() {
+            return fail("UPLOAD_RUNNING", "a stock file is being copied");
+        }
+    }
+    let sdir = stock_dir(dir);
+    let (mut names, mut bytes) = remove_matching(&sdir, &|n: &str| stock_name_ok(n))?;
+    let (n2, b2) = remove_matching(&sdir, &|n: &str| n == "incoming.part")?;
+    names.extend(n2);
+    bytes += b2;
+    for rec in [stock_record(dir), compat_state(dir)].iter() {
+        if rec.is_file() {
+            std::fs::remove_file(rec).map_err(|e| ("IO_FAILED", e.to_string()))?;
+            names.push(rec.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        }
+    }
+    delete_log(dir, "stock firmware", &names, bytes);
+    Ok(json!({ "deleted": names, "freed_bytes": bytes, "state": state_json(dir, trust) }))
+}
+
 fn bad_request(e: Failure) -> (&'static str, Value) {
-    let status = if e.0 == "IO_FAILED" { "500 Internal Server Error" } else if e.0 == "NO_STOCK" { "409 Conflict" } else { "400 Bad Request" };
+    let status = if e.0 == "IO_FAILED" { "500 Internal Server Error" } else if e.0 == "NO_STOCK" || e.0 == "BUSY" || e.0 == "UPLOAD_RUNNING" { "409 Conflict" } else { "400 Bad Request" };
     (status, json!({ "error": e.0, "detail": e.1 }))
 }
 
@@ -551,7 +717,7 @@ pub fn route_with(method: &str, path: &str, is_json: bool, body: &[u8], dir: &Pa
     if method != "POST" {
         return None;
     }
-    let known = ["/api/flash/stock/begin", "/api/flash/stock/chunk", "/api/flash/stock/finish", "/api/flash/stock/abort", "/api/flash/stock/recheck", "/api/flash/prepare"];
+    let known = ["/api/flash/stock/begin", "/api/flash/stock/chunk", "/api/flash/stock/finish", "/api/flash/stock/abort", "/api/flash/stock/recheck", "/api/flash/prepare", "/api/flash/stock/delete", "/api/flash/custom/delete"];
     if !known.contains(&path) {
         return None;
     }
@@ -578,6 +744,14 @@ pub fn route_with(method: &str, path: &str, is_json: bool, body: &[u8], dir: &Pa
                 Ok(("200 OK", json!({ "ok": true })))
             }
             "/api/flash/stock/recheck" => Ok(("200 OK", stock_recheck(dir, trust)?)),
+            "/api/flash/stock/delete" => {
+                require_delete_confirmation(&v)?;
+                Ok(("200 OK", delete_stock(dir, trust)?))
+            }
+            "/api/flash/custom/delete" => {
+                require_delete_confirmation(&v)?;
+                Ok(("200 OK", delete_custom(dir, trust)?))
+            }
             _ => Ok(("200 OK", prepare_with(dir, trust, profile.clone(), text_field(&v, "image")?, fonts_dir)?)),
         }
     };
@@ -959,6 +1133,199 @@ mod tests {
         let (s, st) = call("POST", "/api/flash/stock/finish", true, &format!("{{\"id\":\"{}\"}}", id)).unwrap();
         assert_eq!((s, st["stock"]["verified"].clone()), ("200 OK", json!(true)));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn stage_file(dir: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn image_and_stock_names_are_read_and_checked() {
+        let n = "OFFLINE_ONLY_STATUSBAR_Night_Circuit_20261215-113430_NOT_FOR_FLASH.bin";
+        assert_eq!(parse_image_name(n), Some(("Night_Circuit".to_string(), "2026-12-15 11:34:30".to_string())));
+        assert_eq!(parse_image_name("OFFLINE_ONLY_STATUSBAR_Preset_3_20261214-100000_NOT_FOR_FLASH.bin").unwrap().0, "Preset_3");
+        for bad in [
+            "OFFLINE_ONLY_STATUSBAR_X_2026121-100000_NOT_FOR_FLASH.bin",
+            "OFFLINE_ONLY_STATUSBAR__20261215-113430_NOT_FOR_FLASH.bin",
+            "OFFLINE_ONLY_x_NOT_FOR_FLASH.bin",
+            "something.bin",
+            "OFFLINE_ONLY_STATUSBAR_X_20261215-11343a_NOT_FOR_FLASH.bin",
+        ]
+        .iter()
+        {
+            assert_eq!(parse_image_name(bad), None, "{}", bad);
+        }
+        assert!(stock_name_ok("UartTFT-II_Flash-4CB3FA5C.bin"));
+        assert!(stock_name_ok("UartTFT-II_Flash-4cb3fa5c.bin"));
+        for bad in [
+            "UartTFT-II_Flash.bin",
+            "UartTFT-II_Flash-4CB3FA5.bin",
+            "UartTFT-II_Flash-4CB3FA5CC.bin",
+            "UartTFT-II_Flash-4CB3FA5G.bin",
+            "UartTFT-II_Flash-4CB3FA5C.bin.part",
+            "..\\UartTFT-II_Flash-4CB3FA5C.bin",
+            "x/UartTFT-II_Flash-4CB3FA5C.bin",
+        ]
+        .iter()
+        {
+            assert!(!stock_name_ok(bad), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn the_list_of_images_names_the_skin_and_the_time() {
+        let d = temp("img_skin");
+        stage_file(&d, "firmware/out/OFFLINE_ONLY_STATUSBAR_Night_Circuit_20261215-113430_NOT_FOR_FLASH.bin", b"abc");
+        stage_file(&d, "firmware/out/OFFLINE_ONLY_odd_NOT_FOR_FLASH.bin", b"abcd");
+        let v = list_images(&d);
+        assert_eq!(v.len(), 2);
+        let named: Vec<&Value> = v.iter().filter(|x| x["size"] == 3).collect();
+        assert_eq!(named[0]["skin_key"], "Night_Circuit");
+        assert_eq!(named[0]["skin_name"], "Night Circuit");
+        assert_eq!(named[0]["built_at"], "2026-12-15 11:34:30");
+        let odd: Vec<&Value> = v.iter().filter(|x| x["size"] == 4).collect();
+        assert!(odd[0]["skin_key"].is_null() && odd[0]["built_at"].is_null());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_new_build_replaces_the_older_images_and_a_wrong_one_changes_nothing() {
+        let d = temp("adopt");
+        let out = out_dir(&d);
+        let old1 = "OFFLINE_ONLY_STATUSBAR_Gaming_3D_20261215-101003_NOT_FOR_FLASH.bin";
+        let old2 = "OFFLINE_ONLY_STATUSBAR_Factory_20261215-110000_NOT_FOR_FLASH.bin";
+        let new = "OFFLINE_ONLY_STATUSBAR_Night_Circuit_20261215-113430_NOT_FOR_FLASH.bin";
+        stage_file(&d, &format!("firmware/out/{}", old1), b"old one");
+        stage_file(&d, &format!("firmware/out/{}", old2), b"old two");
+        let notes = stage_file(&d, "firmware/out/notes.txt", b"notes");
+        let other = stage_file(&d, "firmware/out/something_else.bin", b"x");
+        let staged = stage_file(&d, &format!("firmware/out/staging/{}", new), b"new image");
+        let replaced = adopt_image(&d, &staged).expect("adopted");
+        assert_eq!(replaced, vec![old2.to_string(), old1.to_string()]);
+        let v = list_images(&d);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0]["name"], new);
+        assert_eq!(std::fs::read(out.join(new)).unwrap(), b"new image");
+        assert!(notes.is_file() && other.is_file(), "files that are not images stay");
+        assert!(!out.join("staging").exists(), "the staging folder is removed when it is empty");
+        // an image from anywhere else, and a name that is not an image: refused, nothing is removed
+        let outside = stage_file(&d, "somewhere/OFFLINE_ONLY_STATUSBAR_X_20261215-120000_NOT_FOR_FLASH.bin", b"z");
+        assert!(adopt_image(&d, &outside).is_err());
+        let wrong = stage_file(&d, "firmware/out/staging/notes.bin", b"z");
+        assert!(adopt_image(&d, &wrong).is_err());
+        assert!(out.join(new).is_file() && outside.is_file() && wrong.is_file());
+        // a build that was interrupted leaves an image in the staging folder: it is cleared before the next build
+        let left = stage_file(&d, &format!("firmware/out/staging/{}", old1), b"half");
+        clear_staging(&d).unwrap();
+        assert!(!left.exists());
+        assert!(wrong.is_file(), "only images are removed from the staging folder");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn deleting_the_custom_firmware_removes_images_and_nothing_else() {
+        let _g = lock();
+        let d = temp("del_custom");
+        let trust = trust_for(&payload());
+        let a = "OFFLINE_ONLY_STATUSBAR_Gaming_3D_20261215-101003_NOT_FOR_FLASH.bin";
+        let b = "OFFLINE_ONLY_STATUSBAR_Factory_20261215-110000_NOT_FOR_FLASH.bin";
+        stage_file(&d, &format!("firmware/out/{}", a), &[1u8; 100]);
+        stage_file(&d, &format!("firmware/out/{}", b), &[2u8; 50]);
+        stage_file(&d, &format!("firmware/out/staging/{}", a), &[3u8; 7]);
+        let notes = stage_file(&d, "firmware/out/notes.txt", b"notes");
+        let other = stage_file(&d, "firmware/out/something_else.bin", b"x");
+        let flash_state = stage_file(&d, "flash_state.json", b"{}");
+        let r = delete_custom(&d, &trust).expect("deleted");
+        assert_eq!(r["deleted"].as_array().unwrap().len(), 3);
+        assert_eq!(r["freed_bytes"], 157);
+        assert_eq!(r["state"]["images"].as_array().unwrap().len(), 0);
+        assert!(notes.is_file() && other.is_file() && flash_state.is_file());
+        assert!(!out_dir(&d).join("staging").exists());
+        let log = std::fs::read_to_string(fw_dir(&d).join("delete.log")).unwrap();
+        assert!(log.contains("custom firmware") && log.contains(a) && log.contains("157 bytes"), "{}", log);
+        let dir_text = d.to_string_lossy().to_string();
+        assert!(!log.contains(dir_text.as_str()), "the log has no path");
+        // again: nothing to delete, still fine
+        let r2 = delete_custom(&d, &trust).unwrap();
+        assert_eq!(r2["deleted"].as_array().unwrap().len(), 0);
+        // not while an image is being built
+        crate::designer_extra::BUILDING.store(true, Ordering::SeqCst);
+        let busy = delete_custom(&d, &trust);
+        crate::designer_extra::BUILDING.store(false, Ordering::SeqCst);
+        assert_eq!(busy.unwrap_err().0, "BUSY");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn deleting_the_stock_keeps_the_custom_firmware_the_users_files_and_the_flash_record() {
+        let _g = lock();
+        let d = temp("del_stock");
+        let data = payload();
+        let trust = trust_for(&data);
+        upload_all(&d, &trust, &data, 2000).expect("stock kept");
+        let image = stage_file(&d, "firmware/out/OFFLINE_ONLY_STATUSBAR_Preset_3_20261215-100000_NOT_FOR_FLASH.bin", b"img");
+        let mine = stage_file(&d, "firmware/stock/UartTFT-II_Flash.bin", b"a file of the user in the stock folder");
+        stage_file(&d, "firmware/stock/incoming.part", b"half");
+        let flash_state = stage_file(&d, "flash_state.json", b"{}");
+        let r = delete_stock(&d, &trust).expect("removed");
+        let names: Vec<String> = r["deleted"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        assert!(names.iter().any(|n| stock_name_ok(n)), "{:?}", names);
+        assert!(names.contains(&"incoming.part".to_string()) && names.contains(&"stock.json".to_string()) && names.contains(&"firmware.json".to_string()), "{:?}", names);
+        assert_eq!(r["state"]["stock"]["verified"], false);
+        assert_eq!(r["state"]["stock"]["present"], false);
+        assert!(image.is_file() && mine.is_file() && flash_state.is_file());
+        assert!(!stock_record(&d).exists() && !compat_state(&d).exists());
+        assert_eq!(r["state"]["images"].as_array().unwrap().len(), 1, "the custom firmware is still listed");
+        // again: nothing to delete
+        assert_eq!(delete_stock(&d, &trust).unwrap()["deleted"].as_array().unwrap().len(), 0);
+        // not while a copy is running
+        upload_begin(&d, &trust, "UartTFT-II_Flash.bin", data.len() as u64).unwrap();
+        assert_eq!(delete_stock(&d, &trust).unwrap_err().0, "UPLOAD_RUNNING");
+        upload_abort();
+        assert!(delete_stock(&d, &trust).is_ok());
+        let log = std::fs::read_to_string(fw_dir(&d).join("delete.log")).unwrap();
+        let dir_text = d.to_string_lossy().to_string();
+        assert!(log.contains("stock firmware") && !log.contains(dir_text.as_str()), "{}", log);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_delete_routes_need_the_confirmation_and_the_word() {
+        let _g = lock();
+        let d = temp("del_routes");
+        let data = payload();
+        let trust = trust_for(&data);
+        let profile = synthetic::profile();
+        let fonts = d.join("fonts");
+        let call = |m: &str, p: &str, json: bool, body: &str| route_with(m, p, json, body.as_bytes(), &d, &fonts, &trust, &profile);
+        for p in ["/api/flash/stock/delete", "/api/flash/custom/delete"].iter() {
+            assert_eq!(call("POST", p, false, "{}").unwrap().0, "415 Unsupported Media Type", "{}", p);
+            assert!(call("GET", p, true, "").is_none(), "{}", p);
+            for body in ["{}", "{\"confirm\":true}", "{\"word\":\"DELETE\"}", "{\"confirm\":false,\"word\":\"DELETE\"}", "{\"confirm\":\"yes\",\"word\":\"DELETE\"}", "{\"confirm\":true,\"word\":\"delete me\"}"].iter() {
+                let (s, v) = call("POST", p, true, body).unwrap();
+                assert_eq!((s, v["error"].clone()), ("400 Bad Request", json!("CONFIRM_REQUIRED")), "{} {}", p, body);
+            }
+            assert_eq!(call("POST", p, true, "not json").unwrap().1["error"], "INVALID_JSON");
+        }
+        stage_file(&d, "firmware/out/OFFLINE_ONLY_STATUSBAR_Preset_3_20261215-100000_NOT_FOR_FLASH.bin", b"img");
+        let (s, v) = call("POST", "/api/flash/custom/delete", true, "{\"confirm\":true,\"word\":\"delete\"}").unwrap();
+        assert_eq!(s, "200 OK");
+        assert_eq!(v["deleted"].as_array().unwrap().len(), 1);
+        upload_all(&d, &trust, &data, 5000).unwrap();
+        let (s2, v2) = call("POST", "/api/flash/stock/delete", true, "{\"confirm\":true,\"word\":\" DELETE \"}").unwrap();
+        assert_eq!(s2, "200 OK");
+        assert_eq!(v2["state"]["stock"]["verified"], false);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn paths_in_a_line_of_text_are_changed_to_the_images_folder() {
+        let s = scrub_line("WRITTEN /tmp/x/firmware/out/staging/a.bin (read back from disk: identical)", Path::new("/tmp/x/firmware/out/staging"), Path::new("/tmp/x/firmware/out"));
+        assert_eq!(s, "WRITTEN /tmp/x/firmware/out/a.bin (read back from disk: identical)");
+        assert_eq!(scrub_line("no path here", Path::new("/a"), Path::new("/b")), "no path here");
     }
 
     #[test]

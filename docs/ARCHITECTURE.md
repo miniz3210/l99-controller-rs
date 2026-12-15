@@ -64,6 +64,8 @@ Programs: `render_page22`, `render_pages`, `render_statusbar`.
 | `synthetic` | A small test image with the real structure (not firmware) |
 | `flash` | The flash engine: a state machine over a `FlashLink` (identify, begin, write block, verify) with progress, time left, retries, cancelling, the verify answer, the record and the log line; see [FLASH_ENGINE.md](FLASH_ENGINE.md) |
 | `flash_sim` | A simulated link and a simulated clock for the engine |
+| `flash_wire` | The bytes of the conversation with the screen and a `FlashLink` over a `WireTransport` (no real port) |
+| `flash_replay` | A scripted model of the screen and a replay of the recorded verify replies, for the tests |
 | `trust_builtin.json` | The built-in trust list |
 
 ### l99-plugin

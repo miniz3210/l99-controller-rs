@@ -48,6 +48,8 @@ pub struct SimLink {
     /// From this offset on, this speed: `(offset, bytes per second)`, in order of offset.
     pub speed_steps: Vec<(u64, u64)>,
     pub verify_ms: u64,
+    /// How many progress reports the simulated verify step gives (0: none).
+    pub verify_steps: u32,
     /// `(offset, error, times)`: the write at this offset fails this many times (the time of a failed write is not counted).
     pub fail_at: Vec<(u64, LinkError, u32)>,
     /// Called after every block that was accepted, with its offset.
@@ -70,6 +72,7 @@ impl SimLink {
             speed_bps: 10_000,
             speed_steps: Vec::new(),
             verify_ms: 0,
+            verify_steps: 0,
             fail_at: Vec::new(),
             on_write: None,
             calls: Vec::new(),
@@ -123,9 +126,20 @@ impl FlashLink for SimLink {
         Ok(())
     }
 
-    fn verify(&mut self) -> Result<VerifyOutcome, LinkError> {
+    fn verify(&mut self, on_progress: &mut dyn FnMut(u64, u64)) -> Result<VerifyOutcome, LinkError> {
         self.calls.push("verify".to_string());
-        self.clock.advance(self.verify_ms);
+        let total = self.written.len() as u64;
+        if self.verify_steps > 0 {
+            let steps = self.verify_steps as u64;
+            let step_ms = self.verify_ms / steps;
+            for i in 1..=steps {
+                self.clock.advance(step_ms);
+                on_progress(total * i / steps, total);
+            }
+            self.clock.advance(self.verify_ms - step_ms * steps);
+        } else {
+            self.clock.advance(self.verify_ms);
+        }
         self.verify_result.clone()
     }
 }

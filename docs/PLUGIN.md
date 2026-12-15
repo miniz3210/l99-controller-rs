@@ -175,3 +175,10 @@ The sections above were written step by step; where they differ from this one, t
 * The Gaming 3D skin is drawn in the Neon style (its 3D art is not ported), so a Page 22 preview in that skin reports one warning.
 * The plugin's image backend is still the earlier mock: OpenDeck button images do not reach the physical screen.
 * The flash engine ([FLASH_ENGINE.md](FLASH_ENGINE.md)) is not used by the page yet: the page's simulation is its own script.
+<!-- DOC-SYNC: 20261215-R8 -->
+## Firmware tab, round 4 (2026-12-15): one custom firmware, and deleting
+
+* **One custom firmware.** "Build offline image" builds into a staging folder next to the images folder. When the image has passed all its checks it is moved into place and only then are the older images removed, so a build that fails leaves the previous custom firmware as it was. "Check only" writes and removes nothing. Step 2 shows one line: the skin the image was built with (read from its file name), the time of the build and its size; when that skin is not the saved skin it says SKIN DIFFERS and what to do.
+* **Delete custom firmware** (step 2) removes every `OFFLINE_ONLY_..._NOT_FOR_FLASH.bin` in the images folder and what a build left in its staging folder. **Remove stock** (step 1) removes the verified copy `UartTFT-II_Flash-<8 hex digits>.bin` in the stock folder, what an interrupted copy left there, and the two records (`stock.json`, `firmware.json`). Both ask for the word DELETE, refuse while a build or a copy is running, never touch other files (the original that the user opened, the other files of the folders, `flash_state.json`), and write one line without a path to `firmware\delete.log`.
+* Routes: `POST /api/flash/stock/delete` and `POST /api/flash/custom/delete` with `{"confirm": true, "word": "DELETE"}`. The images in `GET /api/flash/state` carry `skin_key`, `skin_name` and `built_at`.
+* Lines of the check details that named the staging folder or the profile folder show the images folder and `%USERPROFILE%`.
