@@ -304,7 +304,9 @@ pub fn apply_flash2(file: &mut InterfaceFile) -> Res<Flash2Report> {
 
     // ---- the probes
     let probe_lines = hide_probes(file)?;
-    words += 8;
+    if probe_lines.iter().any(|l| l.starts_with("probe 0x")) {
+        words += 8;
+    }
     lines.extend(probe_lines);
     Ok(Flash2Report { lines, placed, record_words: words, max_row_delta: max_delta })
 }
@@ -312,6 +314,14 @@ pub fn apply_flash2(file: &mut InterfaceFile) -> Res<Flash2Report> {
 /// Sets the rectangle of the two probe records of page 22 to 0,0,0,0. Each probe must be found exactly once, with the expected rectangle.
 pub fn hide_probes(file: &mut InterfaceFile) -> Res<Vec<String>> {
     let recs = file.touch_records(PROBE_PAGE)?;
+    let present: usize = PROBES
+        .iter()
+        .map(|(code, _)| recs.iter().filter(|r| r.rtype == 0xC001 && r.length == 16 && rd16(file.bytes(), r.offset + 8) == *code).count())
+        .sum();
+    if present == 0 {
+        // an image built without the probe stage (the Rust pipeline) has nothing to hide
+        return Ok(vec!["probes: page 22 has no probe record, nothing to hide".to_string()]);
+    }
     let mut plan: Vec<(usize, usize, [usize; 4])> = Vec::new();
     for (code, rect) in PROBES.iter() {
         let hits: Vec<usize> = recs
@@ -443,7 +453,7 @@ pub fn gate(file: &InterfaceFile) -> Gate {
         Ok(recs) => {
             for (code, _rect) in PROBES.iter() {
                 let hits: Vec<usize> = recs.iter().filter(|r| r.rtype == 0xC001 && r.length == 16 && rd16(bytes, r.offset + 8) == *code).map(|r| r.offset).collect();
-                if hits.len() != 1 || (0..4usize).any(|k| rd16(bytes, hits[0] + 2 * k) != 0) {
+                if hits.len() > 1 || (hits.len() == 1 && (0..4usize).any(|k| rd16(bytes, hits[0] + 2 * k) != 0)) {
                     probe_ok = false;
                     detail.push_str(&format!("0x{:02X} ", code));
                 }
@@ -454,7 +464,7 @@ pub fn gate(file: &InterfaceFile) -> Gate {
             detail = e.to_string();
         }
     }
-    check("both probe records of page 22 have the rectangle 0,0,0,0", probe_ok, detail);
+    check("no probe record of page 22 can be touched (hidden with 0,0,0,0 or absent)", probe_ok, detail);
     let records = file.changes().iter().filter(|c| c.kind == Kind::Record).count();
     check("some record words changed", records > 0, format!("{} runs", records));
     Gate { ok, lines }
@@ -585,6 +595,13 @@ mod tests {
         let e = apply_flash2(&mut f).unwrap_err();
         assert!(e.to_string().contains("Slot 441"), "{}", e);
         assert_eq!(f.project_end(), before);
+    }
+
+    #[test]
+    fn an_image_without_probe_records_needs_no_hiding() {
+        let mut f = InterfaceFile::open_with(synthetic::image(), synthetic::profile()).unwrap();
+        let l = hide_probes(&mut f).unwrap();
+        assert!(l[0].contains("no probe record"), "{:?}", l);
     }
 
     #[test]

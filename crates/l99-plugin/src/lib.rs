@@ -24,6 +24,8 @@ pub mod live_search;
 pub mod live_stats;
 pub mod live_weather;
 pub mod sbtools;
+pub mod fwbuild;
+pub mod flash_port;
 
 #[cfg(feature = "inproc")]
 pub mod cli_args;

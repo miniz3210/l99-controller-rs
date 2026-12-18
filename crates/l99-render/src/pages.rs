@@ -324,6 +324,17 @@ impl<'a> Painter<'a> {
 
     // ------------------------------------------------------------------------------------------------ pages
     pub fn render_home(&mut self, lay: &HomeLayout) -> Canvas {
+        self.render_home_with(lay, true, None)
+    }
+
+    /// The page with the status bar plate and the header only (the top 80 rows are used for the Page 22 plate of the firmware image).
+    pub fn page_top(&self, top: &str, title: &str, code: &str) -> Canvas {
+        self.page_base(Some((top, title, code)))
+    }
+
+    /// Home for the firmware image: `media_bar` false leaves the function bar panel without its four buttons (the timer pages);
+    /// `pill` writes a timer label with the alarm clock on it (`render_home(st, media_bar, pill_label)` of the builder).
+    pub fn render_home_with(&mut self, lay: &HomeLayout, media_bar: bool, pill: Option<&str>) -> Canvas {
         let sk = self.sk;
         let mut cv = self.page_base(Some((lay.headers.p1.top.as_str(), lay.headers.p1.title.as_str(), lay.headers.p1.code.as_str())));
         for (i, app) in APPS.iter().enumerate() {
@@ -336,7 +347,7 @@ impl<'a> Painter<'a> {
         let b = HOME_BAR;
         let rect = inc(b.x, b.y, b.w, b.h);
         draw_panel_canvas(&mut cv, rect, sk, true, None);
-        if self.opts.glass {
+        if media_bar && self.opts.glass {
             for i in 0..4 {
                 let a = b.x + py_round(i as f64 * b.w as f64 / 4.0) + 3;
                 let z = b.x + py_round((i + 1) as f64 * b.w as f64 / 4.0) - 3;
@@ -344,11 +355,60 @@ impl<'a> Painter<'a> {
             }
         }
         let items: [(&str, &str); 4] = [("volume down", "VOL -"), ("mute", "MUTE"), ("volume up", "VOL +"), ("clock", "ALARM")];
-        for (i, (ic, lb)) in items.iter().enumerate() {
+        for (i, (ic, lb)) in items.iter().enumerate().filter(|_| media_bar) {
             let cx = b.x as f64 + b.w as f64 / 4.0 * (i as f64 + 0.5);
             let il = if *ic == "clock" { self.clock_icon(26) } else { self.icon_layer(ic, 26) };
             cv.over_layer((cx - 13.0) as i32, b.y + 14, &il);
             self.text_cv(&mut cv, lb, cx as f32, (b.y + b.h - 15) as f32, 9.0, sk.text, Anchor::Middle, true);
+        }
+        if let Some(label) = pill {
+            let cl = self.clock_icon(22);
+            cv.over_layer(b.x + 18, (b.y as f64 + b.h as f64 / 2.0 - 11.0) as i32, &cl);
+            self.text_cv(&mut cv, label, (b.x + 48) as f32, (b.y as f64 + b.h as f64 / 2.0) as f32, 13.0, sk.accent, Anchor::Left, true);
+        }
+        cv
+    }
+
+    /// Numpad for the firmware image: the page with the keys (up) and the same page with every key in its pressed state (down),
+    /// like `compose` of the builder (the pressed state is `gaming3d::pressed_state` of each key tile).
+    pub fn render_numpad_pair(&mut self, headers: &Headers) -> (Canvas, Canvas) {
+        let base = self.page_base(Some(("< HOME", headers.p21.title.as_str(), headers.p21.code.as_str())));
+        let mut up = base.clone();
+        let mut down = base;
+        let accent = self.sk.accent;
+        for k in numpad_keys().iter() {
+            let tile = self.key_tile(k.rect.w as usize, k.rect.h as usize, Some(k.label), None, None);
+            up.over_layer(k.rect.x, k.rect.y, &tile);
+            let pressed = crate::gaming3d::pressed_state(&tile, accent);
+            down.over_layer(k.rect.x, k.rect.y, &pressed);
+        }
+        (up, down)
+    }
+
+    /// Real-Time Data for the firmware image: panels, icons, the ring and arc of each gauge and the labels; no values (the firmware's
+    /// widgets draw the clock, date, readings and numbers on top), like `render_data` of the builder.
+    pub fn render_data_firmware(&mut self, headers: &Headers) -> Canvas {
+        let sk = self.sk;
+        let mut cv = self.page_base(Some(("< HOME", headers.p19.title.as_str(), headers.p19.code.as_str())));
+        for r in [DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU].iter() {
+            let rect = inc(r.x, r.y, r.w, r.h);
+            draw_panel_canvas(&mut cv, rect, sk, true, None);
+            if self.opts.glass {
+                self.paste_glass(&mut cv, r.x, r.y, r.w, r.h, rect);
+            }
+        }
+        let il = self.icon_layer("bright", 18);
+        cv.over_layer(90, 230, &il);
+        let il = self.icon_layer("cloud", 18);
+        cv.over_layer(90, 260, &il);
+        let (w, h) = (cv.w, cv.h);
+        for (cx, lb) in [(84i32, "CPU"), (236i32, "GPU")].iter() {
+            let fx = *cx as f64;
+            let ring = ellipse_ring(w, h, fx - 52.0, 302.0, fx + 52.0, 406.0, 8);
+            stamp_cv(&mut cv, &ring, sk.panel);
+            let arc = p_arc(w, h, fx - 52.0, 302.0, fx + 52.0, 406.0, 135.0, 405.0, 2);
+            stamp_cv(&mut cv, &arc, sk.accent);
+            self.text_cv(&mut cv, lb, *cx as f32, 430.0, 13.0, sk.text, Anchor::Middle, true);
         }
         cv
     }

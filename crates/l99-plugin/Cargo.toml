@@ -14,6 +14,8 @@ default = ["inproc"]
 inproc = []
 # bold and regular weights of the text from the variable font (forwards to l99-render)
 vfont = ["l99-render/vfont"]
+# device: the real serial transport for a flash (flash_port::SerialPort, Windows only). Off by default: a default build has no code that opens a port.
+device = []
 
 [dependencies]
 l99-core = { path = "../l99-core" }
