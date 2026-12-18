@@ -88,6 +88,54 @@ pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{:02X}", x)).collect::<Vec<_>>().join(" ")
 }
 
+// ------------------------------------------------------------------------------------------------ 2.4 GHz dongle
+// The dongle 05AC:024F carries the same readings in a 32 byte output report (report id 0) on its vendor collection 0xFF60:0x61:
+// `0C 10 00 | cable block offsets 1..21 at bytes 4..24 | AA 55 at 25..26 | 00 | checksum`, checksum = sum of bytes 0..30 & 0xFF.
+// This is the "plus3" layout of gregbrunk's DongleProtocol.swift (MIT), confirmed on his hardware on 2026-11-17 (clock, CPU %, GPU %,
+// air temperature and humidity shown). Replies echo bytes 0..2. Only the read-only session-init query (0x02) and the volatile clock
+// and stats packet (0x0C) exist here; nothing persistent.
+
+pub const DONGLE_FRAME: usize = 32;
+
+/// The only first bytes this program may send to the dongle.
+pub const DONGLE_ALLOWED: [u8; 2] = [0x02, 0x0C];
+
+pub fn dongle_sum(b: &[u8]) -> u8 {
+    b.iter().fold(0u8, |a, x| a.wrapping_add(*x))
+}
+
+fn dongle_finalize(mut b: [u8; DONGLE_FRAME]) -> [u8; DONGLE_FRAME] {
+    b[DONGLE_FRAME - 1] = dongle_sum(&b[..DONGLE_FRAME - 1]);
+    b
+}
+
+/// Read-only session-init query, sent once after the dongle channel is opened (as the vendor driver does first).
+pub fn dongle_session_init() -> [u8; DONGLE_FRAME] {
+    let mut b = [0u8; DONGLE_FRAME];
+    b[0] = 0x02;
+    dongle_finalize(b)
+}
+
+/// The clock and stats packet for the dongle, built from the same data block as the wired packet.
+pub fn dongle_frame(r: &Realtime) -> [u8; DONGLE_FRAME] {
+    let d = data_block(r);
+    let mut b = [0u8; DONGLE_FRAME];
+    b[0] = 0x0C;
+    b[1] = 0x10;
+    b[2] = 0x00;
+    for i in 1..=21 {
+        b[i + 3] = d[i];
+    }
+    b[25] = 0xAA;
+    b[26] = 0x55;
+    dongle_finalize(b)
+}
+
+/// A reply echoes bytes 0..2 of the request.
+pub fn dongle_is_reply(reply: &[u8], request: &[u8]) -> bool {
+    reply.len() >= 3 && request.len() >= 3 && reply[..3] == request[..3]
+}
+
 /// A fixed sample used by the self test and the tests.
 pub fn sample() -> Realtime {
     Realtime {
@@ -166,6 +214,37 @@ mod tests {
         assert_eq!(d[17], 0x80);
         assert_eq!(d[18], 255);
         assert_eq!(d[19], 0xFD);
+    }
+
+    #[test]
+    fn the_dongle_frame_is_the_cable_block_shifted_by_three() {
+        let r = sample();
+        let d = data_block(&r);
+        let b = dongle_frame(&r);
+        assert_eq!(b.len(), 32);
+        assert_eq!((b[0], b[1], b[2], b[3]), (0x0C, 0x10, 0x00, 0x00));
+        for i in 1..=21 {
+            assert_eq!(b[i + 3], d[i], "cable offset {}", i);
+        }
+        assert_eq!((b[4], b[5], b[6], b[16], b[18], b[20], b[23], b[24]), (0x01, 0x5A, 26, 42, 17, 8, 3, 81));
+        assert_eq!((b[25], b[26]), (0xAA, 0x55));
+        assert_eq!(b[31], dongle_sum(&b[..31]));
+        assert!(DONGLE_ALLOWED.contains(&b[0]));
+    }
+
+    #[test]
+    fn the_dongle_session_init_and_replies() {
+        let s = dongle_session_init();
+        assert_eq!((s[0], s[31]), (0x02, 0x02));
+        assert!(s[1..31].iter().all(|v| *v == 0));
+        assert_eq!(dongle_sum(&[0xFF, 0x02, 0x01]), 0x02);
+        let f = dongle_frame(&sample());
+        let mut reply = [0u8; 32];
+        reply[..3].copy_from_slice(&f[..3]);
+        assert!(dongle_is_reply(&reply, &f));
+        reply[2] = 1;
+        assert!(!dongle_is_reply(&reply, &f));
+        assert!(!dongle_is_reply(&[0x0C], &f));
     }
 
     #[test]

@@ -67,7 +67,7 @@ pub fn class_at(x: usize, y: usize, w: usize, h: usize, r: usize, wd: usize) -> 
     }
 }
 
-/// Gaming 3D is not ported: it is drawn like Neon.
+/// The panel style of Gaming 3D is its own (gaming3d::render_tile); for corner radius, outline width and glass clipping it counts as Neon.
 pub fn eff_mode(m: SkinMode) -> SkinMode {
     if m == SkinMode::Gaming3D {
         SkinMode::Neon
@@ -159,6 +159,11 @@ pub fn draw_panel_layer(l: &mut Layer, rect: RectI, sk: &SkinParams, glow: bool,
     if x2 - x1 < 6 || y2 - y1 < 6 {
         return;
     }
+    if sk.mode == SkinMode::Gaming3D {
+        let t = crate::gaming3d::render_tile((x2 - x1) as usize, (y2 - y1) as usize, sk.accent, sk.secondary, sk.panel);
+        l.over(x1, y1, &t);
+        return;
+    }
     let mode = eff_mode(sk.mode);
     if mode == SkinMode::Neon && glow {
         let (g, ox, oy) = glow_layer(l.w, l.h, rect, sk.rim);
@@ -176,6 +181,11 @@ pub fn draw_panel_layer(l: &mut Layer, rect: RectI, sk: &SkinParams, glow: bool,
 pub fn draw_panel_canvas(cv: &mut Canvas, rect: RectI, sk: &SkinParams, glow: bool, fill: Option<Rgb>) {
     let (x1, y1, x2, y2) = rect;
     if x2 - x1 < 6 || y2 - y1 < 6 {
+        return;
+    }
+    if sk.mode == SkinMode::Gaming3D {
+        let t = crate::gaming3d::render_tile((x2 - x1) as usize, (y2 - y1) as usize, sk.accent, sk.secondary, sk.panel);
+        cv.over_layer(x1, y1, &t);
         return;
     }
     let mode = eff_mode(sk.mode);

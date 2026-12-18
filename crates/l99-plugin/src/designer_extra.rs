@@ -271,7 +271,7 @@ fn live_json(dir: &Path) -> Value {
         "config": serde_json::to_value(&cfg).unwrap_or(Value::Null),
         "has_key": live::has_key("openweathermap"),
         "state": serde_json::to_value(runner().state()).unwrap_or(Value::Null),
-        "device": "wired keyboard 0C45:800A, vendor collection 0xFF13:1. The 2.4G dongle and Bluetooth are not supported. The vendor program DeviceDriver.exe must be closed.",
+        "device": "wired keyboard 0C45:800A (vendor collection 0xFF13:1) when the cable mode is used, otherwise the 2.4G dongle 05AC:024F (vendor collection 0xFF60:0x61; clock, stats and weather; counted only when the keyboard answers). Bluetooth is not supported. The vendor program DeviceDriver.exe must be closed.",
         "default_off": "Live sending is off until you switch it on here; nothing is sent while it is off."
     })
 }

@@ -229,12 +229,20 @@ fn draw_brick(
     glass_cache: &mut HashMap<(usize, usize), Layer>,
     rep: &mut RenderReport,
 ) -> Layer {
-    let mut tile = tile_layer(tw, th, sk.mode, sk.panel, sk.rim);
+    let mut tile = if sk.mode == SkinMode::Gaming3D {
+        crate::gaming3d::render_tile(tw, th, sk.accent, sk.secondary, sk.panel)
+    } else {
+        tile_layer(tw, th, sk.mode, sk.panel, sk.rim)
+    };
     let has_label = b.label_enabled && !b.label.is_empty();
     let (ix, iy, side) = icon_box(tw as i32, th as i32, has_label, &b.label_position);
     let side_u = side.max(1) as usize;
     let mut placeholder: Option<String> = None;
     match icon_key(&b.icon, b.position) {
+        IconKind::Skin(name) if sk.mode == SkinMode::Gaming3D => {
+            let l = crate::gaming3d::render_icon(&name, side_u.max(8), sk.accent, sk.secondary, Some(fonts));
+            tile.over(ix, iy, &l);
+        }
         IconKind::Skin(name) => {
             let a = match flat_icon_alpha(&name, side_u, Some(fonts)) {
                 Some(a) => a,
@@ -308,9 +316,6 @@ fn draw_brick(
 
 pub fn render_page22(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &RenderOptions) -> (Canvas, RenderReport) {
     let mut rep = RenderReport::default();
-    if sk.mode == SkinMode::Gaming3D {
-        rep.warnings.push("skin Gaming 3D: its 3D tiles and icons are not ported yet; tiles and icons are drawn in the Neon style".to_string());
-    }
     let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
     status_bar(&mut cv, sk);
     if opts.status_values {

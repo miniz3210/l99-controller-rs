@@ -6,7 +6,7 @@
 //!
 //! Real-Time Data is a PREVIEW WITH SAMPLE VALUES: on the device the clock, date, temperatures and CPU/GPU numbers are firmware widgets.
 //! The values come from `DataSample` so that live values can be passed in later without changing the drawing.
-//! Gaming 3D is not ported (drawn like Neon, with a warning).
+//! Gaming 3D uses the 3D tiles and icons of `gaming3d` (ported 2026-12-18).
 
 use crate::canvas::{Canvas, Layer, Mask, Rgb};
 use crate::fonts::{Fonts, BASELINE_K};
@@ -141,10 +141,7 @@ fn stamp_cv(cv: &mut Canvas, plane: &Plane, color: Rgb) {
 
 impl<'a> Painter<'a> {
     pub fn new(fonts: &'a Fonts, sk: &'a SkinParams, opts: &'a PageOptions) -> Painter<'a> {
-        let mut warnings = Vec::new();
-        if sk.mode == SkinMode::Gaming3D {
-            warnings.push("skin Gaming 3D: its 3D tiles and icons are not ported yet; drawn in the Neon style".to_string());
-        }
+        let warnings = Vec::new();
         Painter { fonts, sk, opts, glass_cache: HashMap::new(), warnings }
     }
 
@@ -184,6 +181,9 @@ impl<'a> Painter<'a> {
     }
 
     fn icon_layer(&self, name: &str, size: usize) -> Layer {
+        if self.sk.mode == SkinMode::Gaming3D {
+            return crate::gaming3d::render_icon(name, size, self.sk.accent, self.sk.secondary, Some(self.fonts));
+        }
         let a = match flat_icon_alpha(name, size, Some(self.fonts)) {
             Some(a) => a,
             None => flat_icon_alpha("game", size, Some(self.fonts)).unwrap_or_else(|| vec![0.0; size * size]),

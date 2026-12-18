@@ -198,7 +198,7 @@ fn run_loop(dir: PathBuf, state: Arc<Mutex<LiveState>>, shared_weather: Arc<Mute
         s.last_error = None;
     });
     let mut stats = Stats::new();
-    let mut dev: Option<hidapi::HidDevice> = None;
+    let mut dev: Option<live_hid::Channel> = None;
     let mut wst = WeatherState::new();
     while !stop.load(Ordering::SeqCst) {
         let cfg = live_config::load_from(&dir);
@@ -214,7 +214,7 @@ fn run_loop(dir: PathBuf, state: Arc<Mutex<LiveState>>, shared_weather: Arc<Mute
             }
         }
         if dev.is_none() {
-            match live_hid::open() {
+            match live_hid::open_auto() {
                 Ok(d) => dev = Some(d),
                 Err(e) => {
                     with_state(&state, |s| s.last_error = Some(format!("{}  [{}]", e, now_text())));
@@ -227,7 +227,7 @@ fn run_loop(dir: PathBuf, state: Arc<Mutex<LiveState>>, shared_weather: Arc<Mute
         let gpu = stats.gpu();
         let r = build_realtime_at(&cfg, Local::now().naive_local(), cpu, gpu, &wst.cur);
         let sent = match dev.as_ref() {
-            Some(d) => live_hid::send(d, &proto::frames(&r)),
+            Some(d) => live_hid::send_realtime(d, &r),
             None => Err("no device".to_string()),
         };
         match sent {
@@ -347,14 +347,14 @@ pub fn preview(dir: &Path) -> Value {
 /// Send ONE packet now. Opens the keyboard's vendor channel; fails when the cable is not connected or the vendor program holds the device.
 pub fn send_once(dir: &Path) -> Result<String, String> {
     let (_cfg, r) = current_packet(dir);
-    let dev = live_hid::open().map_err(|e| {
+    let dev = live_hid::open_auto().map_err(|e| {
         runner().count(false, Some(e.clone()), None);
         e
     })?;
-    match live_hid::send(&dev, &proto::frames(&r)) {
+    match live_hid::send_realtime(&dev, &r) {
         Ok(()) => {
             runner().count(true, None, Some(format!("{:?}", r)));
-            Ok(format!("sent one packet: {:?}", r))
+            Ok(format!("sent one packet over the {}: {:?}", dev.name(), r))
         }
         Err(e) => {
             runner().count(false, Some(e.clone()), None);
