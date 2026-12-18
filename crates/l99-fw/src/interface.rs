@@ -31,6 +31,36 @@ pub const STOCK_SHA256: &str = "4CB3FA5C77EEA973A2B62CA61873F071692694F4C9A18325
 pub const STOCK_SIZE: usize = 127_599_044;
 /// New art may be placed from the project's end up to the separate images at 0x04000000.
 pub const PADDING_END: usize = 0x0400_0000;
+/// The Background slot (the wallpaper picked in Screen customisations) inside the file, and its capacity.
+pub const WALLPAPER_BASE: usize = 0x0418_0000;
+pub const WALLPAPER_CAP: usize = 0x60000;
+/// A touch button as the builders use it: a touch record of 16 bytes whose type has base 1 (0x8001, 0xC001, ...).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TouchButton {
+    /// start of the payload (the rectangle)
+    pub offset: usize,
+    pub rtype: usize,
+    pub x1: usize,
+    pub y1: usize,
+    pub x2: usize,
+    pub y2: usize,
+    pub code: usize,
+    pub up: usize,
+    pub down: usize,
+    pub goto: usize,
+}
+
+/// CRC-16/MODBUS (the check value of the Background slot container).
+pub fn crc16_modbus(data: &[u8]) -> u16 {
+    let mut c: u16 = 0xFFFF;
+    for &b in data {
+        c ^= b as u16;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xA001 } else { c >> 1 };
+        }
+    }
+    c
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -135,6 +165,17 @@ pub struct DisplayRecord {
     pub length: usize,
 }
 
+/// A touch record: 3 byte header (`type u16, length u8`) then the payload (for type 0xC001 / 0x8001, 16 bytes: `x1, y1, x2, y2, code, up icon, down icon, page`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TouchRecord {
+    /// start of the header
+    pub rec: usize,
+    /// start of the payload
+    pub offset: usize,
+    pub rtype: usize,
+    pub length: usize,
+}
+
 /// A state icon (type 3, 14 bytes): `id, x, y, first icon, last icon, ...`. One icon per state, first to last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Indicator {
@@ -189,6 +230,10 @@ pub enum Kind {
     ProjectSize,
     /// a display or touch record (the status bar patch never uses this)
     Record,
+    /// a page background table entry
+    Background,
+    /// the Background (wallpaper) slot inside the file
+    Wallpaper,
 }
 
 #[derive(Clone, Debug)]
@@ -541,6 +586,212 @@ impl InterfaceFile {
         Ok(out)
     }
 
+    /// The touch records of a page (3 byte header, see `TouchRecord`).
+    pub fn touch_records(&self, page: usize) -> Res<Vec<TouchRecord>> {
+        let (_d, t) = self.page_ranges(page)?;
+        if t.end > self.bytes.len() {
+            return refused(format!("Page {}'s touch records are outside the file. Stopped.", page));
+        }
+        let mut out: Vec<TouchRecord> = Vec::new();
+        let mut p = t.start;
+        while p + 3 <= t.end {
+            let l = (self.bytes[p + 2] & 0x7F) as usize;
+            if p + 3 + l > t.end {
+                return refused(format!("Page {}'s touch records don't add up. Stopped.", page));
+            }
+            out.push(TouchRecord { rec: p, offset: p + 3, rtype: rd16(&self.bytes, p), length: l });
+            p += 3 + l;
+        }
+        if p != t.end {
+            return refused(format!("Page {}'s touch records don't add up. Stopped.", page));
+        }
+        Ok(out)
+    }
+
+    /// The touch buttons of a page (16 byte touch records with type base 1), in record order.
+    pub fn touch_buttons(&self, page: usize) -> Res<Vec<TouchButton>> {
+        let mut out: Vec<TouchButton> = Vec::new();
+        for t in self.touch_records(page)?.iter() {
+            if t.rtype & 0x3FFF == 1 && t.length == 16 {
+                let w: Vec<usize> = (0..8usize).map(|k| rd16(&self.bytes, t.offset + 2 * k)).collect();
+                out.push(TouchButton { offset: t.offset, rtype: t.rtype, x1: w[0], y1: w[1], x2: w[2], y2: w[3], code: w[4], up: w[5], down: w[6], goto: w[7] });
+            }
+        }
+        Ok(out)
+    }
+
+    fn write_words(&mut self, at: usize, words: &[usize], kind: Kind) {
+        for (k, v) in words.iter().enumerate() {
+            wr16(&mut self.bytes, at + 2 * k, *v);
+        }
+        self.allowed.push(Allowed { range: at..at + 2 * words.len(), kind });
+    }
+
+    /// Moves the one button of `page` with `code` (and `goto`, when given) to the rectangle x, y, w, h (stored as x1, y1, x2, y2 inclusive).
+    pub fn move_button(&mut self, page: usize, code: usize, goto: Option<usize>, x: usize, y: usize, w: usize, h: usize) -> Res<()> {
+        let m: Vec<TouchButton> = self.touch_buttons(page)?.into_iter().filter(|b| b.code == code && goto.map_or(true, |g| b.goto == g)).collect();
+        if m.len() != 1 {
+            return refused(format!("Page {} has {} buttons with code {}{}; expected 1", page, m.len(), code, goto.map_or(String::new(), |g| format!(" goto {}", g))));
+        }
+        if w == 0 || h == 0 || x + w > 320 || y + h > 480 {
+            return refused(format!("Button {}: {}x{} at ({},{}) is off screen", code, w, h, x, y));
+        }
+        self.write_words(m[0].offset, &[x, y, x + w - 1, y + h - 1], Kind::Record);
+        self.log.push(format!("page {} button {}: -> ({},{}) {}x{}", page, code, x, y, w, h));
+        Ok(())
+    }
+
+    /// Moves the one toggle button (type 0xC003, 24 bytes) of `page`.
+    pub fn move_toggle(&mut self, page: usize, x: usize, y: usize, w: usize, h: usize) -> Res<()> {
+        let found: Vec<usize> = self.touch_records(page)?.iter().filter(|t| t.rtype == 0xC003 && t.length == 24).map(|t| t.offset).collect();
+        if found.len() != 1 {
+            return refused(format!("Page {} has {} toggle buttons; expected 1", page, found.len()));
+        }
+        if w == 0 || h == 0 || x + w > 320 || y + h > 480 {
+            return refused(format!("Toggle: {}x{} at ({},{}) is off screen", w, h, x, y));
+        }
+        self.write_words(found[0], &[x, y, x + w - 1, y + h - 1], Kind::Record);
+        self.log.push(format!("page {} toggle: -> ({},{}) {}x{}", page, x, y, w, h));
+        Ok(())
+    }
+
+    /// Points the one state icon of `page` that now uses icon `using` at new art: position x, y and first icon `first` (the range keeps its length).
+    /// Every icon of the new range must have art, the same in both banks.
+    pub fn set_indicator(&mut self, page: usize, using: usize, x: usize, y: usize, first: usize) -> Res<()> {
+        let hits: Vec<Indicator> = self.indicators(page)?.into_iter().filter(|i| i.first == using).collect();
+        if hits.len() != 1 {
+            return refused(format!("Page {} has {} indicators using icon {}; expected 1", page, hits.len(), using));
+        }
+        let o = hits[0].offset;
+        let f0 = rd16(&self.bytes, o + 6);
+        let l0 = rd16(&self.bytes, o + 8);
+        let single = l0 == 0xFFFF;
+        let last = first + if single { 0 } else { l0 - f0 };
+        for i in first..=last {
+            let a = self.icon(i, 0)?;
+            let b = self.icon(i, 1)?;
+            if !(a.width > 0 && a.height > 0 && a == b) {
+                return refused(format!("Icon {} has no art yet (or differs between banks)", i));
+            }
+        }
+        if x >= 320 || y >= 480 {
+            return refused(format!("Indicator: ({}, {}) is off screen", x, y));
+        }
+        if single {
+            self.write_words(o + 2, &[x, y, first], Kind::Record);
+        } else {
+            self.write_words(o + 2, &[x, y, first, last], Kind::Record);
+        }
+        self.log.push(format!("page {} indicator: icon {} -> {} at ({},{})", page, using, first, x, y));
+        Ok(())
+    }
+
+    /// Moves the one state icon of `page` that uses icon `using` to the front of the page's display records (drawn first). Same record count and length.
+    pub fn move_indicator_to_front(&mut self, page: usize, using: usize) -> Res<()> {
+        let recs = self.display_records(page)?;
+        let hits: Vec<&DisplayRecord> = recs.iter().filter(|r| r.rtype == 3 && r.length == 14 && rd16(&self.bytes, r.offset + 6) == using).collect();
+        if hits.len() != 1 {
+            return refused(format!("Page {} has {} indicators using icon {}; expected 1", page, hits.len(), using));
+        }
+        let (d, _t) = self.page_ranges(page)?;
+        let a = hits[0].rec;
+        let z = hits[0].offset + hits[0].length;
+        let mut region: Vec<u8> = self.bytes[d.clone()].to_vec();
+        let rec: Vec<u8> = region[(a - d.start)..(z - d.start)].to_vec();
+        region.drain((a - d.start)..(z - d.start));
+        let mut out = rec;
+        out.extend_from_slice(&region);
+        self.bytes[d.clone()].copy_from_slice(&out);
+        self.allowed.push(Allowed { range: d.clone(), kind: Kind::Record });
+        if self.display_records(page)?.len() != recs.len() {
+            return refused(format!("Page {}'s records don't add up after reordering. Stopped.", page));
+        }
+        self.log.push(format!("page {}: indicator using {} moved to the front", page, using));
+        Ok(())
+    }
+
+    /// Gives `page` a full-screen background (320 x 480 RGB565), LT-compressed, appended after the project's end (padded to an even length).
+    pub fn set_background(&mut self, page: usize, px: &[u16]) -> Res<(usize, Vec<u8>)> {
+        if page >= PAGE_COUNT {
+            return refused(format!("No page {}", page));
+        }
+        if rd32(&self.stock, 9 * 4) != PAGE_COUNT {
+            return refused("The background table isn't 30 entries. Stopped.".to_string());
+        }
+        if px.len() != 320 * 480 {
+            return refused("A background needs 320x480 pixels".to_string());
+        }
+        let lt = crate::lt::encode(px, 320, 480)?;
+        if crate::lt::decode(&lt)?.pixels != px {
+            return refused("LT round trip failed. Stopped.".to_string());
+        }
+        let mut padded = lt.clone();
+        if padded.len() % 2 == 1 {
+            padded.push(0);
+        }
+        let start = self.append_bytes(&padded, &format!("page {}'s background", page), Kind::IconData)?;
+        let o = self.background_table + page * 12;
+        wr32(&mut self.bytes, o, start);
+        wr16(&mut self.bytes, o + 4, 320);
+        wr16(&mut self.bytes, o + 6, 480);
+        wr32(&mut self.bytes, o + 8, padded.len() | (FORMAT_LT << 24));
+        self.allowed.push(Allowed { range: o..o + 12, kind: Kind::Background });
+        self.log.push(format!("page {} background: 320x480 LT ({} chunks, {} bytes) at 0x{:08X}", page, lt[6], lt.len(), start));
+        Ok((start, lt))
+    }
+
+    /// The Background slot container for a 320 x 480 RGB565 picture: size u32, width u16, height u16, 0, CRC-16/MODBUS u16, pixels.
+    pub fn wallpaper_container(px: &[u16]) -> Res<Vec<u8>> {
+        if px.len() != 320 * 480 {
+            return refused("A wallpaper needs 320x480 pixels".to_string());
+        }
+        let mut pix: Vec<u8> = Vec::with_capacity(px.len() * 2);
+        for v in px.iter() {
+            pix.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut c: Vec<u8> = Vec::with_capacity(pix.len() + 11);
+        c.extend_from_slice(&(pix.len() as u32).to_le_bytes());
+        c.extend_from_slice(&320u16.to_le_bytes());
+        c.extend_from_slice(&480u16.to_le_bytes());
+        c.push(0);
+        c.extend_from_slice(&crc16_modbus(&pix).to_le_bytes());
+        c.extend_from_slice(&pix);
+        Ok(c)
+    }
+
+    /// Writes the Home picture into the Background slot (Home's status bar widgets wipe their patches from it).
+    pub fn set_wallpaper(&mut self, px: &[u16]) -> Res<()> {
+        let c = InterfaceFile::wallpaper_container(px)?;
+        if c.len() != 307_211 || c.len() > WALLPAPER_CAP || WALLPAPER_BASE + c.len() > self.bytes.len() {
+            return refused("The Background slot isn't in this file. Stopped.".to_string());
+        }
+        self.bytes[WALLPAPER_BASE..WALLPAPER_BASE + c.len()].copy_from_slice(&c);
+        self.allowed.push(Allowed { range: WALLPAPER_BASE..WALLPAPER_BASE + c.len(), kind: Kind::Wallpaper });
+        self.log.push(format!("Background slot: Home picture ({} bytes) at 0x{:08X}", c.len(), WALLPAPER_BASE));
+        Ok(())
+    }
+
+    /// Changes one 16-bit word inside the display or touch records of `page`. The word must hold `expect` now (so an edit is applied
+    /// only to the record it was planned for), and the two bytes are recorded as an allowed change of kind `Record`.
+    pub fn set_record_u16(&mut self, page: usize, at: usize, expect: usize, value: usize) -> Res<()> {
+        let (d, t) = self.page_ranges(page)?;
+        let inside = (at >= d.start && at + 2 <= d.end) || (at >= t.start && at + 2 <= t.end);
+        if !inside {
+            return refused(format!("0x{:08X} is not inside the records of page {}. Stopped.", at, page));
+        }
+        if value > 0xFFFF {
+            return refused(format!("{} does not fit in 16 bits. Stopped.", value));
+        }
+        let now = rd16(&self.bytes, at);
+        if now != expect {
+            return refused(format!("Page {} word at 0x{:08X} is {} (0x{:04X}), the plan expected {} (0x{:04X}). Stopped.", page, at, now, now, expect, expect));
+        }
+        wr16(&mut self.bytes, at, value);
+        self.allowed.push(Allowed { range: at..at + 2, kind: Kind::Record });
+        self.log.push(format!("page {} record word at 0x{:08X}: {} -> {}", page, at, expect, value));
+        Ok(())
+    }
+
     // ------------------------------------------------------------------------------------------ backgrounds (read only)
     pub fn background(&self, page: usize) -> Res<Background> {
         if page >= PAGE_COUNT {
@@ -616,7 +867,7 @@ impl InterfaceFile {
 
     /// One line per kind: how many bytes were allowed to change and how many did.
     pub fn summary_lines(&self) -> Vec<String> {
-        let kinds = [Kind::Descriptor, Kind::IconData, Kind::ProjectSize, Kind::Record];
+        let kinds = [Kind::Descriptor, Kind::IconData, Kind::ProjectSize, Kind::Record, Kind::Background, Kind::Wallpaper];
         let changes = self.changes();
         let mut out: Vec<String> = Vec::new();
         for k in kinds.iter() {
@@ -927,8 +1178,61 @@ mod tests {
         let mut f = open();
         f.place_icon(14, 36, 18, &vec![9u16; 36 * 18], FORMAT_ARGB4444).unwrap();
         let s = f.summary_lines();
-        assert_eq!(s.len(), 4);
+        assert_eq!(s.len(), 6);
         assert!(s[0].starts_with("Descriptor"));
-        assert!(s[3].contains("changed 0 bytes"));
+        assert!(s[5].contains("changed 0 bytes"));
     }
+
+    #[test]
+    fn crc16_modbus_of_the_standard_check_string() {
+        assert_eq!(crc16_modbus(b"123456789"), 0x4B37);
+    }
+
+    #[test]
+    fn the_wallpaper_container_has_the_slot_layout() {
+        let px = vec![0x1234u16; 320 * 480];
+        let c = InterfaceFile::wallpaper_container(&px).unwrap();
+        assert_eq!(c.len(), 307_211);
+        assert_eq!(&c[0..4], &(307_200u32).to_le_bytes());
+        assert_eq!((rd16(&c, 4), rd16(&c, 6), c[8]), (320, 480, 0));
+        assert_eq!(rd16(&c, 11), 0x1234);
+        assert!(InterfaceFile::wallpaper_container(&px[1..]).is_err());
+    }
+
+    #[test]
+    fn a_background_is_appended_as_lt_and_the_entry_points_at_it() {
+        let mut f = open();
+        let px: Vec<u16> = (0..320 * 480).map(|i| ((i / 320) as u16) << 5).collect();
+        let (start, lt) = f.set_background(3, &px).unwrap();
+        let b = f.background(3).unwrap();
+        assert_eq!((b.address, b.width, b.height, b.format), (start, 320, 480, FORMAT_LT));
+        assert_eq!(b.size % 2, 0);
+        assert_eq!(&f.background_bytes(3).unwrap()[..lt.len()], &lt[..]);
+        assert_eq!(crate::lt::decode(&lt).unwrap().pixels, px);
+        f.validate().unwrap();
+        assert!(f.set_background(30, &px).is_err());
+    }
+
+    #[test]
+    fn indicators_move_and_reorder_without_changing_the_record_count() {
+        let mut f = open();
+        // give icons 450..456 art so the battery range can move there
+        for i in 450..457usize {
+            f.place_icon(i, 36, 18, &vec![0xF000u16; 36 * 18], FORMAT_ARGB4444).unwrap();
+        }
+        f.set_indicator(1, 14, 270, 12, 450).unwrap();
+        let ind = f.indicators(1).unwrap();
+        let batt = ind.iter().find(|i| i.id == 8).unwrap();
+        assert_eq!((batt.x, batt.y, batt.first, batt.last), (270, 12, 450, 456));
+        assert!(f.set_indicator(1, 14, 0, 0, 450).is_err());
+        assert!(f.set_indicator(1, 450, 0, 0, 100).is_err());
+        let n = f.display_records(1).unwrap().len();
+        f.move_indicator_to_front(1, 450).unwrap();
+        let recs = f.display_records(1).unwrap();
+        assert_eq!(recs.len(), n);
+        assert_eq!(recs[0].rtype, 3);
+        assert_eq!(rd16(f.bytes(), recs[0].offset + 6), 450);
+        f.validate().unwrap();
+    }
+
 }

@@ -1,7 +1,11 @@
 //! sbpatch: builds an OFFLINE image with the status bar in the chosen skin, from the trusted original, and proves what it changed.
 //!
 //! sbpatch --stock <UartTFT-II_Flash.bin> --fonts <dir> --skin <name> --out <report folder> [--image-out <folder>] [--dry-run]
-//! sbpatch --base <a candidate image> --base-sha256 <64 hex> --base-crc32 <8 hex> --fonts <dir> --skin <name> --out <report folder> [--image-out <folder>] [--dry-run]
+//! sbpatch --base <a candidate image> --base-sha256 <64 hex> --base-crc32 <8 hex> --fonts <dir> --skin <name> --out <report folder> [--image-out <folder>] [--dry-run] [--flash2]
+//!
+//! --flash2 (base mode only): after the status bar patch and its gate, l99_fw::homebar gives the Home family pages 1, 2, 3 opaque copies of the 35 sprites
+//! (the Main status bar no longer shows the Background picked in Screen customisations) and hides the two probe records of page 22; its own gate must pass.
+//! The file is then written as OFFLINE_ONLY_MERGED_<SKIN>_FLASH2_NOT_FOR_FLASH.bin.
 //!
 //! BASE MODE (--base): the status bar sprites go on top of a candidate that the project built from the original (the merged build with the Width layouts, the skin on every page and the probe
 //! records), pinned by its SHA-256 and screen CRC32. Every check then compares with THAT image: nothing but the 70 icon descriptors, the new sprite data after the candidate's project end and the
@@ -49,11 +53,17 @@ fn run() -> Result<i32, String> {
     let mut image_out: Option<PathBuf> = None;
     let mut skin_name = "Preset 3".to_string();
     let mut dry_run = false;
+    let mut flash2 = false;
     let mut i = 0;
     while i < argv.len() {
         let key = argv[i].as_str();
         if key == "--dry-run" {
             dry_run = true;
+            i += 1;
+            continue;
+        }
+        if key == "--flash2" {
+            flash2 = true;
             i += 1;
             continue;
         }
@@ -72,6 +82,9 @@ fn run() -> Result<i32, String> {
         i += 2;
     }
     let on_base = base.is_some();
+    if flash2 && !on_base {
+        return Err("--flash2 needs --base (it edits the merged candidate, never the original)".to_string());
+    }
     if on_base == stock.is_some() {
         return Err("give exactly one of --stock <UartTFT-II_Flash.bin> and --base <image> (with --base-sha256 and --base-crc32)".to_string());
     }
@@ -228,6 +241,33 @@ fn run() -> Result<i32, String> {
     sprite_sheet(&sheet, [40.0, 40.0, 48.0]).write_png(&out.join(format!("NEW_SPRITES_{}.png", tag)))?;
     r.line(format!("  pictures written: STATUSBAR_FROM_IMAGE_{}.png and NEW_SPRITES_{}.png", tag, tag));
 
+    // ------------------------------------------------------------------------------------------ Flash 2 edits (after the status bar gate)
+    if flash2 {
+        r.line("");
+        r.line("FLASH2 EDITS: opaque status bar copies for pages 1, 2, 3; probe records of page 22 hidden");
+        match l99_fw::homebar::apply_flash2(&mut file) {
+            Ok(rep2) => {
+                for l in rep2.lines.iter() {
+                    r.line(format!("  {}", l));
+                }
+                r.line(format!("  FLASH2_RECORD_WORDS={} FLASH2_COPIES={} FLASH2_MAX_ROW_DELTA={}", rep2.record_words, rep2.placed.len(), rep2.max_row_delta));
+            }
+            Err(e) => blocked.push(format!("flash2 edits refused: {}", e)),
+        }
+        r.line("");
+        r.line("FLASH2 GATE");
+        let g2 = l99_fw::homebar::gate(&file);
+        for l in g2.lines.iter() {
+            r.line(l.clone());
+        }
+        for l in file.summary_lines() {
+            r.line(l);
+        }
+        if !g2.ok {
+            blocked.push("the flash2 gate has a FAIL line".to_string());
+        }
+    }
+
     // ------------------------------------------------------------------------------------------ the image
     let sha = sha256_hex(file.bytes());
     let crc = crc32_screen(file.bytes());
@@ -251,7 +291,9 @@ fn run() -> Result<i32, String> {
     } else {
         let dir = image_out.ok_or_else(|| "--image-out <folder> is required unless --dry-run".to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
-        let name = if on_base {
+        let name = if on_base && flash2 {
+            format!("OFFLINE_ONLY_MERGED_{}_FLASH2_NOT_FOR_FLASH.bin", tag.to_uppercase())
+        } else if on_base {
             format!("OFFLINE_ONLY_MERGED_{}_STATUSBAR_NOT_FOR_FLASH.bin", tag.to_uppercase())
         } else {
             format!("OFFLINE_ONLY_STATUSBAR_{}_NOT_FOR_FLASH.bin", tag)

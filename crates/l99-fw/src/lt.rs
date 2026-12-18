@@ -1,4 +1,7 @@
-//! The screen's compressed picture container ("LT"), used for the full-page backgrounds. Read only here.
+//! The screen's compressed picture container ("LT"), used for the full-page backgrounds: `decode` and `encode`.
+//! `encode` follows the project's Python builder (`lt_encode` of l99_page22_fw_build.py) step for step, so the two give the same bytes:
+//! a chunk takes pixels until a 257th colour would be needed; its palette is in order of first use, padded with zeros; run length
+//! pairs are used when they are not longer than the raw indices.
 //!
 //! Layout (as decoded by gregbrunk's `LTImage`, MIT licence, and checked by him against the stock images; re-implemented here, not copied):
 //!   "LT", width u16, height u16, chunk count u8, flags u8 (3), total length u32;
@@ -83,6 +86,77 @@ pub fn decode(b: &[u8]) -> Res<Decoded> {
     Ok(Decoded { width: w, height: h, pixels: px })
 }
 
+/// Encodes RGB565 pixels (rows from the top) as an LT picture. Refused when there would be more than 255 chunks.
+pub fn encode(px: &[u16], width: usize, height: usize) -> Res<Vec<u8>> {
+    if width == 0 || height == 0 || width > 0xFFFF || height > 0xFFFF || px.len() != width * height {
+        return Err(refused("pixel count doesn't match the size"));
+    }
+    let n = px.len();
+    let mut chunks: Vec<(u8, Vec<u8>, Vec<u16>)> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let mut map: std::collections::HashMap<u16, u8> = std::collections::HashMap::new();
+        let mut order: Vec<u16> = Vec::new();
+        let mut idx: Vec<u8> = Vec::new();
+        let mut j = i;
+        while j < n {
+            let v = px[j];
+            let k = match map.get(&v) {
+                Some(k) => *k,
+                None => {
+                    if order.len() >= 256 {
+                        break;
+                    }
+                    let k = order.len() as u8;
+                    map.insert(v, k);
+                    order.push(v);
+                    k
+                }
+            };
+            idx.push(k);
+            j += 1;
+        }
+        let mut rle: Vec<u8> = Vec::new();
+        let mut k = 0usize;
+        while k < idx.len() {
+            let mut r = 1usize;
+            while k + r < idx.len() && r < 256 && idx[k + r] == idx[k] {
+                r += 1;
+            }
+            rle.push((r - 1) as u8);
+            rle.push(idx[k]);
+            k += r;
+        }
+        let use_rle = rle.len() <= idx.len();
+        while order.len() < 256 {
+            order.push(0);
+        }
+        if use_rle {
+            chunks.push((1, rle, order));
+        } else {
+            chunks.push((0, idx, order));
+        }
+        i = j;
+    }
+    if chunks.len() >= 256 {
+        return Err(refused(&format!("{} chunks; limit 255", chunks.len())));
+    }
+    let total = 12 + chunks.len() * 516 + chunks.iter().map(|c| c.1.len()).sum::<usize>();
+    let mut out: Vec<u8> = vec![0x4C, 0x54, (width & 0xFF) as u8, (width >> 8) as u8, (height & 0xFF) as u8, (height >> 8) as u8, chunks.len() as u8, 3];
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    for (mode, body, pal) in chunks.iter() {
+        let head = (body.len() as u32) | ((*mode as u32) << 24);
+        out.extend_from_slice(&head.to_le_bytes());
+        for v in pal.iter() {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for (_m, body, _p) in chunks.iter() {
+        out.extend_from_slice(body);
+    }
+    Ok(out)
+}
+
 /// RGB565 to 8-bit channels (the same rounding the screen tools use for previews).
 pub fn rgb565_to_888(v: u16) -> [u8; 3] {
     let r = ((v >> 11) & 31) as u32;
@@ -149,6 +223,25 @@ mod tests {
         zero[2] = 0;
         zero[3] = 0;
         assert!(decode(&zero).is_err());
+    }
+
+    #[test]
+    fn encode_round_trips_and_matches_the_tiny_picture() {
+        let d = decode(&tiny_lt()).unwrap();
+        let e = encode(&d.pixels, 8, 4).unwrap();
+        assert_eq!(e, tiny_lt());
+        // many colours: more than one chunk, raw mode where runs do not pay
+        let px: Vec<u16> = (0..320 * 20).map(|i| ((i * 7919) % 65521) as u16).collect();
+        let e2 = encode(&px, 320, 20).unwrap();
+        assert!(e2[6] > 1);
+        let back = decode(&e2).unwrap();
+        assert_eq!(back.pixels, px);
+        // one colour: one chunk of runs
+        let flat = vec![0x1234u16; 320 * 480];
+        let e3 = encode(&flat, 320, 480).unwrap();
+        assert_eq!(e3[6], 1);
+        assert_eq!(decode(&e3).unwrap().pixels, flat);
+        assert!(encode(&flat, 320, 479).is_err());
     }
 
     #[test]

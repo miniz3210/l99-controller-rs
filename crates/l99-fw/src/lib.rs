@@ -3,16 +3,22 @@
 //! * `hash`: SHA-256 and the screen's CRC32.
 //! * `interface`: opening the trusted original screen image and changing it in a provable way (allowed ranges, validate).
 //! * `statusbar`: the status bar patch (35 icons) and its output gate.
+//! * `homebar`: Flash 2 edits on a pinned base: opaque status bar copies for the Home family pages 1, 2, 3 and the two probe records hidden.
 //! * `lt`: the compressed page background picture (read only).
 //! * `synthetic`: a small test image (not firmware).
+//! * `units`: Page 22 Width geometry (twelfths), the Rust form of l99_units.py.
 //!
 //! There is NO flash code and NO device access in this crate. The flash transport is ported later (docs/RUST_STAGE0_SPEC.md section 3.10).
 
 pub mod hash;
+pub mod homebar;
 pub mod interface;
 pub mod lt;
 pub mod statusbar;
 pub mod synthetic;
+pub mod units;
+pub mod p1b;
+pub mod p1b_gate;
 
 /// Built-in trust list, embedded in the executable. Entries are keyed by the SHA-256 of the original `.bin`.
 pub const TRUST_BUILTIN_JSON: &str = include_str!("trust_builtin.json");
