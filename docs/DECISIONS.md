@@ -58,3 +58,14 @@ The full list with rationale is in `RUST_STAGE0_SPEC.md`.
 - **The Real-Time Data preview draws HUD style CPU and GPU gauges** (30 segments over 270 degrees, in the skin's colours). On the screen the firmware draws the number and the ring; the gauge is a preview.
 - **Before a flash, the image is checked against the stock firmware by reproduction:** stock plus the sprites found in the image must give the image byte for byte.
 - **Skin preview is not saving.** "Render pages with skin" shows the chosen skin on all five pages; "Save global skin" keeps it.
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Decisions of 2026-12-15 (evening)
+
+- **All Rust.** The page builders and the drawing move into Rust. The Python programs stay only as the reference that Rust output is compared with.
+- **How a Rust image is accepted.** The structure (records, tables, icon descriptors, byte ranges) must equal the reference output. Pictures are accepted by a pixel difference report and a visual check, because fonts and anti-aliasing may differ.
+- **Page 21 and Page 22 share the numpad characters.** The keyboard turns 17 screen codes (0x30 to 0x40) into numpad keys and some other codes into media keys (0x20 previous, 0x21 next, 0x22 and 0x24 volume; 0x23 is expected to be mute but was not tested); a code outside its table gives nothing (the reference notes say so, and the silent probes agree). Page 21 already uses every numpad code, and on Bluetooth Windows sees the same device and the same codes for both pages, so a plugin cannot tell them apart. No further search for another code.
+- **Unused cells and probes are hidden, not deleted.** A record keeps its type and length and gets the rectangle 0,0,0,0, so the record count does not change.
+- **The Home family gets its own opaque status bar copies** instead of a change of the shared sprites (see STATUSBAR.md).
+- **The second flash goes through the Rust Firmware tab**, after the Rust pipeline and the real transport exist, with the typed confirmation and the owner's explicit approval. The Firmware tab will build the whole merged image, not only the status bar.
+- **Open question: a restart packet.** The reference project's notes describe a "run the firmware" command after the verify. The logs of the first flashes show none and the wire layer sends none; the report asks for a power cycle. Not decided; revisit only with evidence from a log.

@@ -17,7 +17,7 @@ Unofficial Rust tools for the AULA L99 keyboard and its 320 x 480 touch screen: 
 | Firmware tab | One column, top to bottom. **1 Stock firmware:** open or drop your original `UartTFT-II_Flash.bin`, check its hash, copy it to a stock folder; the time of the check is recorded and the file is not opened again. **2 Custom firmware:** builds an offline image with the status bar of the saved skin (no skin list of its own) and proves that nothing else changed ([docs/FIRMWARE_PATCHER.md](docs/FIRMWARE_PATCHER.md)). **3 Flash:** a SIMULATION: a warning that asks for "Agree" and the word L99, a HUD style progress bar, an estimated time (10 minutes until a real flash has been measured, then the speed of the last one), and the instruction to power cycle |
 | Flash engine | `l99-fw::flash`: Connect, Transfer and Verify with progress, time left, retries (off by default), cancelling and the device's verify answer, tested with a simulated link and clock. No code that talks to the screen |
 | Live tab | Sends the time, CPU and GPU load and the weather to the wired keyboard's clock and the screen's Real-Time Data page. Off by default; wired keyboard only; no built-in location; Open-Meteo (no key) is the default weather source; a place search finds your location |
-| Tests | 374 tests pass with the default features (Windows, Rust 1.100) |
+| Tests | 396 tests pass with the default features (Windows, Rust 1.100) |
 
 Drawing code is checked against values taken from the maintainer's existing renderer (a Python / Pillow program that is not part of this repository). Text uses Inter instead of the reference font, so letter shapes differ.
 

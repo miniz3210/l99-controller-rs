@@ -52,3 +52,34 @@ The Designer's Firmware tab calls the same code as `sbpatch` (`firmware_build` i
 * From then on that image is the reference of every check: `validate()` and the output gate prove that nothing but the 70 icon descriptors, the new sprite data after the base's project end and the project size field differs from the base; records, the page table, the background table, the header and every other icon are identical to the base.
 * The image is written as `OFFLINE_ONLY_MERGED_<SKIN>_STATUSBAR_NOT_FOR_FLASH.bin`. The sprites must be drawn with the skin of the base, because the base's plates are drawn for that skin.
 * The screen CRC32 to expect after a flash is the CRC32 of the new image, not the base's.
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Offline build core and the Flash 2 edits (2026-12-15)
+
+The patcher is no longer only the status bar. `l99-fw` now holds the pieces that a whole offline image needs, written in Rust and checked against images made by the maintainer's earlier Python builders (not part of this repository). Nothing here opens a device.
+
+| Piece | Where | What it does |
+|---|---|---|
+| LT encoder | `lt::encode` | Writes a 320 x 480 background in the screen's LT format with the same bytes as the Python builder: the 7 restyled backgrounds of the reference image decode and encode again to identical bytes |
+| Backgrounds and the Background slot | `InterfaceFile::set_background`, `set_wallpaper`, `wallpaper_container` | Appends an LT background and points the page's table entry at it; writes the Home picture into the Background (wallpaper) slot with its CRC-16/MODBUS container |
+| Record edits | `touch_buttons`, `move_button`, `move_toggle`, `set_indicator`, `move_indicator_to_front`, `set_record_u16` | Change a record word only when it holds the value that was planned; every change is recorded as allowed |
+| Page 22 Width layout | `units`, `p1b::apply_page22_width` | 12-unit geometry (1/4, 1/3, 1/2, 2/3, 3/4, full), rectangles rounded half to even like the reference; every button keeps its code; unused cells are hidden with the rectangle 0,0,0,0 |
+| Home and Page 19 | `p1b::apply_home_tiles`, `p1b::apply_page19_art` | Moves the ten Home tiles (code and target page unchanged); Page 19 gets a background and three sprites while its stock widgets and variables stay |
+| Status bar of the Home family | `homebar` | See STATUSBAR.md |
+| Gates | `p1b::structural_gate`, `p1b_gate::icon_art_gate`, `byte_range_gate`, `golden_b_gate` | Read two images and know nothing of how the second was made |
+
+Rules of the gates:
+
+* Pages outside 1, 2, 3, 18, 19, 21 and 22 keep their display records, background entry and touch records byte for byte.
+* The touch records of Play and Numpad are identical. Home and timer touch records keep type, length, code, icon fields and target page. On Page 22 the button codes and target pages are unchanged (the icon fields may change, because the Width layout assigns them again) and the Home button record is identical.
+* Icon art and descriptors that an unchanged page uses are identical in both language banks. `0xFFFF` means "no icon", not an icon id.
+* Every differing byte lies inside an allowed range: the size field, appended art, the records of the changed pages, descriptors and art of icons that no unchanged page uses, backgrounds of changed pages, the Background slot. For the images of this project the appended art starts at the stock project end, which is read from the stock copy that the image keeps (at 0x05B10000); a base without that copy is gated from its own project end.
+* Limit: record types that are not decoded are compared byte for byte only. The image of a full pipeline needs a gate of its own before any flash.
+
+Tools (read only): `p1check --image --sha256 --layout22 --out` (LT re-encode, Background slot container, Page 22 rectangles of a layout) and `p1b_golden --r4 --golden --report` (acceptance of a candidate against the image it was made from; both images are pinned by SHA-256 inside the tool, so it is an acceptance tool of the maintainer's pipeline, not a general tool).
+
+`sbpatch --flash2` (base mode only): after the status bar patch and its gate, applies `homebar` and its own gate and writes `OFFLINE_ONLY_MERGED_<SKIN>_FLASH2_NOT_FOR_FLASH.bin`.
+
+**Build rule.** Build `sbpatch` with `--features vfont` whenever the result must equal an image that was made that way. Without it the status bar text is drawn by another font engine and the sprites differ (the report line `TEXT_ENGINE` shows which engine was used).
+
+Status: `cargo test --workspace` gives 396 passed, 0 failed (counted when this block was written). Reference acceptance passes for the LT bytes, the Background slot container, the Page 22 rectangles and the gates. `homebar` and `sbpatch --flash2` have run on synthetic images only. Nothing built from this code has been flashed.

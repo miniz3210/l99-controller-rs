@@ -182,3 +182,8 @@ The sections above were written step by step; where they differ from this one, t
 * **Delete custom firmware** (step 2) removes every `OFFLINE_ONLY_..._NOT_FOR_FLASH.bin` in the images folder and what a build left in its staging folder. **Remove stock** (step 1) removes the verified copy `UartTFT-II_Flash-<8 hex digits>.bin` in the stock folder, what an interrupted copy left there, and the two records (`stock.json`, `firmware.json`). Both ask for the word DELETE, refuse while a build or a copy is running, never touch other files (the original that the user opened, the other files of the folders, `flash_state.json`), and write one line without a path to `firmware\delete.log`.
 * Routes: `POST /api/flash/stock/delete` and `POST /api/flash/custom/delete` with `{"confirm": true, "word": "DELETE"}`. The images in `GET /api/flash/state` carry `skin_key`, `skin_name` and `built_at`.
 * Lines of the check details that named the staging folder or the profile folder show the images folder and `%USERPROFILE%`.
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Limit of the Firmware tab (2026-12-15)
+
+Step 2 still builds only the original plus the status bar of the saved skin. An image flashed from it would lose the Page 22 Width layout, the Home layout, the page pictures and anything else of a merged image. The tab will build the merged image when the Rust pipeline (P3) exists; until then do not flash from it.

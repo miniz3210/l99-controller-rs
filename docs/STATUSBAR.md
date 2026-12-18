@@ -85,3 +85,16 @@ An image that was made with this repository's status bar patch on top of a candi
 * **The horizontal line** that crosses the status bar in the preview picture of the Gaming 3D skin is part of that preview only; it is not on the screen.
 
 Not tested: the on and off meaning of the Caps and Num badges separately.
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Why the Home page's bar looks different, and the fix (2026-12-15)
+
+The cause that was open in the block above is found.
+
+* A read-only listing of the records shows that the status bar records are identical on the Home, timer, Play, Numpad and OpenDeck pages (the same 35 sprites at the same places). The hypotheses "the Home page's records use other icons" and "a second record" are excluded.
+* The top 80 rows of the Home picture, of the picture in the Background slot and of the Home page background are identical, so the pictures are not the cause.
+* The maintainer changed the Background in the screen's own Screen customisations and the Home bar changed colour with it; the timer page is filled as well. So the widgets of the Home family repaint the patch behind each sprite from the Background slot, and the shared sprites have transparent pixels, so that Background shows through. This mechanism is inferred; no firmware code was read. The reference project's notes say the same for its Home page.
+
+**The fix** (implemented in `l99-fw::homebar`, unit tested; not yet run on a real image or a device): pages 1, 2 and 3 get their own copies of the 35 sprites in empty icon slots, opaque RGB565, composited over the page's own full-screen picture, and only the status bar records of these pages are re-pointed. The other pages keep the shared transparent sprites. The build refuses when a target slot is used, when the picture under the digits is not uniform along a row (the digits share one copy), or when a record is not as planned. Expected effect: Home looks like the other pages. Risk (inferred): the battery percent patch may be wider than its digits, so a small cell could still show the Background colour. To be confirmed after a flash.
+
+The two probe touch records of Page 22 (codes 0x41 and 0x2F, in the status bar strip) produced no output on the device and are hidden with the rectangle 0,0,0,0.

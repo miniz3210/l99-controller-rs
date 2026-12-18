@@ -380,3 +380,18 @@ Open items: the wire layer and a first supervised flash (the owner's explicit ap
 ## Hardware observation, 2026-12-15
 
 The first image with the status bar sprites was flashed and accepted by the screen (its verify answer matched the offline CRC32 of the image). The outputs of the touch pages did not change: the Numpad page and the OpenDeck page typed what they typed before. The status bar sprites appear on the Music, Numpad and OpenDeck pages; the Home page shows a different style, cause open (see [STATUSBAR.md](STATUSBAR.md)). The flash engine of this repository has still never sent a packet to a device: the flash was made with the maintainer's own installer. Open items: the cause of the Home page's status bar style; a transport for the engine and a supervised first flash with it; what the page with the live CPU and GPU data should look like (the firmware draws its numbers and rings).
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Stage plan after the all-Rust decision (2026-12-15)
+
+| Package | Content | State |
+|---|---|---|
+| P1a | LT encoder, background and Background-slot writers, record edits, units | Done; checked against a reference image |
+| P1b | Page 22 Width, Home tiles and Page 19 writers; structural, icon art and byte range gates | Done; acceptance against the reference image passes |
+| homebar | Opaque status bar copies for pages 1, 2, 3; hidden probes | Written; unit tests only |
+| P2 | Gaming 3D page drawing in `l99-render`: pages 1, 2, 3, 18, 19, 21, 22, the 3D icons, the header and glass | Next. Acceptance: a pixel difference report per page against the reference drawing, side by side pictures, the maintainer's visual check |
+| P3 | One Rust pipeline (`l99build`): layout JSON and skin to the final image with every gate; the Designer's Firmware tab calls it (today it builds stock plus status bar only) | Not started |
+| P4 | A `WireTransport` for the real port behind a `device` Cargo feature: Windows device identity check, port discovery, preflight list, known image list | Not started |
+| P5 | Style engine: skin schema v2 and an AI prompt with a validating import (see SKINS.md) | Not started |
+
+Rules: the second flash only after P3 and P4, with the maintainer's explicit authorisation and the typed confirmation; every sbpatch build that must match a flashed image uses `--features vfont`; the test count is `cargo test --workspace`, currently 396 passed, 0 failed.

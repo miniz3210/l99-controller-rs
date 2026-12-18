@@ -128,3 +128,11 @@ settings (config.toml) + clock + CPU/GPU load + weather (only with a chosen loca
 ## Not covered by this repository
 
 The wire layer of a flash and a real flash, keyboard lighting effects, the audio spectrum feed, image upload and library, the 2.4G dongle and Bluetooth, and the 3D art of the Gaming 3D skin. See the plan in [RUST_STAGE0_SPEC.md](RUST_STAGE0_SPEC.md).
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Additions of 2026-12-15 (l99-fw and l99-plugin)
+
+* `l99-fw`: `lt` (now with `encode`), `interface` (the writers listed in FIRMWARE_PATCHER.md), `units`, `homebar`, `p1b`, `p1b_gate`.
+* `l99-plugin` binaries: `p1check` and `p1b_golden` (read-only acceptance tools); `sbpatch` gets `--flash2`.
+* Every change of image bytes goes through `InterfaceFile`, which records the allowed range of each edit; the gates read two images and know nothing about how the second one was made.
+* Direction: no Python at run time. Today the page building (Page 22 Width, Home layout, page art) and the Gaming 3D drawing are still done by the maintainer's Python programs outside this repository; the plan to move them is in RUST_STAGE0_SPEC.md.

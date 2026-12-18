@@ -59,3 +59,12 @@ and against the panel; otherwise a red skin could hide the low battery warning. 
 ## In the Designer (2026-12-14)
 
 The Designer's Skin tab lists the five built-in skins and the files of the skins folder (the list is read again at most every 30 seconds, so a new file appears without restarting OpenDeck), and shows the reasons for every file that was refused. The Firmware tab and the previews use the same list. Glass is a global setting that is independent of the skin (ON by default).
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Planned: skin schema v2 and an AI prompt (not implemented)
+
+A skin should be able to change the style, not only the colours. Planned fields of `l99-skin-pack-v2` (version 1 files stay valid): `colors` (adds `bg2` and `pressed`), `tile` (`shape` square, rounded, chamfer or pill; `corner` 0 to 16; `border` 0 to 4; `fill` flat, gradient or glass; `shadow` none, soft, hard or glow; `gap` 2 to 8), `background` (`style` solid, vertical-gradient, grid, dots or scanlines; `pattern_opacity` 0 to 40), `type` (font, weight, case), `icons` (line, solid or duotone), `header` (bar-left, underline, plate or none) and `bar` (soft, neon or chamfer).
+
+The Designer will offer a fixed AI prompt that contains the schema and the readability rules, and an Import that validates the JSON (fields, types, values, contrast) and saves it only when it passes, with every reason listed when it does not. An import never builds or flashes.
+
+What no style can change: the action of a touch (its code), what the firmware draws itself (the clock, numbers, the timer countdown, the Play visualiser box), the 4 bits per colour channel of the sprites, and the number of empty icon slots.

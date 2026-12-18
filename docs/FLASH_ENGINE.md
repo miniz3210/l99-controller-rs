@@ -46,3 +46,11 @@ The conversation with the screen, as bytes, and a `FlashLink` that speaks it. It
 * **A `7E 31` is believed only if** at least one progress reply came before it, no position went backwards, the CRC32 in it equals the CRC32 of the image that was sent (a different CRC is a mismatch), and the last position is less than 1 MiB short of the end of the image.
 
 Next: a `WireTransport` for the real port (with the device identity check and the same warning and confirmation as the installer's), and then, with the owner's explicit approval, the first supervised flash.
+
+<!-- DOC-SYNC: 20261215-FULL-R5 -->
+## Status, 2026-12-15 (evening)
+
+* The first flash was made with the maintainer's old installer. The second is planned through this engine, after the Rust pipeline (P3) and the real transport (P4).
+* There is still no `WireTransport` for a real port, and the Firmware tab still simulates the flash.
+* The screen's Windows identity in flash mode (`USB\VID_EEEF&PID_268A` in the project's notes) must be captured with the cable connected; it has not been.
+* Open question: a restart packet after the verify (see DECISIONS.md).
