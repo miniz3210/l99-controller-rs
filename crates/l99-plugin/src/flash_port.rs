@@ -383,6 +383,36 @@ mod serial {
     }
 }
 
+/// The bootloader's "run the firmware" request, `4F 08008000` with the screen CRC32 of bytes 0..11 at byte 12, padded to 64 bytes.
+/// Layout from the reference project (ISPProtocol.swift, MIT) and the Windows capture of a restore, where the installer sent it last.
+/// It has no reply. The reference project found that a bare 4F on a fresh connection is ignored and that it works after a hello on the
+/// same connection, so flash_run sends it only after identifying the screen. It writes nothing to the flash.
+pub fn restart_request() -> [u8; 64] {
+    let mut b = [0u8; 64];
+    b[0] = 0x4F;
+    b[1..5].copy_from_slice(&0x0800_8000u32.to_le_bytes());
+    let c = l99_fw::hash::crc32_screen(&b[..12]);
+    b[12..16].copy_from_slice(&c.to_le_bytes());
+    b
+}
+
+/// Wait until the flash-mode instance has gone and another instance of the screen is present (normal mode). Reads the registry only.
+pub fn wait_for_normal_mode(timeout: Duration) -> Result<String, String> {
+    let t0 = Instant::now();
+    loop {
+        let ports = discover()?;
+        let flash = ports.iter().any(|p| p.present && p.instance.eq_ignore_ascii_case(FLASH_INSTANCE));
+        let normal: Vec<&ScreenPort> = ports.iter().filter(|p| p.present && !p.instance.eq_ignore_ascii_case(FLASH_INSTANCE)).collect();
+        if !flash && normal.len() == 1 {
+            return Ok(format!("{} ({})", normal[0].port, normal[0].instance));
+        }
+        if t0.elapsed() >= timeout {
+            return Err(format!("after {} s: flash-mode instance present={}, normal instances present={}", timeout.as_secs(), flash, normal.len()));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// Wait until the flash-mode port appears (or the time is up). Reads the registry every half second; opens nothing.
 pub fn wait_for_flash_port(timeout: Duration) -> Result<String, String> {
     let t0 = Instant::now();
@@ -406,6 +436,13 @@ mod tests {
 
     fn sp(i: &str, p: &str, present: bool) -> ScreenPort {
         ScreenPort { instance: i.to_string(), port: p.to_string(), present }
+    }
+
+    #[test]
+    fn the_restart_request_has_the_captured_layout() {
+        let r = restart_request();
+        assert_eq!(&r[..16], &[0x4F, 0x00, 0x80, 0x00, 0x08, 0, 0, 0, 0, 0, 0, 0, 0x35, 0x3A, 0x17, 0x77]);
+        assert!(r[16..].iter().all(|v| *v == 0));
     }
 
     #[test]

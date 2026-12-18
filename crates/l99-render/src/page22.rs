@@ -337,6 +337,62 @@ pub fn render_page22(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &Ren
     (cv, rep)
 }
 
+/// One drawn tile of a Page 22 picture: the brick, the rectangle the tile was drawn at, and the tile itself.
+pub struct DrawnTile {
+    pub brick: Brick,
+    pub rect: l99_core::layout::Rect,
+    pub tile: Layer,
+}
+
+/// The Page 22 picture and every drawn tile, for the firmware image (the up and pressed art of each button come from these).
+/// The same drawing as `render_page22`; a tile that is too small is an error here, because the firmware needs its art.
+/// The top 26 rows of the firmware picture: the page plate only, like the plate of the other pages (`Painter::plate`). `status_bar` also
+/// draws an accent line across the bar and a short secondary line at the top; the screen's own status bar sprites are drawn over this
+/// picture, so on the device those lines run through the icons (seen on Page 22 on 2026-12-18). The Designer preview keeps `status_bar`.
+fn status_plate(cv: &mut Canvas, sk: &SkinParams) {
+    let w = SCREEN_W as i32;
+    match sk.mode {
+        SkinMode::Gaming3D => {
+            for y in 0..26usize {
+                let v = ((y as f64 + 0.5) * 256.0 / 26.0 - 0.5 + 0.5).floor().max(0.0).min(255.0);
+                let mut c = [0.0f32; 3];
+                for k in 0..3 {
+                    let a = sk.panel[k] as f64;
+                    let b = sk.bg[k] as f64;
+                    c[k] = (a + (b - a) * v / 255.0).floor() as f32;
+                }
+                cv.fill_rect_incl(0, y as i32, w, y as i32, c);
+            }
+        }
+        SkinMode::Flat => cv.fill_rect_incl(0, 0, w, 25, sk.panel),
+        SkinMode::Neon => cv.fill_rect_incl(0, 0, w, 25, sk.bg),
+    }
+}
+
+pub fn render_page22_tiles(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &RenderOptions) -> Result<(Canvas, Vec<DrawnTile>), String> {
+    let mut rep = RenderReport::default();
+    let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+    status_plate(&mut cv, sk);
+    if opts.status_values {
+        crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
+    }
+    header(&mut cv, fonts, sk, &spec.header_top, &spec.header_title, &spec.header_code);
+    let rows = if spec.rows == 0 { 4 } else { spec.rows };
+    let mut glass_cache: HashMap<(usize, usize), Layer> = HashMap::new();
+    let mut out: Vec<DrawnTile> = Vec::new();
+    for b in spec.bricks.iter() {
+        let r = unit_rect(b.x, b.y, b.w, b.h, rows);
+        if r.width() < 12 || r.height() < 12 {
+            return Err(format!("Btn {}: tile {}x{} is too small for the firmware", b.btn, r.width(), r.height()));
+        }
+        let tile = draw_brick(fonts, sk, b, r.width() as usize, r.height() as usize, opts, &mut glass_cache, &mut rep);
+        cv.over_layer(r.x1, r.y1, &tile);
+        if !rep.warnings.is_empty() { return Err(rep.warnings.join("; ")); }
+        out.push(DrawnTile { brick: b.clone(), rect: r, tile });
+    }
+    Ok((cv, out))
+}
+
 /// The built-in sample: a 4 x 4 page with the default icons, labels "Open URL" and "Edge" on the first two tiles.
 pub fn sample_page22_4x4() -> PageSpec {
     let mut spec = PageSpec::new(4);
@@ -366,6 +422,27 @@ pub fn sample_page22_4x4() -> PageSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_firmware_plate_has_no_accent_or_secondary_line() {
+        let sk = l99_core::skin::by_name("Gaming 3D").unwrap();
+        let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+        status_plate(&mut cv, &sk);
+        for y in 0..26usize {
+            for x in [0usize, 50, 160, 300, 319].iter() {
+                let c = cv.get_u8(*x, y);
+                assert_ne!(c, [sk.accent[0] as u8, sk.accent[1] as u8, sk.accent[2] as u8], "accent colour at ({}, {})", x, y);
+                assert_ne!(c, [sk.secondary[0] as u8, sk.secondary[1] as u8, sk.secondary[2] as u8], "secondary colour at ({}, {})", x, y);
+            }
+        }
+        // the same gradient as the plate of the other pages: first row near the panel colour, last row near the page colour
+        let top = cv.get_u8(160, 0);
+        let bottom = cv.get_u8(160, 25);
+        assert!(top[2] >= bottom[2]);
+        let mut with_lines = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+        status_bar(&mut with_lines, &sk);
+        assert_ne!(with_lines.get_u8(50, 25), cv.get_u8(50, 25), "the preview bar keeps its accent line");
+    }
 
     #[test]
     fn icon_box_and_label_anchor_equal_the_current_grid_profile() {

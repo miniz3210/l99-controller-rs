@@ -256,6 +256,9 @@ fn designer_default_repo() -> String {
     l99live_dir().join("project").to_string_lossy().to_string()
 }
 static DESIGNER_ACTIVE_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+#[path = "f10_trial/mod.rs"]
+mod f10_trial;
+
 const DESIGNER_HTML: &str = r###"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AULA L99 Designer</title>
@@ -511,7 +514,8 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
  <div class="fwcard" id="fwC3">
   <h3><span class="fwnum">3</span>Flash</h3>
   <p class="fwtext">Put the screen in update mode first: press Fn + X + 0 + 6 on the keyboard. The screen goes black.</p>
-  <div class="row"><button type="button" class="btn primary" id="fwFlash" disabled>Flash custom firmware (simulation)</button></div>
+  <div class="row"><button type="button" class="btn primary" id="fwFlash" disabled>Flash custom firmware</button></div>
+  <label id="fwScenarioLabel" class="hidden">Simulation case <select id="fwScenario"><option value="ok">Trusted / verify match</option><option value="unknown">Unknown profile</option><option value="mismatch">Verify mismatch</option><option value="restart">Verified / 4F failed</option></select></label>
   <p class="fwwhy" id="fwWhy3"></p>
   <p class="sub" id="fwLast" aria-live="polite"></p>
   <div class="hudwrap hidden" id="fwHud">
@@ -526,16 +530,16 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
 </div>
 <div class="fwm hidden" id="fwModal" role="dialog" aria-modal="true" aria-labelledby="fwModalTitle">
  <div class="box">
-  <h2 id="fwModalTitle">Flash custom firmware <span class="simtag">SIMULATION</span></h2>
+  <h2 id="fwModalTitle">Confirm flash</h2>
   <p class="sub" id="fwModalNote">Nothing is sent to the device in this version. The text below is what a real flash will show.</p>
   <ul id="fwModalList"></ul>
   <div class="agree">
    <label class="chk"><input type="checkbox" id="fwAgree"> Agree</label>
-   <label class="f" for="fwWord">Type L99 to confirm</label>
+   <label class="f" id="fwWordLabel" for="fwWord">Type L99 to confirm</label>
    <input type="text" id="fwWord" autocomplete="off" spellcheck="false" style="max-width:160px">
-   <label class="chk" style="margin-top:12px"><input type="checkbox" id="fwFail"> Simulate a failure at 60 %</label>
+   <label class="chk" id="fwFailRow" style="margin-top:12px"><input type="checkbox" id="fwFail"> Simulate a failure at 60 %</label>
   </div>
-  <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn" id="fwCancel">Cancel</button><button type="button" class="btn primary" id="fwStart" disabled>Start simulation</button></div>
+  <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn" id="fwCancel">Cancel</button><button type="button" class="btn primary" id="fwStart" disabled>Start flash</button></div>
  </div>
 </div>
 <div class="fwm hidden" id="fwDelModal" role="dialog" aria-modal="true" aria-labelledby="fwDelTitle">
@@ -1069,19 +1073,24 @@ function fwCopyText(txt,what){
  function done(){fwMsg((what||'Text')+' copied.','ok');}
  function fallback(){var ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);if(ok)done();else fwMsg('Copy failed: select the text and press Ctrl+C.','warn');}
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(fallback);}else fallback();}
+const F10_TOKEN='__L99_F10_TOKEN__';
+const F10=/^[a-f0-9]{64}$/i.test(F10_TOKEN);
+let f10State=null, f10Phrase='', f10Timer=null;
+function f10Call(op,extra){return apiD('POST','/api/f10/'+op,JSON.stringify(Object.assign({token:F10_TOKEN},extra||{}))).then(j=>{if(j.error)throw new Error(j.error);return j;});}
 function fwButtons(){
  var ok=fwStockOk(),has=!!(FW.st&&(FW.st.images||[]).length);
  q('fwBuild').disabled=!ok||FW.busy;q('fwDry').disabled=!ok||FW.busy;
- q('fwFlash').disabled=!(ok&&FW.sel)||FW.busy||!!FW.sim;
+ q('fwFlash').disabled=!(ok&&FW.sel)||FW.busy||!!FW.sim||(F10&&(!f10State||f10State.busy||f10State.attempted));
+ if(F10){q('fwBuild').disabled=q('fwDry').disabled=!ok||FW.busy||!!(f10State&&f10State.busy);for(const id of ['fwOther','fwRemoveStock','fwDelCustom','fwCopy','fwGoSkin'])q(id).disabled=true;}
  q('fwCheck').disabled=!FW.file||FW.busy;
- q('fwCopy').disabled=!(FW.file&&FW.hashOk!==false)||FW.busy;
+ q('fwCopy').disabled=F10||!(FW.file&&FW.hashOk!==false)||FW.busy;
  q('fwRecheck').classList.toggle('hidden',!ok);q('fwOther').classList.toggle('hidden',!ok||FW.showPick);
  q('fwPick').classList.toggle('hidden',ok&&!FW.showPick);
  q('fwWhy2').textContent=ok?'':'Complete step 1 first.';
  q('fwWhy3').textContent=!ok?'Complete step 1 first.':(!FW.sel?'Build an image in step 2 first.':'');
  q('fwC1').classList.toggle('done',ok);q('fwC2').classList.toggle('done',ok&&!!FW.sel);q('fwC2').classList.toggle('wait',!ok);q('fwC3').classList.toggle('wait',!(ok&&FW.sel));
- q('fwRemoveStock').classList.toggle('hidden',!(FW.st&&FW.st.stock&&FW.st.stock.present));q('fwRemoveStock').disabled=!!(FW.busy||FW.sim);
- q('fwDelCustom').classList.toggle('hidden',!has);q('fwDelCustom').disabled=!!(FW.busy||FW.sim);
+ q('fwRemoveStock').classList.toggle('hidden',!(FW.st&&FW.st.stock&&FW.st.stock.present));q('fwRemoveStock').disabled=F10||!!(FW.busy||FW.sim);
+ q('fwDelCustom').classList.toggle('hidden',!has);q('fwDelCustom').disabled=F10||!!(FW.busy||FW.sim);
  var o1=q('fwOk1');o1.classList.toggle('hidden',!ok);o1.textContent=ok?'\u2714 Verified':'';
  var o2=q('fwOk2');o2.classList.toggle('hidden',!(ok&&FW.sel));o2.textContent=(ok&&FW.sel)?'\u2714 Image ready':'';}
 function fwKv(parent,k,v,plain,copyLabel){
@@ -1101,7 +1110,7 @@ function fwShow(st){
   else q('fwStock').textContent='No stock firmware yet. Open your original UartTFT-II_Flash.bin, check its hash, then copy it to '+s.dir_display+'.';}
  q('fwSkinLine').textContent='Status bar skin: '+fwSkinName()+' (the saved skin of the Skin tab; the same skin as all pages). To use another skin, change it in the Skin tab and press Save global skin.';
  var ul=q('fwImages');ul.textContent='';
- var imgs=st.images||[];
+ var imgs=F10?(f10State?[{name:f10State.image_name,size:127599044,skin_name:'Gaming 3D'}]:[]):(st.images||[]);
  FW.sel=imgs.length?imgs[0].name:'';
  if(imgs.length){
   var im=imgs[0],differs=!!(im.skin_key&&im.skin_key!==fwSkinKey());
@@ -1113,9 +1122,25 @@ function fwShow(st){
   if(imgs.length>1)ul.appendChild(el('li',{text:(imgs.length-1)+' older image(s) are also in the folder. Build offline image or Delete custom firmware removes them.'}));
  }else ul.appendChild(el('li',{text:'No custom firmware yet.'}));
  q('fwFolder').textContent='Images folder: '+st.out_dir_display;
- q('fwLast').textContent=fwLastText(st);
+ if(F10){
+  const walker=document.createTreeWalker(q('pFirmware'),NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()){
+   const node=walker.currentNode;
+   node.nodeValue=node.nodeValue.replace(/(Stock verified on [^\r\n]+?) \(Chinese 1\.0\.1\.4\)(?=\.|\s|$)/g,'$1');
+  }
+ }
+ q('fwLast').textContent=F10?'This session shows its result below.':fwLastText(st);
+ if(F10){
+  q('fwSimTag').textContent=f10State&&f10State.hardware?'HARDWARE ENABLED':'SIMULATION ONLY';
+  q('fwSimTag').style.setProperty('display',f10State&&f10State.hardware?'':'none','important');
+  q('fwMode').textContent=f10State&&f10State.hardware?'Close AULA DeviceDriver and stop Live sending. Use USB cable mode. A fresh profile check and explicit confirmation are required.':'No COM port is opened in this session.';
+  q('fwFlash').textContent='Flash custom firmware';
+  q('fwSkinLine').textContent='Pinned Gaming 3D / B0 recipe. Build outputs are kept separately; only the approved SHA-256 can be written.';
+  q('fwFolder').textContent=f10State?'Approved image: '+f10State.image_path:'';
+  if(f10State)ul.appendChild(el('li',{text:'SHA-256: '+f10State.image_sha256+' | CRC32: '+f10State.crc}));
+ }
  fwButtons();}
-function fwLoad(){apiD('GET','/api/flash/state').then(fwShow).catch(function(e){fwMsg('Could not read the firmware state: '+e.message,'err');});}
+function fwLoad(){(F10?f10Call('status').then(j=>{f10State=j;return apiD('GET','/api/flash/state');}):apiD('GET','/api/flash/state')).then(fwShow).catch(function(e){fwMsg('Could not read the firmware state: '+e.message,'err');});}
 function fwPicked(f){
  FW.file=f||null;FW.hashOk=null;
  q('fwPicked').textContent=f?('Selected: '+f.name+' ('+fwBytes(f.size)+'). Press Check hash.'):'';
@@ -1149,10 +1174,16 @@ q('fwCopy').addEventListener('click',function(){
   return next().catch(function(e){return apiD('POST','/api/flash/stock/abort',JSON.stringify({id:id})).catch(function(){}).then(function(){throw e;});});
  }).then(function(st){FW.busy=false;FW.file=null;FW.hashOk=null;FW.showPick=false;q('fwFile').value='';q('fwPicked').textContent='';fwShow(st);fwMsg('Stock saved and verified. You do not need to open the file again.','ok');})
  .catch(function(e){FW.busy=false;fwButtons();fwMsg('Not copied: '+e.message,'err');});});
-q('fwRecheck').addEventListener('click',function(){FW.busy=true;fwButtons();fwMsg('Checking the stock file on the PC...');
+q('fwRecheck').addEventListener('click',function(){if(F10){fwLoad();return;}FW.busy=true;fwButtons();fwMsg('Checking the stock file on the PC...');
  apiD('POST','/api/flash/stock/recheck','{}').then(function(st){FW.busy=false;fwShow(st);fwMsg(fwStockOk()?'Stock is still the trusted original.':'The stock file no longer passes the check.',fwStockOk()?'ok':'err');})
  .catch(function(e){FW.busy=false;fwButtons();fwMsg('Check failed: '+e.message,'err');});});
 function fwBuildRun(dry){
+ if(F10){
+  FW.busy=true;fwButtons();fwMsg(dry?'Checking approved image without opening COM...':'Running the offline Rust builder...');
+  f10Call(dry?'check':'build').then(j=>{
+   fwMsg(j.message,'ok');q('fwOut').textContent=(j.lines||[]).join('\n');q('fwDetails').classList.remove('hidden');
+  }).catch(e=>fwMsg(e.message,'err')).finally(()=>{FW.busy=false;fwButtons();});return;
+ }
  var skin=fwSkinName();
  FW.busy=true;fwButtons();q('fwOut').textContent='';q('fwDetails').classList.add('hidden');fwMsg((dry?'Checking (no file is written)':'Building the offline image')+' with the skin "'+skin+'"...');
  apiD('POST','/api/firmware/build',JSON.stringify({skin:skin,dry_run:dry})).then(function(j){FW.busy=false;
@@ -1248,14 +1279,46 @@ function fwSimStart(failAt){
  q('fwHud').classList.remove('hidden');fwButtons();fwSimDraw(0,false);
  FW.timer=setInterval(fwSimTick,100);}
 function fwModalClose(){q('fwModal').classList.add('hidden');}
-function fwModalCheck(){q('fwStart').disabled=!(q('fwAgree').checked&&q('fwWord').value.trim().toUpperCase()==='L99');}
+function f10Draw(j){
+ f10State=j;fwButtons();const x=j.status||{};
+ if(!x.phase)return;
+ q('fwHud').classList.remove('hidden');
+ const bad=['Failed','Blocked','Worker failed','Cancelled'].includes(x.phase), done=x.verified===true;
+ const t=x.percent??(x.total?100*x.sent/x.total:0), v=x.verify_percent??(done?100:0);
+ hudSet('fwBarMain',t,bad?'bad':done?'good':'ok','m');hudSet('fwBarVerify',v,bad?'bad':done?'good':'ok','v');
+ hudSteps(done?4:x.phase==='Transfer'?1:['Verify','Exit bootloader'].includes(x.phase)?2:0,bad);
+ q('fwPct').textContent=Math.floor(t)+'%';q('fwSent').textContent=x.total?fwBytes(x.sent)+' of '+fwBytes(x.total):'';q('fwEta').textContent='';
+ q('fwHudMsg').textContent=(j.hardware?'':'Simulation: ')+x.phase+' | '+(x.message||x.error||'')+(x.flash_error&&x.flash_error!=='None'?' | '+x.flash_error:'')+(x.restart?' | 4F: '+x.restart:'')+(x.normal_port?' | '+x.normal_port:'');
+ q('fwPower').classList.toggle('hidden',!(done&&j.hardware));
+ if(x.phase==='Awaiting confirmation'&&x.phrase!==f10Phrase){
+  f10Phrase=x.phrase;
+  q('fwModalTitle').textContent=j.hardware?'Confirm flash':'Confirm flash';
+  q('fwModalNote').textContent=j.hardware?'Keep USB connected. Confirmation expires after 120 seconds.':'No device access. Confirmation expires after 120 seconds.';
+  const L=q('fwModalList');L.textContent='';
+  for(const text of ['Image SHA-256: '+j.image_sha256,'Screen CRC32: '+j.crc,'Designer EXE SHA-256: '+j.exe_sha256,'Port: '+x.port+' / Screen Target 0x32','Handshake bytes 9-12: '+x.info,'Full identity: '+x.identity+' / '+x.trust,'Type exactly: '+x.phrase])L.appendChild(el('li',{text:text}));
+  q('fwAgree').checked=false;q('fwWord').value='';fwModalCheck();q('fwModal').classList.remove('hidden');q('fwAgree').focus();
+ }else if(x.phase!=='Awaiting confirmation'&&f10Phrase){f10Phrase='';fwModalClose();}
+}
+function f10Poll(){
+ clearTimeout(f10Timer);
+ return f10Call('status').then(j=>{f10Draw(j);if(j.busy)f10Timer=setTimeout(f10Poll,500);}).catch(e=>{fwMsg('Status unavailable: '+e.message+'; if writing, keep the host and USB connected.','err');});
+}
+function fwModalCheck(){q('fwStart').disabled=!(q('fwAgree').checked&&(F10?(!!f10Phrase&&q('fwWord').value===f10Phrase):q('fwWord').value.trim().toUpperCase()==='L99'));}
 q('fwAgree').addEventListener('change',fwModalCheck);
 q('fwWord').addEventListener('input',fwModalCheck);
-q('fwCancel').addEventListener('click',fwModalClose);
-q('fwModal').addEventListener('keydown',function(e){if(e.key==='Escape')fwModalClose();});
-q('fwStart').addEventListener('click',function(){var fail=q('fwFail').checked;fwModalClose();fwSimStart(fail?0.6:0);});
+q('fwCancel').addEventListener('click',function(){fwModalClose();if(F10)f10Call('cancel').then(f10Poll).catch(e=>fwMsg(e.message,'err'));});
+q('fwModal').addEventListener('keydown',function(e){if(e.key==='Escape')q('fwCancel').click();});
+q('fwStart').addEventListener('click',function(){
+ if(F10){q('fwStart').disabled=true;f10Call('start',{word:q('fwWord').value,agree:q('fwAgree').checked}).then(()=>{fwModalClose();return f10Poll();}).catch(e=>{fwMsg(e.message,'err');fwModalCheck();});return;}
+ var fail=q('fwFail').checked;fwModalClose();fwSimStart(fail?0.6:0);
+});
 q('fwFlash').addEventListener('click',function(){
- if(!FW.sel)return;FW.busy=true;fwButtons();fwMsg('Checking the image against your stock firmware...');
+ if(!FW.sel)return;
+ if(F10){
+  f10Phrase='';FW.busy=true;fwButtons();
+  f10Call('preflight',{scenario:q('fwScenario').value}).then(f10Poll).catch(e=>fwMsg(e.message,'err')).finally(()=>{FW.busy=false;fwButtons();});return;
+ }
+ FW.busy=true;fwButtons();fwMsg('Checking the image against your stock firmware...');
  apiD('POST','/api/flash/prepare',JSON.stringify({image:FW.sel})).then(function(p){
   FW.busy=false;fwButtons();FW.prep=p;
   if(!p.gate||!p.gate.ok){fwMsg('This image did not pass the check against your stock firmware: '+((p.gate&&p.gate.lines)||[]).join(' '),'err');return;}
@@ -1302,6 +1365,12 @@ if(window.MutationObserver&&q('pLayout')){new MutationObserver(function(){ggLock
 ggLock();
 q('tabSkin').addEventListener('click',function(){ggLoad();});
 ggLoad();
+if(F10){
+ q('fwStart').textContent='Start flash';
+ q('fwFailRow').style.setProperty('display','none','important');
+ q('fwWord').style.maxWidth='100%';q('fwWord').style.width='100%';
+ f10Call('status').then(function(j){q('fwScenarioLabel').classList.toggle('hidden',!!j.hardware);q('tabFirmware').click();return f10Poll();}).catch(function(e){fwMsg(e.message,'err');});
+}
 })();
 </script></body></html>
 "###;
@@ -1913,11 +1982,13 @@ fn designer_route(
     }
     let ctype = content_type.map(|c| c.trim().to_ascii_lowercase()).unwrap_or_default();
     let is_json = ctype.starts_with("application/json");
+    if path.starts_with("/api/f10/") { return f10_trial::route(method,path,is_json,body,&ctx.dir,&ctx.fonts); }
+    if f10_trial::active() && method != "GET" { return designer_error("403 Forbidden", "TRIAL_READ_ONLY"); }
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => DesignerResponse {
             status: "200 OK",
             content_type: "text/html; charset=utf-8",
-            body: DESIGNER_HTML.as_bytes().to_vec(),
+            body: f10_trial::html(DESIGNER_HTML),
         },
         ("GET", "/api/state") | ("GET", "/api/grid") => designer_json("200 OK", &designer_state(ctx)),
         ("POST", "/api/grid") => {
@@ -2140,7 +2211,7 @@ fn designer_find(buf: &[u8], pat: &[u8]) -> Option<usize> {
 
 fn designer_send(stream: &mut std::net::TcpStream, resp: &DesignerResponse) {
     let head = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
         resp.status, resp.content_type, resp.body.len()
     );
     let _ = stream.write_all(head.as_bytes());
@@ -2172,15 +2243,21 @@ fn designer_handle_stream(mut stream: std::net::TcpStream, port: u16) {
     let mut host: Option<String> = None;
     let mut ctype: Option<String> = None;
     let mut clen: usize = 0;
+    let mut origin = None;
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
             match k.trim().to_ascii_lowercase().as_str() {
                 "host" => host = Some(v.trim().to_string()),
                 "content-type" => ctype = Some(v.trim().to_string()),
                 "content-length" => clen = v.trim().parse().unwrap_or(0),
+                "origin" => origin = Some(v.trim()),
                 _ => {}
             }
         }
+    }
+    if path.starts_with("/api/f10/") && (origin != Some(format!("http://127.0.0.1:{port}").as_str()) || clen > 4096) {
+        designer_send(&mut stream, &designer_error("403 Forbidden", "F10_ORIGIN_OR_SIZE"));
+        return;
     }
     let limit = if path == "/api/asset" { DESIGNER_MAX_ASSET } else { DESIGNER_MAX_REQUEST };
     if clen > limit {
@@ -2967,6 +3044,18 @@ async fn handle_ipc_command_async(input: &str, handler: &Handler) -> String {
 
 #[tokio::main]
 async fn main() -> openaction::OpenActionResult<()> {
+    if let Some(arg) = std::env::args().nth(1) {
+        let result = match arg.as_str() {
+            "--f10-selftest" => Some(f10_trial::selftest()),
+            "--f10-designer" => Some(f10_trial::serve()),
+            _ => None,
+        };
+        if let Some(result) = result {
+            if let Err(e) = result { eprintln!("F10_BLOCKED {e}"); std::process::exit(3); }
+            println!("F10_SELFTEST=PASS");
+            return Ok(());
+        }
+    }
     TermLogger::init(
         LevelFilter::Info,
         Config::default(),

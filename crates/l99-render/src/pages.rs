@@ -238,7 +238,11 @@ impl<'a> Painter<'a> {
         }
         if let Some(lb) = in_tile {
             let n = lb.chars().count().max(4) as f64;
-            let size = (((pw / n * 1.6) as i32).max(8)).min(13) as f32;
+            let mut size = (((pw / n * 1.6) as i32).max(8)).min(13) as f32;
+            // a long label (REAL-TIME DATA, OPENDECK) is made smaller until it fits inside the tile with 4 px on each side
+            while size > 7.0 && self.fonts.width(lb, size, true) > (pw - 8.0) as f32 {
+                size -= 0.5;
+            }
             let ly = ph - if icon.is_some() { ph * (if sub.is_some() { 0.30 } else { 0.18 }) } else { ph / 2.0 };
             self.text_layer(&mut t, lb, (pw / 2.0) as f32, ly as f32, size, self.sk.text, Anchor::Middle, true);
         }
@@ -390,11 +394,16 @@ impl<'a> Painter<'a> {
     pub fn render_data_firmware(&mut self, headers: &Headers) -> Canvas {
         let sk = self.sk;
         let mut cv = self.page_base(Some(("< HOME", headers.p19.title.as_str(), headers.p19.code.as_str())));
-        for r in [DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU].iter() {
-            let rect = inc(r.x, r.y, r.w, r.h);
+        // The gauge rings sit at y 302 and the 3D tile has its accent bar about 5 px below its top edge, so a panel that starts at y 300
+        // puts the bar on the ring (seen on the device 2026-12-18). The CPU and GPU panels of the firmware picture start 8 px higher
+        // (bar at y 296..298); their bottom edge, the rings, the arcs and the labels stay where the firmware's widgets expect them.
+        for (n, r) in [DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU].iter().enumerate() {
+            let up = if n >= 2 { 8 } else { 0 };
+            let (py, ph) = (r.y - up, r.h + up);
+            let rect = inc(r.x, py, r.w, ph);
             draw_panel_canvas(&mut cv, rect, sk, true, None);
             if self.opts.glass {
-                self.paste_glass(&mut cv, r.x, r.y, r.w, r.h, rect);
+                self.paste_glass(&mut cv, r.x, py, r.w, ph, rect);
             }
         }
         let il = self.icon_layer("bright", 18);

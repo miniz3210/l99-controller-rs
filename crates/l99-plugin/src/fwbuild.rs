@@ -3,15 +3,18 @@
 //! A port of `build_all` of the project's earlier builder (l99_skin_allpages_build.py with the Home layout of l99_home_layout_build.py),
 //! step for step, on a pinned base image (the verified 4x4 image): the Page 22 plate, Numpad (keys up and pressed), Play, Home with the
 //! timer pages, Real-Time Data, then the cross-page checks. The pictures come from `l99_render::pages::Painter`, the edits from
-//! `l99_fw::interface` and `l99_fw::p1b`. NOT in this stage: the Page 22 Width art (P3b). The status bar sprites and the opaque Home
-//! copies are applied afterwards on the result (see the l99build tool). Nothing here opens a device.
+//! `l99_fw::interface` and `l99_fw::p1b`. Page 22: with a layout (P3b), the whole page is drawn from it (`page22_width`, a port of
+//! `render_art` and `build` of l99_page22_fw_build.py on the 4x4 base); without one, only the plate over the base picture. The status bar
+//! sprites and the opaque Home copies are applied afterwards on the result (see the l99build tool). Nothing here opens a device.
 
+use l99_core::layout::PageSpec;
 use l99_core::pages::{numpad_keys, HomeLayout, Xywh, APPS, HOME_BAR, PLAY_NEXT, PLAY_PP, PLAY_PREV, PLAY_VOL};
 use l99_core::skin::SkinParams;
 use l99_fw::interface::{rd16, Failure, InterfaceFile, Res, FORMAT_ARGB4444, FORMAT_RGB565, PAGE_COUNT};
 use l99_fw::p1b::{apply_home_tiles, apply_page19_art, HomeTile};
 use l99_render::canvas::{Canvas, Layer};
 use l99_render::fonts::Fonts;
+use l99_render::page22::{render_page22_tiles, RenderOptions};
 use l99_render::pages::{PageOptions, Painter};
 use l99_render::raster::p_rrect;
 use l99_render::statusbar::argb4444_words;
@@ -226,6 +229,143 @@ fn bar_sprite(w: usize, h: usize, color: [f32; 3]) -> Vec<u16> {
     argb4444_words(&l)
 }
 
+/// Page 22 from a Width layout on the 4x4 base: the page picture, then for every brick the button at its OpenDeck position gets the
+/// cell rectangle (l99_fw::units, as the touch records of the device) and new up and pressed art in the icons it already owns; every
+/// other button of 0..17 gets the rectangle 0,0,0,0 and no icons. Codes, target pages, the Home button (record 18) and the record count
+/// stay. Returns the lines for the report and the page picture.
+pub fn page22_width(f: &mut InterfaceFile, spec: &PageSpec, sk: &SkinParams, fonts: &Fonts, glass: bool, assets: Option<&std::path::Path>) -> Res<(Vec<String>, Canvas)> {
+    let rows = if spec.rows == 0 { 4 } else { spec.rows as usize };
+    if rows != 3 && rows != 4 {
+        return refuse(format!("Page 22: {} rows; the Width layout has 3 or 4", rows));
+    }
+    let mut bricks: Vec<l99_fw::units::Brick> = Vec::new();
+    for b in spec.bricks.iter() {
+        if b.btn < 0 {
+            return refuse(format!("Page 22: brick id {} is negative", b.btn));
+        }
+        bricks.push(l99_fw::units::Brick { x: b.x as usize, y: b.y as usize, w: b.w as usize, h: b.h as usize, btn: b.btn as usize });
+    }
+    l99_fw::units::check(rows, &bricks)?;
+    let mut ro = RenderOptions::new(glass);
+    ro.status_values = false;
+    ro.assets_dir = assets.map(|p| p.to_path_buf());
+    let (page, tiles) = render_page22_tiles(spec, fonts, sk, &ro).map_err(|e| Failure::Refused(e))?;
+    let recs = f.touch_records(22)?;
+    if recs.len() != 19 {
+        return refuse(format!("Page 22 has {} touch records; expected 19", recs.len()));
+    }
+    let b = f.bytes().to_vec();
+    for (i, r) in recs.iter().enumerate().take(16) {
+        if r.rtype & 0x3FFF != 1 || r.length != 16 || rd16(&b, r.offset + 8) != 0x40 - i {
+            return refuse(format!("Page 22 touch record {} is not the button with code 0x{:02X}", i, 0x40 - i));
+        }
+    }
+    if rd16(&b, recs[18].offset + 14) != 1 {
+        return refuse("Page 22 touch record 18 is not the Home button (goto 1)");
+    }
+    let refs = decoded_references(f)?;
+    let mut used: BTreeSet<usize> = BTreeSet::new();
+    let mut plan: Vec<(usize, [usize; 4], usize, usize, Vec<u16>, Vec<u16>, usize, usize)> = Vec::new();
+    for t in tiles.iter() {
+        let ub = l99_fw::units::Brick { x: t.brick.x as usize, y: t.brick.y as usize, w: t.brick.w as usize, h: t.brick.h as usize, btn: t.brick.btn as usize };
+        let pos = ub.open_deck_position();
+        if pos >= 16 || !used.insert(pos) {
+            return refuse(format!("Page 22: OpenDeck position {} is invalid or used twice", pos));
+        }
+        let rect = l99_fw::units::touch_rect(&ub, rows);
+        let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2] + 1, rect[3] + 1);
+        let up_id = rd16(&b, recs[pos].offset + 10);
+        let dn_id = rd16(&b, recs[pos].offset + 12);
+        for id in [up_id, dn_id].iter() {
+            let pages = refs.get(id).cloned().unwrap_or_default();
+            if *id >= f.icon_count() || pages.len() != 1 || !pages.contains(&22) || f.icon(*id, 0)? != f.icon(*id, 1)? {
+                return refuse(format!("Page 22 button {}: icon {} is not owned by page 22 alone (pages {:?})", pos, id, pages));
+            }
+        }
+        let up = crop565(&page, x1, y1, x2 - x1, y2 - y1)?;
+        let mut pr = page.clone();
+        let (tx1, ty1) = (t.rect.x1, t.rect.y1);
+        pr.fill_rect_incl(tx1, ty1, tx1 + t.tile.w as i32 - 1, ty1 + t.tile.h as i32 - 1, sk.bg);
+        pr.over_layer(tx1, ty1, &l99_render::gaming3d::pressed_state(&t.tile, sk.accent));
+        let down = crop565(&pr, x1, y1, x2 - x1, y2 - y1)?;
+        plan.push((pos, rect, x2 - x1, y2 - y1, up, down, up_id, dn_id));
+    }
+    let mut lines: Vec<String> = Vec::new();
+    f.set_background(22, &to565(&page))?;
+    for (pos, rect, w, h, up, down, up_id, dn_id) in plan.iter() {
+        f.place_icon(*up_id, *w, *h, up, FORMAT_RGB565)?;
+        f.place_icon(*dn_id, *w, *h, down, FORMAT_RGB565)?;
+        let o = recs[*pos].offset;
+        for k in 0..4usize {
+            let now = rd16(f.bytes(), o + 2 * k);
+            if now != rect[k] {
+                f.set_record_u16(22, o + 2 * k, now, rect[k])?;
+            }
+        }
+        lines.push(format!("page 22 button {}: rectangle {:?}, icons {} / {}", pos, rect, up_id, dn_id));
+    }
+    for i in 0..18usize {
+        if used.contains(&i) {
+            continue;
+        }
+        let r = &recs[i];
+        if r.rtype & 0x3FFF != 1 || r.length != 16 {
+            continue;
+        }
+        let o = r.offset;
+        for k in 0..4usize {
+            let now = rd16(f.bytes(), o + 2 * k);
+            if now != 0 {
+                f.set_record_u16(22, o + 2 * k, now, 0)?;
+            }
+        }
+        for k in [5usize, 6usize].iter() {
+            let now = rd16(f.bytes(), o + 2 * k);
+            if now != 0xFFFF {
+                f.set_record_u16(22, o + 2 * k, now, 0xFFFF)?;
+            }
+        }
+    }
+    lines.push(format!("page 22: {} buttons drawn from the layout ({} rows), {} records hidden, record 18 (Home) kept", plan.len(), rows, 18 - plan.len()));
+    Ok((lines, page))
+}
+
+/// HID experiment S3 (Flash 3): do two touch records on the same place give one key press or two? Four records of Page 22 that the Width
+/// layout hides (positions 9, 13, 14 and 15, codes 0x37 `+`, 0x33 `-`, 0x32 `*`, 0x31 `/`) get a rectangle in the status bar strip:
+/// region A (164,4)-(235,37) holds `-` and `*` on top of each other; region B holds `+` (244..290) and `/` (270..315), which overlap in
+/// x 270..290. Nothing else changes: no icon, no code, no page jump, no record added or removed. Each record must be hidden now.
+pub const S3_RECTS: [(usize, usize, [usize; 4]); 4] = [(9, 0x37, [244, 4, 290, 37]), (13, 0x33, [164, 4, 235, 37]), (14, 0x32, [164, 4, 235, 37]), (15, 0x31, [270, 4, 315, 37])];
+
+pub fn apply_s3_overlap(f: &mut InterfaceFile) -> Res<Vec<String>> {
+    let recs = f.touch_records(22)?;
+    if recs.len() != 19 {
+        return refuse(format!("S3: Page 22 has {} touch records; expected 19", recs.len()));
+    }
+    let b = f.bytes().to_vec();
+    for (i, code, _) in S3_RECTS.iter() {
+        let r = &recs[*i];
+        let hidden = r.rtype & 0x3FFF == 1
+            && r.length == 16
+            && rd16(&b, r.offset + 8) == *code
+            && (0..4usize).all(|k| rd16(&b, r.offset + 2 * k) == 0)
+            && rd16(&b, r.offset + 10) == 0xFFFF
+            && rd16(&b, r.offset + 12) == 0xFFFF
+            && rd16(&b, r.offset + 14) == 0xFFFF;
+        if !hidden {
+            return refuse(format!("S3: Page 22 record {} is not the hidden button with code 0x{:02X}", i, code));
+        }
+    }
+    let mut lines = Vec::new();
+    for (i, code, rect) in S3_RECTS.iter() {
+        let o = recs[*i].offset;
+        for k in 0..4usize {
+            f.set_record_u16(22, o + 2 * k, 0, rect[k])?;
+        }
+        lines.push(format!("S3 record {} (code 0x{:02X}): rectangle {:?}", i, code, rect));
+    }
+    Ok(lines)
+}
+
 /// What the page stage made, for the report and the pictures.
 pub struct PagesReport {
     pub blank: usize,
@@ -235,7 +375,7 @@ pub struct PagesReport {
 }
 
 /// The page stage. `file` must be opened on the pinned base.
-pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: &HomeLayout, glass: bool) -> Res<PagesReport> {
+pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: &HomeLayout, glass: bool, p22: Option<&PageSpec>, assets: Option<&std::path::Path>) -> Res<PagesReport> {
     let mut lines: Vec<String> = Vec::new();
     let mut pictures: Vec<(String, Canvas)> = Vec::new();
     let refs = decoded_references(f)?;
@@ -259,7 +399,12 @@ pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: 
     let mut painter = Painter::new(fonts, sk, &opts);
     let hd = home.headers.clone();
 
-    // ---- Page 22: the plate (rows 0..79) over the base's own Page 22 picture
+    // ---- Page 22: drawn from the Width layout (P3b), or the plate (rows 0..79) over the base's own Page 22 picture
+    if let Some(spec) = p22 {
+        let (l22, pic) = page22_width(f, spec, sk, fonts, glass, assets)?;
+        lines.extend(l22);
+        pictures.push(("page22_opendeck".to_string(), pic));
+    } else {
     let raw = f.background_bytes(22)?.to_vec();
     let d = l99_fw::lt::decode(&raw)?;
     if d.width != 320 || d.height != 480 || d.pixels.len() != 320 * 480 {
@@ -271,6 +416,7 @@ pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: 
     px22.extend_from_slice(&d.pixels[320 * 80..]);
     f.set_background(22, &px22)?;
     lines.push("page 22: plate rows 0..79 over the base picture".to_string());
+    }
 
     // ---- Page 21: Numpad
     let ids21: Vec<usize> = (319..353).collect();

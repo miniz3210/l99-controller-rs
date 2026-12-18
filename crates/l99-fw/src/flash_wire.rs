@@ -246,12 +246,26 @@ pub struct WireLink<T: WireTransport> {
     crc: u32,
     began: bool,
     resend: bool,
+    /// how far behind the end the last verify progress report may be (VERIFY_LAG for the captured profile)
+    verify_lag: u64,
+    /// the last verify progress position reported by the device
+    last_progress: u64,
 }
 
 impl<T: WireTransport> WireLink<T> {
     /// `session_nonce` is the number the hello carries (the installer takes a random one for every session).
     pub fn new(transport: T, session_nonce: u32) -> WireLink<T> {
-        WireLink { t: transport, nonce: session_nonce, total: 0, next_offset: 0, toggle: 0, crc: 0, began: false, resend: false }
+        WireLink { t: transport, nonce: session_nonce, total: 0, next_offset: 0, toggle: 0, crc: 0, began: false, resend: false, verify_lag: VERIFY_LAG, last_progress: 0 }
+    }
+
+    /// For a device of another profile: how far behind the end the last progress report may be. The final CRC must still match.
+    pub fn set_verify_lag(&mut self, lag: u64) {
+        self.verify_lag = lag;
+    }
+
+    /// After a verify: how many bytes before the end the device's last progress report was.
+    pub fn observed_lag(&self) -> u64 {
+        self.total.saturating_sub(self.last_progress)
     }
 
     pub fn transport(&self) -> &T {
@@ -376,6 +390,7 @@ impl<T: WireTransport> FlashLink for WireLink<T> {
                         return Err(LinkError::Refused("VERIFY_BACKWARDS".to_string()));
                     }
                     last = p;
+                    self.last_progress = p;
                     checks += 1;
                     on_progress(last.min(self.total), self.total);
                 }
@@ -386,7 +401,7 @@ impl<T: WireTransport> FlashLink for WireLink<T> {
                     if crc != self.crc {
                         return Ok(VerifyOutcome::Mismatch);
                     }
-                    if last.saturating_add(VERIFY_LAG) < self.total {
+                    if last.saturating_add(self.verify_lag) < self.total {
                         return Err(LinkError::Refused(format!("VERIFY_PROGRESS_INCOMPLETE last position 0x{:X}", last)));
                     }
                     on_progress(self.total, self.total);
@@ -456,7 +471,7 @@ mod tests {
 
     /// A link that is ready to verify an image of `total` bytes whose CRC32 is `crc`, and the replies it will get.
     fn replay_verify(total: u64, crc: u32, frames: Vec<Vec<u8>>) -> (Result<VerifyOutcome, LinkError>, Vec<(u64, u64)>) {
-        let mut link = WireLink { t: FrameReplay::new(frames), nonce: 0, total, next_offset: total, toggle: 0, crc, began: true, resend: false };
+        let mut link = WireLink { t: FrameReplay::new(frames), nonce: 0, total, next_offset: total, toggle: 0, crc, began: true, resend: false, verify_lag: VERIFY_LAG, last_progress: 0 };
         let mut seen: Vec<(u64, u64)> = Vec::new();
         let r = link.verify(&mut |p: u64, t: u64| seen.push((p, t)));
         (r, seen)
@@ -895,6 +910,17 @@ mod tests {
 
     fn identity_verdict_text(raw: &[u8]) -> String {
         format!("the device answered with {}, which is not the captured profile of the screen", hex(raw))
+    }
+
+    #[test]
+    fn the_verify_lag_can_be_set_and_the_observed_lag_is_reported() {
+        let mut l = WireLink::new(FrameReplay::new(Vec::new()), 1);
+        assert_eq!(l.verify_lag, VERIFY_LAG);
+        l.set_verify_lag(u64::MAX);
+        assert_eq!(l.verify_lag, u64::MAX);
+        l.total = 1000;
+        l.last_progress = 900;
+        assert_eq!(l.observed_lag(), 100);
     }
 
     #[test]
