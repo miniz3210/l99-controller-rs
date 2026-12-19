@@ -1,0 +1,79 @@
+# Project handover
+
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-19: R1D checkpoint
+R1D passed offline acceptance and the deployment dry run. The later Designer screenshot shows a Night Circuit candidate built from the AppData runtime. It does not identify the running EXE hash or prove a firmware write. Flash remains paused.
+
+### Runtime and storage
+- Maintained source and tools: `C:\temp\l99-controller-rs`. `C:\temp\l99-work` is disposable staging. Historical artifacts and evidence stay under `C:\temp\aula-l99-controller\local_analysis`; that project tree is documentation sync only, not a Git delivery target.
+- Installed inputs: `%APPDATA%\L99Live\firmware\stock`, `firmware\base\screen_base.bin`, `home_layout.json`, `layout.json`, saved skin assignments and runtime assets/fonts. The latest screenshot confirms BASE, both layouts and output are under `L99Live`. `firmware\out\<build-id>` holds the image and candidate manifest; `firmware\history` is the intended flash evidence location.
+- BASE is provisioned from the verified historical copy (127,599,044 bytes, SHA-256 `77C3FAA688F17B769DD8A37F078BA7A9F03372F2BF16F6C3E7D0BC562451417B`, screen CRC32 `1B424778`). It is not the stock file. Stock-to-BASE derivation has not been demonstrated. Keep the historical artifact and the migration report. The maintained migration tool is `tools\L99-FIRMWARE-RUNTIME-MIGRATE-R1.ps1` in the Rust repo.
+
+### Verified progress and evidence
+- R1D run: `L99-FIRMWARE-RUNTIME-R1D-20261219-114842-4091cc22`. `run.log` and `summary.json` record PASS, all_green=true, deployed=NO, flashed=NO, git=NONE. Workspace: 424 passed, 0 failed. Separate device,vfont suite: 175 passed, 0 failed. Release and F10 self-test passed. Missing asset and missing BASE were rejected without publishing candidates. Live migration and deploy checks were dry runs only in this run.
+- Candidate EXE: `C:\temp\aula-l99-controller\local_analysis\L99-FIRMWARE-RUNTIME-R1D-20261219-114842-4091cc22\artifacts\com.aula.l99.NEW.exe`. SHA-256 `8F304D160108AE4C9B00E3A3B58EE8921B697A1E180BEABF9F6A48B97C6B01C0`. Rust engine, in-process.
+
+| Offline fixture | Image SHA-256 | Screen CRC32 |
+|---|---|---|
+| hist-g3d | `A20D51E09459BC4009CE6607270CA39FEE46AD79C2A1FCE97D3B9AFAC8C1656B` | `B002EFA3` |
+| hist-nc | `A41680F0E714FF7F57CE3096589FB7311FA7EDE116B04B3356E587EEB14782F6` | `5BD2DD5A` |
+| glass-off | `71CF0A3F112110DF04102579C533AD88EE5489262FEF69068A3FB08DF5637385` | `D9EE7A94` |
+| 4x3 | `BAE91FF260FBFEEA40DD74C4E60E78AE7D44E028D4B68099AD4975BF3684D1E5` | `28DAFF1F` |
+| current-settings | `618321154BED0CBF4A6E2B0D2440F8B106229CD658E171678C6AD171E713EAA5` | `02DD9C69` |
+
+The later Designer screenshot shows a different saved-settings build: Night Circuit, Glass ON, SHA-256 `0E849D5BB34D9FF3FF71F4B634DBFEE6A2308922E51FCCE84F24237FE6E16EE8`, CRC32 `6B7D220E`. Do not substitute historical fixture hashes for this candidate.
+
+### Prior checkpoints
+Flash 2 was previously verified on hardware through the Rust Designer trial: B0 Chrome, read-back CRC and 4F exit. Flash 3/S3 remains offline/simulation only. The saved-skin fix separated ordinary builds from S3 and moved confirmation into the Designer. R1B and R1C failed on redundant page allowlists; R1D removed that wrapper comparison, not the builder's existing checks. Candidate report SHA/CRC, structural checks and pre-write SHA/CRC remain. Do not describe the old allowlist as the current gate.
+
+### Operating contract
+- Use the existing Stock firmware > Custom firmware > Flash flow. Save global skin and layouts before building. The Rust builder uses the saved Home/Page 22 layouts and global Glass. The screenshot shows Night Circuit with Glass ON, stock Verified, and Image ready. `S3 is off` means the Page 22 overlapping-touch experiment is excluded; it does not disable normal touch or Dongle Live.
+- `Check only` validates the selected candidate without COM. Image ready and Hardware enabled do not mean written. No external approval file is required by the current confirmation design. Keep the exact image/EXE and pending confirmation ID binding, full 18-byte profile gate, USB cable mode and Fn+X+0+6 prerequisite, Agree + L99, and CRC match before 4F. Cancel/timeout retains red Failed. Record verified write and bootloader exit separately. No flash is authorised by this checkpoint.
+
+### Next actions
+1. With flash paused, verify the running plugin EXE SHA on port 47099, then run Check only and reopen Designer to verify recovery of the matching saved-settings candidate. Preserve the actual migration/deployment logs and rollback path if available; do not infer them from a screenshot.
+2. Recheck sustained Dongle Live after the runtime update. The owner previously confirmed sustained updates; touch/HID coexistence is not proven without a capture. Candidate tamper and full selection/deletion lifecycle are not closed by the R1D gates.
+3. Keep S3 separate. No S3 hardware result or new firmware write is recorded. Do not reflash Flash 2 just to verify the PC runtime. Review Rust source/docs locally; owner alone decides commit/push.
+
+### Scanner requirements
+Checksum scanner requirements: quick/deep modes; quick target under 30 seconds; deep cache keyed by source and patched SHA plus scanner version, algorithms and region map; native CRC, multiprocessing independent jobs, mmap/memoryview, no per-candidate full-region rescans, progress and phase timings. These are requirements, not newly measured results.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
+<!-- L99-DOC-SYNC-20261218-R2 -->
+## 2026-12-18: Rust firmware, Flash 2/3 and plugin deployment handover
+
+This checkpoint includes verified PC plugin replacement. OpenDeck startup and sustained dongle Live still need runtime acceptance.
+
+### Source and storage
+- Formal Rust source and maintained tools: `C:\temp\l99-controller-rs`. `main` was pushed from `f70b071` to `ee06b5a`. The Flash 3 merge was tested (424 passed, 0 failed); the recorded 85-file staged/source comparison matched. Deploy Prep subsequently changed `crates/l99-plugin/src/bin/aula_l99_opendeck.rs` to `9C8D01BE8A93AFC92A9E9CAD1E115A164A71FF68C699F6BC4F10806BA645A728`; this change is not part of `ee06b5a`. It keeps simulation wording in the installed, non-F10 Designer. The old Flash 3 R3 launcher may reject this newer source hash; do not bypass its guard.
+- `C:\temp\l99-work` is disposable staging, not a source of record. Preserve reviewed build/deploy tools in the Rust repo before deleting it. Keep logs, reports, manifests, artifact copies and deployment backups under `C:\temp\aula-l99-controller\local_analysis`. Project repo is documentation sync only: do not commit or push it. Rust commits and pushes are owner-run only.
+
+### Firmware build and UX
+- Rust `l99build` builds the screen image from pinned inputs with Gaming 3D and `vfont`; Page 22 Width and saved Home layout are preserved. B0 uses the pinned Chrome PNG, not an IMG placeholder. Page 21 Mini Numpad remains. B0-only audit held all 30 pages' display/touch records unchanged and limited art changes to B0 background and icons 400/401 in both banks.
+- Firmware UX uses Stock firmware > Custom firmware > Flash. Stock validation is file validation, not device version or source-package proof. Build offline image invokes Rust `l99build`; Check only does not open COM. Simulation is not a hardware write. The installed plugin is not the hardware-enabled staged Designer.
+- Screen flash requires USB cable mode (Setting > Connection), then Fn+X+0+6 until the screen is black. Detect present `USB\VID_EEEF&PID_268A\TEST_1.0` and resolve its COM port, not a hardcoded port number. On this PC: COM4 bootloader, COM6 normal screen serial. Keyboard and screen update paths are separate.
+- Before writing: verify the exact image hash and screen CRC, authenticate and classify the full 18-byte identity (10 handshake info bytes + 8 flash ID bytes), then Agree + L99. Bytes 9-12 are displayed (`01 17 01 24` on this unit), not used alone as a trust key. Unknown profiles are refused in the unified UX. CLI override/learning is not proof of compatibility with other hardware. No automatic device writes.
+- After matching read-back CRC, send 4F on the same connection. Report write verification separately from restart. COM6 returning confirms USB mode exit, not that the display lit up. On this unit unplug USB for 5 seconds and reconnect to restore display. Do not send 4F after failed verification.
+
+### Flash 2: verified on hardware
+- Designer trial Rust backend wrote 127,599,044 bytes to screen target 0x32; read-back matched and 4F exited bootloader. Image SHA-256 `31B3E8C3E0AA3510FE3380C65FDDC55739671EF7F59AC9DC33F2C5D743C35BEC`; screen CRC32 `6AC8BF83`; Designer EXE SHA-256 `364B8D23A82710A932F0CA6C867313D8CEE9E1179E030CB612F93FEB42C09C5E`.
+- Owner observed Chrome on Btn0, Btn0 emits `.`, Btn1 emits `0`, and Main/FOCUS status bar does not change when the Background changes. Real-Time Data values at boot are defaults, not proof of live sending. Keep Flash 2 image as the known-good comparison baseline.
+
+### Flash 3: offline and simulated only
+- `L99-FLASH3-R2-20261218-142145-01a28987`: `S3_ONLY_AUDIT=PASS`, records 30/30, four S3 touch records / 16 rectangle words, Page 22 background 778 changed pixels and Page 19 background 23,977 changed pixels, baseline `31B3E8C3`. Page 22 preview no longer has accent lines through the status bar; Page 19 preview separates CPU/GPU rings from the pink panel bars without moving firmware widget positions.
+- Image SHA-256 `83FC11A84B55AC5CF382CF7FAC6A8C8AC88BB76308B93F8D4C02C819A05B61F6`; screen CRC32 `285F0C24`; staged Designer EXE SHA-256 `64CE8DCAF55E2D2E22BDB9F8DDDAF813E315F7BF55AB5FFB3F7B5C3A0DB72793`. Simulated unknown, success, mismatch, restart failure and cancellation passed. No Flash 3 device write or S3 HID result is recorded. Obtain separate owner approval for the exact image and EXE before writing.
+
+### Plugin deploy and dongle live
+- Deploy Prep `L99-DEPLOY-PREP-R1-20261218-145037-01a289a2`: 424 tests passed, `vfont` release build succeeded. `artifacts\com.aula.l99.NEW.exe`: 9,512,960 bytes, SHA-256 `744A5076FD8A6F45D3C0A0495D7ADD807D4C530DED1081A996F198F6C54CB8BB`. Build-root `summary.json` records build evidence and candidate hash. Deployer dry run `L99-PLUGIN-DEPLOY-R1-20261218-145753-01a289a8`: `CHECKS_PASSED=YES`, `STATUS=DRY_RUN`, nothing replaced. R8 at that checkpoint: 9,315,328 bytes, SHA-256 `B1B5B0BA6C2036B3E0B964349CA91E2DD2106F00AB610562CEE0469F584359B1`.
+- Formal deployment `L99-PLUGIN-DEPLOY-R1-20261218-150244-01a289ad` completed with `STATUS=DEPLOYED`. The installed SHA-256 matched the candidate above. The R8 backup was verified at `C:\temp\aula-l99-controller\local_analysis\L99-PLUGIN-DEPLOY-R1-20261218-150244-01a289ad\backup\com.aula.l99.exe`. Use that run directory for `-RollbackFrom` with the maintained `C:\temp\l99-controller-rs\tools\L99-PLUGIN-DEPLOY-R1.ps1`. No device I/O, firmware flash, Git operation, L99Live settings change or manifest change was reported.
+- Installed path: `%APPDATA%\opendeck\plugins\com.aula.l99.sdPlugin\x86_64-pc-windows-msvc\bin\com.aula.l99.exe`. Quit OpenDeck before replacement. Use the existing deployer with its verified backup and rollback, then record the actual installed SHA and deployment evidence directory. Plugin deployment does not flash the screen.
+- Dongle one-shot Rust packet on `0xFF60/0x0061` was verified on the screen: CPU 42%, GPU 17%, 8 C, humidity 81%. Continuous plugin sending is not yet verified. After deployment, start OpenDeck, verify Designer loads, unplug the USB data cable, select dongle mode, enable Live, and confirm values update. Run `L99-RAWINPUT-R4.ps1 -Label dongle-nocable -Phase Live` and compare touch/HID with Live off. BT live and multi-device flash compatibility are not verified.
+
+### Next work
+1. Start OpenDeck and verify the installed plugin and Designer load; then verify sustained dongle Live and touch HID without reflashing.
+2. Review and retain the deploy tool and the post-merge simulation-label fix in the formal Rust repo. Owner decides commits/pushes.
+3. Keep Flash 3 separate. After explicit approval and successful write, run `L99-RAWINPUT-R4.ps1 -Label dongle-s3 -Phase S3`, keep raw events and verify overlap against the single-key control regions. Check Page 19 and Page 22 visually on hardware.
+4. Checksum tooling remains bounded: quick/deep modes, quick target under 30 s, deep cache keyed by source/patched hashes plus scanner version, algorithms and region map; native CRC, multiprocessing independent jobs, mmap/memoryview, no per-candidate full-region rescans, progress and phase timings.

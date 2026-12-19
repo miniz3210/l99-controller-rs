@@ -1,5 +1,18 @@
 # L99 Rust-only plan: Stage 0 specification (DRAFT v0.4, 2026-12-13)
 
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-19: R1D checkpoint
+R1D passed offline acceptance and the deployment dry run. The later Designer screenshot shows a Night Circuit candidate built from the AppData runtime. It does not identify the running EXE hash or prove a firmware write. Flash remains paused.
+
+Flash 2 was previously verified on hardware through the Rust Designer trial: B0 Chrome, read-back CRC and 4F exit. Flash 3/S3 remains offline/simulation only. The saved-skin fix separated ordinary builds from S3 and moved confirmation into the Designer. R1B and R1C failed on redundant page allowlists; R1D removed that wrapper comparison, not the builder's existing checks. Candidate report SHA/CRC, structural checks and pre-write SHA/CRC remain. Do not describe the old allowlist as the current gate.
+
+- Use the existing Stock firmware > Custom firmware > Flash flow. Save global skin and layouts before building. The Rust builder uses the saved Home/Page 22 layouts and global Glass. The screenshot shows Night Circuit with Glass ON, stock Verified, and Image ready. `S3 is off` means the Page 22 overlapping-touch experiment is excluded; it does not disable normal touch or Dongle Live.
+- `Check only` validates the selected candidate without COM. Image ready and Hardware enabled do not mean written. No external approval file is required by the current confirmation design. Keep the exact image/EXE and pending confirmation ID binding, full 18-byte profile gate, USB cable mode and Fn+X+0+6 prerequisite, Agree + L99, and CRC match before 4F. Cancel/timeout retains red Failed. Record verified write and bootloader exit separately. No flash is authorised by this checkpoint.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 Status: draft for approval. Nothing here is implemented, built, deployed or flashed.
 Items marked [DEFAULT] are proposals, not decisions. Items marked [NEEDS EVIDENCE] cannot be finalised from what has been seen.
 

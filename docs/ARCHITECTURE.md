@@ -1,6 +1,21 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # Architecture
 
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-19: R1D checkpoint
+- Maintained source and tools: `C:\temp\l99-controller-rs`. `C:\temp\l99-work` is disposable staging. Historical artifacts and evidence stay under `C:\temp\aula-l99-controller\local_analysis`; that project tree is documentation sync only, not a Git delivery target.
+- Installed inputs: `%APPDATA%\L99Live\firmware\stock`, `firmware\base\screen_base.bin`, `home_layout.json`, `layout.json`, saved skin assignments and runtime assets/fonts. The latest screenshot confirms BASE, both layouts and output are under `L99Live`. `firmware\out\<build-id>` holds the image and candidate manifest; `firmware\history` is the intended flash evidence location.
+- BASE is provisioned from the verified historical copy (127,599,044 bytes, SHA-256 `77C3FAA688F17B769DD8A37F078BA7A9F03372F2BF16F6C3E7D0BC562451417B`, screen CRC32 `1B424778`). It is not the stock file. Stock-to-BASE derivation has not been demonstrated. Keep the historical artifact and the migration report. The maintained migration tool is `tools\L99-FIRMWARE-RUNTIME-MIGRATE-R1.ps1` in the Rust repo.
+
+Flash 2 was previously verified on hardware through the Rust Designer trial: B0 Chrome, read-back CRC and 4F exit. Flash 3/S3 remains offline/simulation only. The saved-skin fix separated ordinary builds from S3 and moved confirmation into the Designer. R1B and R1C failed on redundant page allowlists; R1D removed that wrapper comparison, not the builder's existing checks. Candidate report SHA/CRC, structural checks and pre-write SHA/CRC remain. Do not describe the old allowlist as the current gate.
+
+- Use the existing Stock firmware > Custom firmware > Flash flow. Save global skin and layouts before building. The Rust builder uses the saved Home/Page 22 layouts and global Glass. The screenshot shows Night Circuit with Glass ON, stock Verified, and Image ready. `S3 is off` means the Page 22 overlapping-touch experiment is excluded; it does not disable normal touch or Dongle Live.
+- `Check only` validates the selected candidate without COM. Image ready and Hardware enabled do not mean written. No external approval file is required by the current confirmation design. Keep the exact image/EXE and pending confirmation ID binding, full 18-byte profile gate, USB cable mode and Fn+X+0+6 prerequisite, Agree + L99, and CRC match before 4F. Cancel/timeout retains red Failed. Record verified write and bootloader exit separately. No flash is authorised by this checkpoint.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 ## Rules the code follows
 
 1. **The core is pure.** `l99-core` has no file access, no drawing and no device access: it holds layouts, geometry and skins. Everything that reads or writes files is in the tools and the plugin.
