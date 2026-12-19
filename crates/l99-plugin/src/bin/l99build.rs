@@ -135,7 +135,7 @@ fn audit_s3(g: &InterfaceFile, path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
+pub(crate) fn main() {
     let code = match run() {
         Ok(c) => c,
         Err(e) => {
@@ -147,7 +147,7 @@ fn main() {
 }
 
 fn run() -> Result<i32, String> {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let argv: Vec<String> = std::env::args().skip(if std::env::args().nth(1).as_deref()==Some("--l99-offline-build") {2} else {1}).collect();
     let (mut base, mut bsha, mut bcrc, mut fonts, mut skin, mut out, mut home, mut cmp) = (None, None, None, None, None, None, None, None);
     let mut lay22: Option<PathBuf> = None;
     let mut assets: Option<PathBuf> = None;
