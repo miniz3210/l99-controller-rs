@@ -561,7 +561,7 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
  <div class="card">
   <h2>Live data</h2>
   <p class="sub">Sends the time, the CPU and GPU load and the weather to the keyboard's clock and the screen's Real-Time Data page. It is off until you switch it on. Wired keyboard only (USB cable); close the vendor program DeviceDriver.exe first.</p>
-  <label class="chk"><input type="checkbox" id="lvEnabled"> Send live data to the keyboard</label>
+  <label class="chk"><input type="checkbox" id="lvEnabled"> Send live data</label>
   <label class="chk"><input type="checkbox" id="lvCpu"> CPU load</label>
   <label class="chk"><input type="checkbox" id="lvGpu"> GPU load</label>
   <label class="chk"><input type="checkbox" id="lvWeather"> Weather</label>
@@ -1050,7 +1050,7 @@ q('lvOnce').addEventListener('click',function(){
  .catch(function(e){lvMsg('Not sent: '+e.message,'err');});});
 q('lvStop').addEventListener('click',function(){
  apiD('POST','/api/live/stop','{}').then(function(st){lvShow(st);lvMsg('Live sending is switched off.','ok');}).catch(function(e){lvMsg('Could not stop: '+e.message,'err');});});
-q('tabFirmware').addEventListener('click',function(){tab('firmware');fwLoad();});
+q('tabFirmware').addEventListener('click',function(){tab('firmware');fwLoad();if(F10&&f10ResumeLive&&!FW.busy)f10Poll();});
 q('tabLive').addEventListener('click',function(){tab('live');lvLoad();});
 // ---- Firmware tab: stock firmware, custom images and a SIMULATED flash (no device is used) ----
 var FW={st:null,file:null,hashOk:null,busy:false,sel:'',prep:null,sim:null,timer:null,showPick:false};
@@ -1077,8 +1077,34 @@ function fwCopyText(txt,what){
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(fallback);}else fallback();}
 const F10_TOKEN='__L99_F10_TOKEN__';
 const F10=/^[a-f0-9]{64}$/i.test(F10_TOKEN);
+const DEV=F10&&window.location.hash==='#develop';
+function devDraw(){
+ var box=q('devBox');if(!box||!f10State)return;
+ var row=q('devRow');row.textContent='';
+ var pins=f10State.pins||[],sel=f10State.image_sha256||'',missing=0;
+ pins.forEach(function(p){
+  var b=document.createElement('button');b.type='button';b.className='btn'+(p.sha256===sel?' primary':'');
+  b.textContent=(p.sha256===sel?'Selected: ':'Select: ')+p.label+' ('+p.sha256.slice(0,8)+')';
+  b.disabled=!p.present||!!f10State.busy||!!f10State.attempted;if(!p.present)missing++;
+  b.addEventListener('click',function(){f10Call('select',{id:p.id}).then(function(){fwMsg('');return fwLoad();}).catch(function(e){fwMsg(e.message,'err');});});
+  row.appendChild(b);});
+ q('devNote').textContent=missing?'A pinned image is missing from the firmware develop folder. Run the develop provisioning step first.':(sel?'Pinned image selected. Use Check only, then Flash custom firmware.':'Select a pinned image.');
+ q('fwSkinLine').textContent='Develop mode: only the two pinned images can be selected. The saved skin is not used.';}
+function devInit(){
+ document.title='AULA L99 Designer - DEVELOP';
+ q('fwBuild').style.display='none';q('fwGoSkin').style.display='none';
+ var tag=document.createElement('span');tag.className='simtag';tag.textContent='DEVELOP';
+ var h2=document.querySelector('#pFirmware .fwhead h2');if(h2)h2.appendChild(tag);
+ var box=document.createElement('div');box.id='devBox';
+ var warn=document.createElement('p');warn.className='fwwhy';
+ warn.textContent='DEVELOP MODE for S3 and HID experiments. Pinned images only: S3 experiment (83FC11A8) and Flash 2 rollback (31B3E8C3). The profile gate, Stop Live, Agree + L99 and the read-back CRC check are unchanged.';
+ var row=document.createElement('div');row.className='row';row.id='devRow';
+ var note=document.createElement('p');note.className='sub';note.id='devNote';
+ box.appendChild(warn);box.appendChild(row);box.appendChild(note);
+ var c2=q('fwC2');c2.insertBefore(box,c2.children[1]||null);
+ var base=fwShow;fwShow=function(st){base(st);devDraw();};}
 let f10State=null, f10Phrase='', f10Timer=null, f10Approval=null;
-function f10Call(op,extra){return apiD('POST','/api/f10/'+op,JSON.stringify(Object.assign({token:F10_TOKEN},extra||{}))).then(j=>{if(j.error)throw new Error(j.error);return j;});}
+function f10Call(op,extra){return apiD('POST','/api/f10/'+(DEV?'dev-':'')+op,JSON.stringify(Object.assign({token:F10_TOKEN},extra||{}))).then(j=>{if(j.error)throw new Error(j.error);return j;});}
 function fwButtons(){
  var ok=fwStockOk(),has=!!(FW.st&&(FW.st.images||[]).length);
  q('fwBuild').disabled=!ok||FW.busy;q('fwDry').disabled=!ok||FW.busy;
@@ -1127,7 +1153,7 @@ function fwShow(st){
  if(F10){
   q('fwSimTag').textContent=f10State&&f10State.hardware?'HARDWARE ENABLED':'SIMULATION ONLY';
   q('fwSimTag').classList.remove('hidden');
-  q('fwMode').textContent=f10State&&f10State.hardware?'Close AULA DeviceDriver and stop Live sending. Use USB cable mode. A fresh profile check and explicit confirmation are required.':'No COM port is opened in this session.';
+  q('fwMode').textContent=f10State&&f10State.hardware?'Close AULA DeviceDriver. Use USB cable mode. If Live is on, you will be asked to stop it. A fresh profile check and explicit confirmation are required.':'No COM port is opened in this session.';
   q('fwFlash').textContent=f10State&&f10State.hardware?'Flash custom firmware':'Simulate flash';
   q('fwSkinLine').textContent=f10State&&f10State.installed?'Saved skin: '+(f10State.saved_skin||'not available')+'. Build to select a candidate for this session. Confirm the selected image in the Flash dialog.':'Staged firmware recipe.';
   q('fwFolder').textContent=f10State&&f10State.image_path?'Selected image: '+f10State.image_path:'';
@@ -1274,7 +1300,7 @@ function fwSimStart(failAt){
  FW.timer=setInterval(fwSimTick,100);}
 function fwModalClose(){q('fwModal').classList.add('hidden');}
 function f10Draw(j){
- f10State=j;fwButtons();const x=j.status||{};
+ f10State=j;q('fwScenarioLabel').classList.toggle('hidden',!!j.hardware);fwButtons();const x=j.status||{};
  if(!x.phase)return;
  q('fwHud').classList.remove('hidden');
  const bad=['Failed','Blocked','Worker failed','Cancelled'].includes(x.phase), done=x.verified===true;
@@ -1294,9 +1320,49 @@ function f10Draw(j){
   q('fwAgree').checked=false;q('fwWord').value='';fwModalCheck();q('fwModal').classList.remove('hidden');q('fwAgree').focus();
  }else if(x.phase!=='Awaiting confirmation'&&f10Phrase){f10Phrase='';fwModalClose();}
 }
+let f10ResumeLive=false, f10PreflightAccepted=false;
+function f10RemindLive(j){
+ if(!f10ResumeLive||j.busy!==false)return;
+ f10ResumeLive=false;
+ const verified=f10PreflightAccepted&&j.status&&j.status.verified===true;
+ window.alert((verified?'Flash transfer verified. Follow the USB reconnect instructions. ':'Live sending was stopped for this attempt. Check the Firmware result before retrying. ')+
+  'Once the device is back in normal mode, open Live, enable Send live data, and click Save settings to resume.');
+}
+async function f10StopLiveIfNeeded(){
+ let st=await apiD('GET','/api/live');
+ const valid=s=>s&&s.config&&typeof s.config.enabled==='boolean'&&s.state&&typeof s.state.running==='boolean';
+ if(!valid(st))throw new Error('Cannot verify Live sending status. Preflight was not started.');
+ if(!st.config.enabled&&!st.state.running)return true;
+ if(!window.confirm('Stop Live sending before flash preflight? Click OK to stop Live and continue to preflight, or Cancel to leave Live unchanged. This does not start a firmware write.'))return false;
+ st=await apiD('POST','/api/live/stop','{}');
+ f10ResumeLive=true;
+ const deadline=Date.now()+15000;
+ while(valid(st)&&!st.config.enabled&&st.state.running&&Date.now()<deadline){
+  await new Promise(resolve=>setTimeout(resolve,250));
+  st=await apiD('GET','/api/live');
+ }
+ if(!valid(st)||st.config.enabled||st.state.running)throw new Error('Live has not confirmed it stopped. Preflight was not started.');
+ return true;
+}
+async function f10BeginPreflight(){
+ if(FW.busy||!f10State||f10State.busy||f10State.attempted)return;
+ const sha=f10State.image_sha256;
+ if(!sha)return;
+ f10Phrase='';f10PreflightAccepted=false;FW.busy=true;fwButtons();
+ try{
+  if(f10State.installed&&f10State.hardware&&!(await f10StopLiveIfNeeded()))return;
+  fwMsg('');
+  await f10Call('preflight',{scenario:q('fwScenario').value,sha:sha});
+  f10PreflightAccepted=true;
+  await f10Poll();
+ }catch(e){
+  fwMsg(e.message,'err');
+  if(f10ResumeLive)await f10Poll();
+ }finally{FW.busy=false;fwButtons();}
+}
 function f10Poll(){
  clearTimeout(f10Timer);
- return f10Call('status').then(j=>{f10Draw(j);if(j.busy)f10Timer=setTimeout(f10Poll,500);}).catch(e=>{fwMsg('Status unavailable: '+e.message+'; if writing, keep the host and USB connected.','err');});
+ return f10Call('status').then(j=>{f10Draw(j);if(j.busy)f10Timer=setTimeout(f10Poll,500);else f10RemindLive(j);}).catch(e=>{fwMsg('Status unavailable: '+e.message+'; if writing, keep the host and USB connected.','err');});
 }
 function fwModalCheck(){q('fwStart').disabled=!(q('fwAgree').checked&&(F10?(!!f10Phrase&&q('fwWord').value===f10Phrase):q('fwWord').value.trim().toUpperCase()==='L99'));}
 q('fwAgree').addEventListener('change',fwModalCheck);
@@ -1310,8 +1376,7 @@ q('fwStart').addEventListener('click',function(){
 q('fwFlash').addEventListener('click',function(){
  if(!FW.sel)return;
  if(F10){
-  f10Phrase='';FW.busy=true;fwButtons();
-  f10Call('preflight',{scenario:q('fwScenario').value,sha:f10State&&f10State.image_sha256}).then(f10Poll).catch(e=>fwMsg(e.message,'err')).finally(()=>{FW.busy=false;fwButtons();});return;
+    f10BeginPreflight();return;
  }
  FW.busy=true;fwButtons();fwMsg('Checking the image against your stock firmware...');
  apiD('POST','/api/flash/prepare',JSON.stringify({image:FW.sel})).then(function(p){
@@ -1369,7 +1434,8 @@ if(F10){
  q('fwStart').textContent='Start simulation';
  q('fwFailRow').style.setProperty('display','none','important');
  q('fwWord').style.maxWidth='100%';q('fwWord').style.width='100%';
- f10Call('status').then(function(j){q('fwScenarioLabel').classList.toggle('hidden',!!j.hardware);q('tabFirmware').click();return f10Poll();}).catch(function(e){fwMsg(e.message,'err');});
+   if(DEV)devInit();if(window.location.hash==='#firmware'||DEV)q('tabFirmware').click();
+   f10Poll();
 }
 })();
 </script></body></html>
@@ -3063,6 +3129,7 @@ async fn main() -> openaction::OpenActionResult<()> {
             "--f10-selftest" => Some(f10_trial::selftest()),
             "--f10-designer" => Some(f10_trial::serve()),
             "--installed-firmware-smoke" => Some(f10_trial::installed_smoke()),
+            "--develop-smoke" => Some(f10_trial::develop_smoke()),
             _ => None,
         };
         if let Some(result) = result {

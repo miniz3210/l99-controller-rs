@@ -267,6 +267,7 @@ pub(super) fn route(method: &str, path: &str, is_json: bool, body: &[u8], dir: &
     let mut s=c.state.lock().unwrap();
     let ok=|v:Value| designer_json("200 OK",&v);
     let blocked=|e:String| ok(json!({"error":e}));
+    if path.starts_with("/api/f10/dev-") { return dev_route(c,s,path,&v,dir,fonts); }
     let skin=if c.installed {saved_skin(repo).ok()} else {Some("Gaming 3D".into())};
     let fp=if c.installed {fingerprint(&inp).ok().map(|x|x.0)} else {None};
     let selected=if c.installed {
@@ -322,7 +323,8 @@ pub(super) fn route(method: &str, path: &str, is_json: bool, body: &[u8], dir: &
             if c.installed && c.hardware {
                 let x=l99_plugin::designer_extra::Extra{dir,fonts};
                 let live=l99_plugin::designer_extra::route("GET","/api/live",false,&[],&x);
-                if !live.is_some_and(|(_,v)|v["config"]["enabled"].as_bool()==Some(false)) {
+                if !live.is_some_and(|(_,v)| v["config"]["enabled"].as_bool()==Some(false)
+                      && v["state"]["running"].as_bool()==Some(false)) {
                     return blocked("Stop Live sending before flash preflight".into());
                 }
             }
@@ -459,4 +461,186 @@ pub(super) fn installed_smoke()->Result<(),String> {
     println!("INSTALLED_ROUTE_SMOKE=PASS (no COM, no write)");
     println!("INSTALLED_RUST_BUILD=PASS skin={} sha256={} crc={:08X} S3=OFF",candidate.skin,candidate.sha,candidate.crc);
     Ok(())
+}
+
+// ---- Develop flow (R1): S3 / HID experiments with two pinned images only. ----
+// Reached only through /api/f10/dev-* (the Designer opens it with #develop). The saved-skin flow above is not changed:
+// the develop selection lives in its own slot and never replaces or restores the normal candidate.
+struct DevPin { id: &'static str, file: &'static str, label: &'static str, sha: &'static str, crc: u32, s3: bool }
+static DEV_PINS: [DevPin; 2] = [
+    DevPin { id: "s3", file: "DEV_S3_83FC11A8.bin", label: "DEVELOP S3 experiment (Gaming 3D, Flash 2 plus 4 S3 records)", sha: "83FC11A84B55AC5CF382CF7FAC6A8C8AC88BB76308B93F8D4C02C819A05B61F6", crc: 0x285F0C24, s3: true },
+    DevPin { id: "b0", file: "DEV_B0_31B3E8C3.bin", label: "DEVELOP rollback to the Flash 2 image (B0)", sha: "31B3E8C3E0AA3510FE3380C65FDDC55739671EF7F59AC9DC33F2C5D743C35BEC", crc: 0x6AC8BF83, s3: false },
+];
+static DEV_SELECTED: Mutex<Option<Candidate>> = Mutex::new(None);
+fn dev_dir() -> PathBuf { super::l99live_dir().join("firmware").join("develop") }
+fn dev_candidate(id: &str) -> Result<Candidate, String> {
+    let pin = DEV_PINS.iter().find(|p| p.id == id).ok_or("Unknown develop image")?;
+    let image = dev_dir().join(pin.file);
+    let len = std::fs::metadata(&image).map(|m| m.len()).map_err(|_| format!("Develop image is not provisioned: {}", image.display()))?;
+    if len != SIZE as u64 { return Err("Develop image has the wrong size".into()); }
+    Ok(Candidate { image, sha: pin.sha.into(), crc: pin.crc, skin: pin.label.into(), fp: "DEVELOP".into() })
+}
+fn dev_status(c: &Session, s: &State) -> Value {
+    let sel = DEV_SELECTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let pins: Vec<Value> = DEV_PINS.iter().map(|p| {
+        let path = dev_dir().join(p.file);
+        let present = std::fs::metadata(&path).map(|m| m.len()).ok() == Some(SIZE as u64);
+        json!({"id": p.id, "label": p.label, "file": p.file, "sha256": p.sha, "crc": format!("{:08X}", p.crc), "s3": p.s3, "present": present, "path": path})
+    }).collect();
+    json!({"develop": true, "busy": s.busy, "attempted": s.attempted, "status": s.status, "hardware": c.hardware, "installed": c.installed,
+        "saved_skin": "develop (pinned images)",
+        "image_name": sel.as_ref().and_then(|x| x.image.file_name().and_then(|n| n.to_str())), "image_path": sel.as_ref().map(|x| &x.image),
+        "image_skin": sel.as_ref().map(|x| &x.skin), "image_sha256": sel.as_ref().map(|x| &x.sha), "exe_sha256": c.exe,
+        "crc": sel.as_ref().map(|x| format!("{:08X}", x.crc)), "stale_candidate": false, "settings_fingerprint": Value::Null, "pins": pins})
+}
+fn dev_route(c: &'static Session, mut s: std::sync::MutexGuard<'static, State>, path: &str, v: &Value, dir: &std::path::Path, fonts: &std::path::Path) -> DesignerResponse {
+    let ok = |v: Value| designer_json("200 OK", &v);
+    let blocked = |e: String| ok(json!({"error": e}));
+    if !c.installed { return blocked("The develop flow needs the installed Designer".into()); }
+    let sel = DEV_SELECTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match path {
+        "/api/f10/dev-status" => ok(dev_status(c, &s)),
+        "/api/f10/dev-select" => {
+            if s.busy || s.attempted { return blocked("Session busy or already used".into()); }
+            match dev_candidate(v["id"].as_str().unwrap_or("")) {
+                Ok(x) => { *DEV_SELECTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(x); ok(dev_status(c, &s)) }
+                Err(e) => blocked(e),
+            }
+        }
+        "/api/f10/dev-build" => blocked("The develop flow does not build. Select one of the pinned images.".into()),
+        "/api/f10/dev-check" => {
+            let Some(x) = sel else { return blocked("Select a develop image first".into()); };
+            if v["sha"].as_str() != Some(x.sha.as_str()) { return blocked("Candidate changed; reopen Firmware and check the selected SHA-256".into()); }
+            match pinned_image(&x) {
+                Ok(_) => ok(json!({"message": format!("{}: SHA-256 {} and screen CRC {:08X} match. No COM port opened.", x.skin, x.sha, x.crc)})),
+                Err(e) => blocked(e),
+            }
+        }
+        "/api/f10/dev-preflight" => {
+            if s.busy || s.attempted { return blocked("Session busy or already used".into()); }
+            let Some(candidate) = sel else { return blocked("Select a develop image first".into()); };
+            if v["sha"].as_str() != Some(candidate.sha.as_str()) { return blocked("Candidate changed; reopen Firmware and check the selected SHA-256".into()); }
+            let stock = l99_plugin::flash_ui::route("GET", "/api/flash/state", false, &[], dir, fonts);
+            if !stock.is_some_and(|(_, w)| w["stock"]["verified"].as_bool() == Some(true)) { return blocked("Verify stock firmware in step 1 first".into()); }
+            if c.hardware {
+                let x = l99_plugin::designer_extra::Extra { dir, fonts };
+                let live = l99_plugin::designer_extra::route("GET", "/api/live", false, &[], &x);
+                if !live.is_some_and(|(_, w)| w["config"]["enabled"].as_bool() == Some(false) && w["state"]["running"].as_bool() == Some(false)) {
+                    return blocked("Stop Live sending before flash preflight".into());
+                }
+            }
+            let scenario = v["scenario"].as_str().unwrap_or("ok").to_string();
+            if !["ok", "unknown", "mismatch", "restart"].contains(&scenario.as_str()) || (c.hardware && scenario != "ok") { return blocked("Invalid scenario".into()); }
+            s.busy = true; s.status = json!({"phase": "Preflight"}); drop(s);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let spawned = std::thread::Builder::new().name("l99-dev-worker".into()).spawn(move || {
+                let result = std::panic::catch_unwind(move || {
+                    if c.hardware { pinned_image(&candidate)?; let p = port()?; real(c, &candidate, &p, tx, rx) }
+                    else { pinned_image(&candidate)?; simulated(c, &candidate, &scenario, tx, rx) }
+                });
+                let mut s = c.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.pending = None; s.busy = false;
+                s.status = match result { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"phase": "Blocked", "error": e}), Err(_) => json!({"phase": "Worker failed", "error": "Do not retry blindly"}) };
+            });
+            if let Err(e) = spawned { c.state.lock().unwrap().busy = false; return blocked(e.to_string()); }
+            ok(json!({"message": "Preflight started"}))
+        }
+        "/api/f10/dev-start" | "/api/f10/dev-cancel" => {
+            let start = path.ends_with("-start");
+            if s.pending.is_none() { return blocked("No active confirmation".into()); }
+            if start && (v["agree"].as_bool() != Some(true) || v["word"].as_str() != s.status["phrase"].as_str()) { return blocked("Confirmation did not match; no write started".into()); }
+            if start {
+                let Some(x) = sel.as_ref() else { return blocked("Develop image changed; cancel and select again".into()); };
+                if !confirmation_matches(v, &s.status, x, &c.exe) { return blocked("Confirmation does not match the pending image and EXE".into()); }
+                if let Err(e) = pinned_image(x) { return blocked(e); }
+                let exe = match std::env::current_exe().and_then(std::fs::read) { Ok(b) => b, Err(e) => return blocked(e.to_string()) };
+                if !sha256_hex(&exe).eq_ignore_ascii_case(&c.exe) { return blocked("Running EXE hash changed; restart Designer".into()); }
+            }
+            let tx = s.pending.take().unwrap();
+            if tx.try_send(start).is_err() { return blocked("Confirmation expired".into()); }
+            if start && c.hardware { s.attempted = true; }
+            s.status = json!({"phase": if start {"Connecting"} else {"Cancelled"}});
+            ok(json!({"message": if start {"Confirmed"} else {"Cancelled"}}))
+        }
+        _ => designer_error("404 Not Found", "NOT_FOUND"),
+    }
+}
+/// Offline acceptance of the develop flow in simulation: no COM port, no write, the normal candidate stays as it was.
+pub(super) fn develop_smoke() -> Result<(), String> {
+    simulate()?;
+    init_installed(false)?;
+    let c = SESSION.get().ok_or("No installed session")?;
+    let ctx = super::DesignerCtx::live(47099);
+    let raw = |op: &str, v: Value| super::designer_route("POST", &format!("/api/f10/{op}"), Some("127.0.0.1:47099"), Some("application/json"), &serde_json::to_vec(&v).unwrap(), &ctx);
+    let call = |op: &str, v: Value| -> Result<Value, String> { serde_json::from_slice(&raw(op, v).body).map_err(|e| e.to_string()) };
+    let tok = c.token.clone();
+    let st = call("dev-status", json!({"token": tok}))?;
+    if st["develop"].as_bool() != Some(true) || st["installed"].as_bool() != Some(true) || st["hardware"].as_bool() != Some(false) || st["pins"].as_array().map(|a| a.len()) != Some(2) {
+        return Err(format!("Develop status contract failed: {st}"));
+    }
+    for p in st["pins"].as_array().unwrap() {
+        if p["present"].as_bool() != Some(true) { return Err(format!("Develop image is not provisioned: {}", p["path"])); }
+    }
+    if raw("dev-status", json!({"token": "bad"})).status != "403 Forbidden" { return Err("Token guard failed for the develop routes".into()); }
+    let normal0 = call("status", json!({"token": tok}))?["image_sha256"].clone();
+    if call("dev-select", json!({"token": tok, "id": "night"}))?.get("error").is_none() { return Err("Unknown develop image was accepted".into()); }
+    let sel = call("dev-select", json!({"token": tok, "id": "s3"}))?;
+    if sel["image_sha256"].as_str() != Some(DEV_PINS[0].sha) || sel["crc"].as_str() != Some("285F0C24") { return Err(format!("S3 pin was not selected: {sel}")); }
+    if call("status", json!({"token": tok}))?["image_sha256"] != normal0 { return Err("Develop selection changed the normal candidate".into()); }
+    let sha = DEV_PINS[0].sha;
+    let wrong = call("dev-check", json!({"token": tok, "sha": "stale"}))?;
+    if !wrong["error"].as_str().is_some_and(|x| x.starts_with("Candidate changed")) { return Err("Stale develop check was accepted".into()); }
+    let good = call("dev-check", json!({"token": tok, "sha": sha}))?;
+    if !good["message"].as_str().is_some_and(|x| x.contains("No COM port opened")) { return Err(format!("Develop check failed: {good}")); }
+    let stale = call("dev-preflight", json!({"token": tok, "sha": "stale"}))?;
+    if !stale["error"].as_str().is_some_and(|x| x.starts_with("Candidate changed")) { return Err("Stale develop preflight was accepted".into()); }
+    let idle = || { for _ in 0..600 { if !c.state.lock().unwrap().busy { return true; } std::thread::sleep(std::time::Duration::from_millis(50)); } false };
+    let unknown = call("dev-preflight", json!({"token": tok, "sha": sha, "scenario": "unknown"}))?;
+    if unknown["message"] != "Preflight started" { return Err(format!("Unknown-profile preflight failed: {unknown}")); }
+    if !idle() { return Err("Unknown-profile run did not finish".into()); }
+    let us = c.state.lock().unwrap().status.clone();
+    if us["verified"].as_bool() != Some(false) || !us["message"].as_str().is_some_and(|x| x.contains("Unknown profile")) { return Err(format!("Unknown profile was not refused: {us}")); }
+    let prep = call("dev-preflight", json!({"token": tok, "sha": sha, "scenario": "ok"}))?;
+    if prep["message"] != "Preflight started" { return Err(format!("Develop preflight failed: {prep}")); }
+    let mut pending = Value::Null;
+    for _ in 0..600 { let s = c.state.lock().unwrap().status.clone(); if s["phase"] == "Awaiting confirmation" { pending = s; break; } std::thread::sleep(std::time::Duration::from_millis(50)); }
+    if pending.is_null() { return Err("No develop confirmation reached".into()); }
+    let good = json!({"token": tok, "word": "L99", "agree": true, "sha": sha, "exe_sha256": c.exe, "confirmation_id": pending["confirmation_id"]});
+    for (key, value) in [("sha", json!("stale")), ("exe_sha256", json!("stale")), ("confirmation_id", json!("stale")), ("agree", json!(false)), ("word", json!("wrong"))] {
+        let mut bad = good.clone(); bad[key] = value;
+        if call("dev-start", bad)?.get("error").is_none() { return Err(format!("Invalid develop confirmation accepted: {key}")); }
+    }
+    let started = call("dev-start", good.clone())?;
+    if started["message"] != "Confirmed" { return Err(format!("Valid develop confirmation refused: {started}")); }
+    if !idle() { return Err("Simulated develop flash did not finish".into()); }
+    let fs = c.state.lock().unwrap().status.clone();
+    if !(fs["verified"] == true && fs["restart"] == "SIMULATED_SENT") { return Err(format!("Simulated develop flash did not verify: {fs}")); }
+    if call("dev-start", good)?.get("error").is_none() { return Err("Develop confirmation replay accepted".into()); }
+    println!("DEVELOP_PINS=S3 {} B0 {}", &DEV_PINS[0].sha[..8], &DEV_PINS[1].sha[..8]);
+    println!("DEVELOP_ROUTE_SMOKE=PASS (no COM, no write; unknown profile refused; wrong/stale/replay refused; Agree+L99 accepted in simulation; normal candidate unchanged)");
+    Ok(())
+}
+#[cfg(test)]
+mod develop_tests {
+    use super::*;
+    #[test]
+    fn pins_are_full_uppercase_sha256_and_distinct() {
+        for p in DEV_PINS.iter() {
+            assert_eq!(p.sha.len(), 64);
+            assert!(p.sha.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)));
+            assert!(!p.file.contains(['/', '\\']));
+        }
+        assert_ne!(DEV_PINS[0].sha, DEV_PINS[1].sha);
+        assert_ne!(DEV_PINS[0].file, DEV_PINS[1].file);
+        assert_ne!(DEV_PINS[0].id, DEV_PINS[1].id);
+    }
+    #[test]
+    fn pins_name_the_approved_images() {
+        assert!(DEV_PINS[0].sha.starts_with("83FC11A8") && DEV_PINS[0].crc == 0x285F0C24 && DEV_PINS[0].s3);
+        assert!(DEV_PINS[1].sha.starts_with("31B3E8C3") && DEV_PINS[1].crc == 0x6AC8BF83 && !DEV_PINS[1].s3);
+    }
+    #[test]
+    fn unknown_develop_id_is_refused_before_any_file_is_touched() {
+        for id in ["", "night", "S3", "../s3", "83FC11A8"] { assert!(dev_candidate(id).is_err()); }
+    }
 }

@@ -246,6 +246,8 @@ fn run_loop(dir: PathBuf, state: Arc<Mutex<LiveState>>, shared_weather: Arc<Mute
         }
         sleep_checking(&stop, Duration::from_millis(cfg.stats_interval_ms.max(500)));
     }
+    // Release the HID channel before reporting that Live has stopped.
+    drop(dev);
     with_state(&state, |s| s.running = false);
 }
 
