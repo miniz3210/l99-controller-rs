@@ -1,6 +1,36 @@
 <!-- DOC-SYNC: 20261215-R7 -->
 # The flash engine (`l99-fw::flash`)
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Flash 3 candidate and rollback (offline facts, no write)
+
+- S3 pin 83FC11A8: five identical copies on disk (FLASH3-R2 and four installed-firmware builds). Provisioned for develop as %APPDATA%\L99Live\firmware\develop\DEV_S3_83FC11A8.bin.
+- Rollback pin B0 = Flash 2 image 31B3E8C3: two copies on disk. Flash 2 record (flash_record.json): 2026-12-18 12:02, read-back verify MATCH, 497.8 s. Provisioned as DEV_B0_31B3E8C3.bin.
+- Excluded: 2EF4D21F (FLASH3-R1, superseded) and 0E849D5B (Night Circuit, S3 off, not for S3 experiments).
+- The develop images are copies; SHA-256 was checked before and after the copy and the copy never overwrites. Sources: local_analysis\installed-firmware\offline-1797607651376215200\OFFLINE_ONLY_RUST_GAMING_3D_S3_NOT_FOR_FLASH.bin and local_analysis\L99-B0-ASSET-R2-20261218-113540-01a288ef\l99build\OFFLINE_ONLY_RUST_GAMING_3D_P3B_NOT_FOR_FLASH.bin. The NOT_FOR_FLASH names are the offline naming; the develop flow identifies images by full SHA-256 only.
+- Historical Designer EXEs 64CE8DCA and 364B8D23 were not found under local_analysis by the R1 check. The pairing for a write would be the installed F0CA93E8 with the two pinned images; it needs the owner's explicit confirmation and authorization first.
+- The normal Firmware flow still refuses 83FC11A8 on purpose (self-test), so S3 is reachable only through #develop.
+- Procedure unchanged: USB cable mode, Fn + X + 0 + 6 (screen goes black), Live stop, full 18-byte profile gate, Agree + L99, read-back CRC match, then 4F. Write verification and bootloader exit are recorded separately. No keyboard firmware, MCU or bootloader change.
+
+#### Flash engine state
+
+No firmware write happened in this checkpoint. Flash 2 stays the known-good comparison baseline and must not be read as proof that Flash 3 passed. The write path, its gates and the 4F exit are unchanged by the develop flow; the develop routes reuse the same preflight, worker and confirmation code with the pinned image instead of a built candidate.
+<!-- L99-DOC-SYNC-R6 END -->
+
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-20: Doc Sync R5 checkpoint
+Live Flash UX R1: Layout is the default tab; an explicit #firmware link still opens Firmware. With Live active, OK requests Stop and preflight waits for the sender to release HID; Cancel leaves Live running and does not start preflight. If this attempt stopped Live, a terminal session prompts the user to resume manually after returning to normal mode. There is no automatic resume. Agree + L99 remains the separate write confirmation. The owner accepted the UX; the successful-write reminder was exercised in simulation, not by a new hardware flash.
+
+Flash 3/S3 remains paused. Preserve the full 18-byte profile, exact image/EXE binding and verify-before-4F checks.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 The part of a flash that does not depend on the bytes of the wire protocol: a state machine that drives a `FlashLink` through Connect, Transfer and Verify, block by block, and reports what happened.
 It is tested with a simulated link and a simulated clock (`l99-fw::flash_sim`).
 

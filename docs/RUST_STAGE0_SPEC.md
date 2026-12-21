@@ -1,8 +1,22 @@
 # L99 Rust-only plan: Stage 0 specification (DRAFT v0.4, 2026-12-13)
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Status note
+
+No change to the Stage 0 specification itself at this checkpoint. Current state: the develop flow R1 (pinned S3 and B0 images, #develop) is deployed in the installed Designer; no firmware write has happened since Flash 2; Flash 3 is paused. See the PROJECT_HANDOVER checkpoint of the same date.
+<!-- L99-DOC-SYNC-R6 END -->
+
 <!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
-## 2026-12-19: R1D checkpoint
-R1D passed offline acceptance and the deployment dry run. The later Designer screenshot shows a Night Circuit candidate built from the AppData runtime. It does not identify the running EXE hash or prove a firmware write. Flash remains paused.
+## 2026-12-20: Doc Sync R5 checkpoint
+Maintain the AULA L99 plug-in and its Designer on port 47099. Use the official OpenDeck distribution; do not build, deploy or maintain a custom opendeck.exe. Host grid sizing, first-row clipping and the bottom Property Inspector divider/collapse belong upstream. The feature request drafts are prepared, not posted.
+
+Live Flash UX R1: Layout is the default tab; an explicit #firmware link still opens Firmware. With Live active, OK requests Stop and preflight waits for the sender to release HID; Cancel leaves Live running and does not start preflight. If this attempt stopped Live, a terminal session prompts the user to resume manually after returning to normal mode. There is no automatic resume. Agree + L99 remains the separate write confirmation. The owner accepted the UX; the successful-write reminder was exercised in simulation, not by a new hardware flash.
+
+R1D passed offline acceptance and the deployment dry run. The later Designer screenshot shows a Night Circuit candidate built from the AppData runtime. The screenshot does not prove a firmware write. Flash remains paused.
 
 Flash 2 was previously verified on hardware through the Rust Designer trial: B0 Chrome, read-back CRC and 4F exit. Flash 3/S3 remains offline/simulation only. The saved-skin fix separated ordinary builds from S3 and moved confirmation into the Designer. R1B and R1C failed on redundant page allowlists; R1D removed that wrapper comparison, not the builder's existing checks. Candidate report SHA/CRC, structural checks and pre-write SHA/CRC remain. Do not describe the old allowlist as the current gate.
 

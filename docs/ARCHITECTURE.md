@@ -1,8 +1,27 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # Architecture
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Develop flow R1 (S3, HID and test experiments)
+
+- Entry: http://127.0.0.1:47099/#develop in a new tab. The normal flow and #firmware are unchanged. Develop works only in the installed Designer. OpenDeck itself is not changed.
+- Routes: /api/f10/dev-status, dev-select, dev-build (always refuses: develop never builds), dev-check, dev-preflight, dev-start, dev-cancel. One dispatch line in crates\l99-plugin\src\bin\f10_trial\mod.rs sends /api/f10/dev-* to the develop code at the end of that file (with 3 unit tests and the develop smoke). The page side is four anchored edits in aula_l99_opendeck.rs (DEV flag and devInit, f10Call prefix, open the Firmware tab, --develop-smoke).
+- Own selection slot: a develop selection never replaces the normal saved-skin candidate (checked by the smoke).
+- Only two images are accepted, by full SHA-256 and size, from %APPDATA%\L99Live\firmware\develop: S3 83FC11A8 (DEV_S3_83FC11A8.bin) and B0 31B3E8C3 (DEV_B0_31B3E8C3.bin). Anything else is refused.
+- Gates unchanged: stock verified, Live stopped, fresh 18-byte profile check, Agree + L99 bound to image and EXE, read-back CRC match.
+- Known cosmetic gaps (not fixed): the develop page still shows "No custom firmware yet." and a Delete custom firmware button. By the code that button has no develop route (expected 404); not tested, do not use it. After a real flash attempt the session is locked as in the normal flow; reopen the plug-in session before a rollback.
+<!-- L99-DOC-SYNC-R6 END -->
+
 <!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
-## 2026-12-19: R1D checkpoint
+## 2026-12-20: Doc Sync R5 checkpoint
+Maintain the AULA L99 plug-in and its Designer on port 47099. Use the official OpenDeck distribution; do not build, deploy or maintain a custom opendeck.exe. Host grid sizing, first-row clipping and the bottom Property Inspector divider/collapse belong upstream. The feature request drafts are prepared, not posted.
+
+Live Flash UX R1: Layout is the default tab; an explicit #firmware link still opens Firmware. With Live active, OK requests Stop and preflight waits for the sender to release HID; Cancel leaves Live running and does not start preflight. If this attempt stopped Live, a terminal session prompts the user to resume manually after returning to normal mode. There is no automatic resume. Agree + L99 remains the separate write confirmation. The owner accepted the UX; the successful-write reminder was exercised in simulation, not by a new hardware flash.
+
 - Maintained source and tools: `C:\temp\l99-controller-rs`. `C:\temp\l99-work` is disposable staging. Historical artifacts and evidence stay under `C:\temp\aula-l99-controller\local_analysis`; that project tree is documentation sync only, not a Git delivery target.
 - Installed inputs: `%APPDATA%\L99Live\firmware\stock`, `firmware\base\screen_base.bin`, `home_layout.json`, `layout.json`, saved skin assignments and runtime assets/fonts. The latest screenshot confirms BASE, both layouts and output are under `L99Live`. `firmware\out\<build-id>` holds the image and candidate manifest; `firmware\history` is the intended flash evidence location.
 - BASE is provisioned from the verified historical copy (127,599,044 bytes, SHA-256 `77C3FAA688F17B769DD8A37F078BA7A9F03372F2BF16F6C3E7D0BC562451417B`, screen CRC32 `1B424778`). It is not the stock file. Stock-to-BASE derivation has not been demonstrated. Keep the historical artifact and the migration report. The maintained migration tool is `tools\L99-FIRMWARE-RUNTIME-MIGRATE-R1.ps1` in the Rust repo.

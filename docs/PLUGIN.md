@@ -1,5 +1,28 @@
 # The OpenDeck plugin and Designer (crate l99-plugin)
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Plug-in state at this checkpoint
+
+- Installed com.aula.l99.exe: F0CA93E8539C8236D19642273F3556F3E4BBAF51BF0158BBF25014D40F0FB5BB (develop flow R1 plus the Send live data label). Previous installed EXE 129996E1 (Live Flash UX R1) is kept as the backup of the deploy run.
+- Live tab: the checkbox and the Resume prompt are meant to read "Send live data" (source has it in two places; visual check pending). Live behaviour is unchanged; Live stays OFF until switched on.
+- Live Flash UX R1 (unchanged): Layout opens by default and #firmware still opens Firmware. With Live running, Flash asks OK or Cancel; OK stops Live and waits for the sender to release HID before the preflight; Cancel leaves Live alone. After the session the Resume must be done by hand.
+- Develop: open http://127.0.0.1:47099/#develop in a new tab. It shows a DEVELOP badge and two pinned image buttons. Use Check only; do not start a flash without the owner's explicit authorization.
+<!-- L99-DOC-SYNC-R6 END -->
+
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-20: Doc Sync R5 checkpoint
+Live Flash UX R1: Layout is the default tab; an explicit #firmware link still opens Firmware. With Live active, OK requests Stop and preflight waits for the sender to release HID; Cancel leaves Live running and does not start preflight. If this attempt stopped Live, a terminal session prompts the user to resume manually after returning to normal mode. There is no automatic resume. Agree + L99 remains the separate write confirmation. The owner accepted the UX; the successful-write reminder was exercised in simulation, not by a new hardware flash.
+
+Owner-reported dongle regression: sustained Live updates and Page 22 Btn0/Btn1 with Live enabled passed without observed issues. This is a functional check, not a Raw Input capture or proof of all touch/HID combinations.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 One program, `aula_l99_opendeck`, is the OpenDeck plugin `com.aula.l99` and hosts the web Designer on `http://127.0.0.1:47099/` (localhost only, Host check, JSON only).
 It is the Rust plugin that is installed today, moved into this repository and changed in four ways: no Python, user skins, a Firmware tab, and a Live tab.
 

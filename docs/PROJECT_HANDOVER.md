@@ -1,8 +1,108 @@
 # Project handover
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Evidence levels at this checkpoint
+
+| Level | Status |
+|---|---|
+| Offline build and unit tests | PASS. Develop flow R1 stage run L99-DEVELOP-FLOW-R1-20261221-104938-bf2256d7: cargo build exit 0; cargo test (l99-plugin, bin aula_l99_opendeck, features device,vfont) exit 0 with 3 develop unit tests; existing --f10-selftest PASS. |
+| Simulation | PASS. --develop-smoke: no COM, no write; unknown profile refused; wrong, stale and replayed confirmations refused; Agree + L99 accepted in simulation only; the normal candidate is unchanged. |
+| Installed | DEPLOYED. L99-DEVELOP-DEPLOY-R1-20261221-112222-01a29856, RESULT=PASS_DEPLOY: installed com.aula.l99.exe changed from 129996E1 to F0CA93E8; --f10-selftest and --develop-smoke PASS from the installed EXE. |
+| Real device | Owner screenshot shows the develop page on the installed Designer (DEVELOP and HARDWARE ENABLED badges, stock verified, two pinned buttons). Not reported yet: Check only on a pinned image, Live OFF/ON dongle capture, S3 capture. |
+| Firmware write | NONE in this checkpoint. Flash 3 is not done. The latest hardware-verified write remains Flash 2. |
+
+#### Paused: owner is remote
+
+The owner cannot do physical steps for now. Paused, not failed: the Live OFF/ON dongle baseline (L99-RAWINPUT-R4.ps1), the S3 capture and Flash 3. This sync and the commit-scope review were done instead.
+
+#### Identities (full SHA-256)
+
+| Item | SHA-256 | Notes |
+|---|---|---|
+| Installed EXE before | 129996E14645FF151EFC8F84227E5610A6FA6DFDDA8BE24D6B04C445035FC167 | Live Flash UX R1, 10,024,448 bytes |
+| Installed EXE now | F0CA93E8539C8236D19642273F3556F3E4BBAF51BF0158BBF25014D40F0FB5BB | develop flow R1 plus the Send live data label, 10,095,616 bytes |
+| S3 pin | 83FC11A84B55AC5CF382CF7FAC6A8C8AC88BB76308B93F8D4C02C819A05B61F6 | screen CRC32 285F0C24; S3_ONLY_AUDIT=PASS, 4 changed S3 records, 16 rectangle words; offline and simulation only |
+| B0 rollback pin (Flash 2 image) | 31B3E8C3E0AA3510FE3380C65FDDC55739671EF7F59AC9DC33F2C5D743C35BEC | screen CRC32 6AC8BF83; hardware write recorded |
+| f10_trial/mod.rs | B0BDFAFEDAC6D9DC4B9DC8491C5B01CF0B2E6AD96EB0C68265C50CB9D4DBEBE0 -> 2D0D677424668C9C1DC160C4A772A5DE0965874E118B0502BE46E438AE8DC53D | before and after the develop patch |
+| aula_l99_opendeck.rs | F32DD431BF95CEC644085B6AF8C70E4506A17317E0343449753954345BD8B82C -> EDD0DD6E96087872E89D34132AC4045EE35AFC5F8B59DDD865453BAC3418271E | before and after the develop patch |
+
+18-byte device profile accepted by the installed release (crates\l99-fw\src\flash_wire.rs:45): 01 17 01 24 81 00 BA EE 50 4F AA EF FF 00 21 AA EF 00.
+
+#### Doc Sync R5 and Live label state (read-only checks L99-HANDOVER-CHECK-R1-20261221-101625-84992b8e and R2-20261221-102432-ffb5155b)
+
+- R5: run folder L99-DOC-SYNC-R5-20261220-130912-01a29392 holds manifest.csv and backups of the 19 files but no log. All 19 files carry the R5 marker with last write 2026-12-20 13:09:12. No RESULT=PASS_DOC_SYNC line was kept, so R5 is recorded as applied, result not retained. R5 was not re-run.
+- Live label: run folder L99-LIVE-LABEL-R1-20261220-131639-01a29398 holds only aula_l99_opendeck.rs.before. The source contains "Send live data" in two places (checkbox, Resume prompt) and was copied into the develop stage build, so the F0CA93E8 EXE is expected to carry it. A visual check in the installed Designer has not been reported.
+
+#### Raw Input captures (R3 and R4)
+
+- Three R3 captures are real: nocable-Full 08:43, nocable-Live 08:55 (only P21_1, P22_B5, HOME_VOL) and cable-Full 09:10, all on the morning of 2026-12-18, before Flash 2 (12:02) and before the Live plug-in work. In them P21 "1" and P22 B5 are INDISTINGUISHABLE; no missed or duplicate events were seen. Reference only for the old image, not a Live OFF/ON baseline.
+- The R4 runs dongle-nocable-Live (2026-12-18 14:47) and dongle-s3-S3 (13:38) were SELFTEST only with no events captured. Every run under C:\temp\l99-work is a SELFTEST.
+- No Live OFF/ON baseline and no S3 capture exist. The owner's dongle Live acceptance of 2026-12-19 (sustained updates, Page 22 Btn0 and Btn1 OK, 731 packets sent, 0 failed) is a functional check, not a Raw Input capture.
+
+#### Flash 3 candidate and rollback (offline facts, no write)
+
+- S3 pin 83FC11A8: five identical copies on disk (FLASH3-R2 and four installed-firmware builds). Provisioned for develop as %APPDATA%\L99Live\firmware\develop\DEV_S3_83FC11A8.bin.
+- Rollback pin B0 = Flash 2 image 31B3E8C3: two copies on disk. Flash 2 record (flash_record.json): 2026-12-18 12:02, read-back verify MATCH, 497.8 s. Provisioned as DEV_B0_31B3E8C3.bin.
+- Excluded: 2EF4D21F (FLASH3-R1, superseded) and 0E849D5B (Night Circuit, S3 off, not for S3 experiments).
+- The develop images are copies; SHA-256 was checked before and after the copy and the copy never overwrites. Sources: local_analysis\installed-firmware\offline-1797607651376215200\OFFLINE_ONLY_RUST_GAMING_3D_S3_NOT_FOR_FLASH.bin and local_analysis\L99-B0-ASSET-R2-20261218-113540-01a288ef\l99build\OFFLINE_ONLY_RUST_GAMING_3D_P3B_NOT_FOR_FLASH.bin. The NOT_FOR_FLASH names are the offline naming; the develop flow identifies images by full SHA-256 only.
+- Historical Designer EXEs 64CE8DCA and 364B8D23 were not found under local_analysis by the R1 check. The pairing for a write would be the installed F0CA93E8 with the two pinned images; it needs the owner's explicit confirmation and authorization first.
+- The normal Firmware flow still refuses 83FC11A8 on purpose (self-test), so S3 is reachable only through #develop.
+- Procedure unchanged: USB cable mode, Fn + X + 0 + 6 (screen goes black), Live stop, full 18-byte profile gate, Agree + L99, read-back CRC match, then 4F. Write verification and bootloader exit are recorded separately. No keyboard firmware, MCU or bootloader change.
+
+#### Deploy and rollback record
+
+- Deploy script: L99-DEVELOP-DEPLOY-R1.ps1 (a separate script, because L99-PLUGIN-DEPLOY-R1 requires an R2-format summary.json). It changes only the installed com.aula.l99.exe, with a hash-checked backup.
+- Run folder: C:\temp\aula-l99-controller\local_analysis\L99-DEVELOP-DEPLOY-R1-20261221-112222-01a29856 (console-deploy.log, backup\com.aula.l99.exe = 129996E1, deploy-info.json).
+- Rollback: run the same script with -RollbackFrom <that run folder> -Confirm ROLLBACK-PLUGIN (dry run first, without -Confirm; OpenDeck must be quit). Rollback has not been executed, so it is written but not qualified in practice.
+
+#### Git state (read-only checks; no commit or push in this checkpoint)
+
+- C:\temp\l99-controller-rs: local main and origin/main were at 846fa12 at the R1 check; the index was empty. Uncommitted modified files (12): README.md, CHANGELOG.md, docs\ARCHITECTURE.md, docs\DECISIONS.md, docs\FIRMWARE_PATCHER.md, docs\FLASH_ENGINE.md, docs\PLUGIN.md, docs\PROJECT_HANDOVER.md, docs\RUST_STAGE0_SPEC.md and, in crates\l99-plugin\src, bin\aula_l99_opendeck.rs, bin\f10_trial\mod.rs, live.rs.
+- aula_l99_opendeck.rs mixes three changes: Live Flash UX, the Send live data label and the develop flow. The develop stage build was made from this combined working tree.
+- This sync edits the 9 Rust repo docs again; they stay uncommitted until the owner asks. Only C:\temp\l99-controller-rs is committed or pushed, with explicit file names and never git add -A.
+
+#### Folder and Git rules (unchanged)
+
+| Folder | Use | Commit or push |
+|---|---|---|
+| C:\temp\l99-controller-rs | Official Rust repo: source, tools, tests, repo docs | The only repo that is committed or pushed, only on explicit request, only the files named for that round |
+| C:\temp\aula-l99-controller | Project docs, research, evidence, handover (docs); logs, reports, manifests, patches, ZIPs and candidate EXEs (local_analysis) | Never committed or pushed; documentation sync and evidence only |
+| C:\temp\l99-work | Temp: downloads, extraction, staged source, test runs, Cargo target | Never; official deliverables and evidence must not live only here |
+| %APPDATA%\L99Live | Installed runtime: Designer settings, assets, fonts, firmware\stock, base, out, history, develop | Never in Git; not a temp folder |
+
+One run ID per execution and archive; old runs are not moved or overwritten. PowerShell 7 with -ExecutionPolicy Bypass for .ps1.
+
+#### Open items
+
+- Paused while the owner is remote: Live OFF/ON dongle baseline (L99-RAWINPUT-R4.ps1), S3 capture, Flash 3 (needs the owner's final pairing and explicit authorization).
+- Not yet reported: Check only on the S3 pin (opens no COM port); visual check that the Live tab and the Resume prompt read "Send live data".
+- Develop page polish: stale "No custom firmware yet." text and an unused Delete button.
+- Designer-only Auto Fit (port 47099 Layout preview only) is not implemented.
+- Commit-scope review prepared (L99-COMMIT-REVIEW-R1.ps1, read-only); its result is not recorded here.
+- Not done and not needing a flash: candidate tamper test, full select and delete flow, stock-to-BASE derivation (the runtime BASE is a verified historical copy).
+- OpenDeck: R16 custom EXE is a historical experiment (built, not deployed); use official OpenDeck. The English upstream issue and PR texts are drafted, not posted.
+
+#### Next chat: first task when the owner can touch the device
+
+1. Check only on the S3 pin in #develop (no COM). 2. L99-RAWINPUT-R4.ps1 on the dongle, Live OFF then Live ON, Btn0 and Btn1 (no flash). 3. Owner confirms the final pairing (installed EXE, S3 image, B0 rollback image, 18-byte profile) and explicitly authorizes Flash 3. 4. After a write and a bootloader exit: dongle S3 capture (-Label dongle-s3 -Phase S3), Page 21 Mini Numpad, Page 22 keys, manual Resume of Live. Do not add the Main status bar background change to the S3 image without checking the final image first.
+<!-- L99-DOC-SYNC-R6 END -->
+
 <!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
-## 2026-12-19: R1D checkpoint
-R1D passed offline acceptance and the deployment dry run. The later Designer screenshot shows a Night Circuit candidate built from the AppData runtime. It does not identify the running EXE hash or prove a firmware write. Flash remains paused.
+## 2026-12-20: Doc Sync R5 checkpoint
+Maintain the AULA L99 plug-in and its Designer on port 47099. Use the official OpenDeck distribution; do not build, deploy or maintain a custom opendeck.exe. Host grid sizing, first-row clipping and the bottom Property Inspector divider/collapse belong upstream. The feature request drafts are prepared, not posted.
+
+### Live Flash UX and regression
+Live Flash UX R1: Layout is the default tab; an explicit #firmware link still opens Firmware. With Live active, OK requests Stop and preflight waits for the sender to release HID; Cancel leaves Live running and does not start preflight. If this attempt stopped Live, a terminal session prompts the user to resume manually after returning to normal mode. There is no automatic resume. Agree + L99 remains the separate write confirmation. The owner accepted the UX; the successful-write reminder was exercised in simulation, not by a new hardware flash.
+
+Owner-reported dongle regression: sustained Live updates and Page 22 Btn0/Btn1 with Live enabled passed without observed issues. This is a functional check, not a Raw Input capture or proof of all touch/HID combinations.
+
+Live Flash UX R1 build: `L99-LIVE-FLASH-UX-R1-20261219-123522-01a28e4c`. The installed plug-in and candidate matched SHA-256 `129996E14645FF151EFC8F84227E5610A6FA6DFDDA8BE24D6B04C445035FC167` and size 10,024,448 bytes. The repeat deployment check `L99-PLUGIN-DEPLOY-R1-20261219-205408-01a29015` stopped because the EXE was already installed and changed nothing. This is not a new deployment or rollback record. The owner previously confirmed the port 47099 EXE check; the repeat check compared files on disk. Evidence stays in `C:\temp\aula-l99-controller\local_analysis`.
+
+R1D passed offline acceptance and deployment dry run. A later Designer screenshot showed a Night Circuit candidate built from the AppData runtime, not a firmware write.
 
 ### Runtime and storage
 - Maintained source and tools: `C:\temp\l99-controller-rs`. `C:\temp\l99-work` is disposable staging. Historical artifacts and evidence stay under `C:\temp\aula-l99-controller\local_analysis`; that project tree is documentation sync only, not a Git delivery target.
@@ -31,12 +131,15 @@ Flash 2 was previously verified on hardware through the Rust Designer trial: B0 
 - `Check only` validates the selected candidate without COM. Image ready and Hardware enabled do not mean written. No external approval file is required by the current confirmation design. Keep the exact image/EXE and pending confirmation ID binding, full 18-byte profile gate, USB cable mode and Fn+X+0+6 prerequisite, Agree + L99, and CRC match before 4F. Cancel/timeout retains red Failed. Record verified write and bootloader exit separately. No flash is authorised by this checkpoint.
 
 ### Next actions
-1. With flash paused, verify the running plugin EXE SHA on port 47099, then run Check only and reopen Designer to verify recovery of the matching saved-settings candidate. Preserve the actual migration/deployment logs and rollback path if available; do not infer them from a screenshot.
-2. Recheck sustained Dongle Live after the runtime update. The owner previously confirmed sustained updates; touch/HID coexistence is not proven without a capture. Candidate tamper and full selection/deletion lifecycle are not closed by the R1D gates.
-3. Keep S3 separate. No S3 hardware result or new firmware write is recorded. Do not reflash Flash 2 just to verify the PC runtime. Review Rust source/docs locally; owner alone decides commit/push.
+Next task: Designer-only Layout Auto Fit, not implemented. Fit the preview to the actual viewport width and height, keep the first row top-aligned and reachable when scrolling, and preserve logical drag/drop coordinates. Validate 4x4 and 4x3 at 1280x720 with Windows 125% scaling and a shorter window. No OpenDeck host change or firmware rebuild is required.
+
+Open firmware checks: candidate tamper, full selection/deletion lifecycle and stock-to-BASE derivation. Flash 2 is historical hardware evidence; Flash 3/S3 remains paused. Do not write firmware or open COM for doc sync. The last confirmed Rust push is `846fa12`; no later Live Flash UX commit/push is confirmed. Only `C:\temp\l99-controller-rs` may be committed/pushed when separately requested. The project repository is documentation-only.
 
 ### Scanner requirements
 Checksum scanner requirements: quick/deep modes; quick target under 30 seconds; deep cache keyed by source and patched SHA plus scanner version, algorithms and region map; native CRC, multiprocessing independent jobs, mmap/memoryview, no per-candidate full-region rescans, progress and phase timings. These are requirements, not newly measured results.
+
+### Archived host experiment
+OpenDeck R16 is a historical experiment only: Windows release build passed; UI acceptance and deployment were not performed. Artifact: `local_analysis\OPENDECK-MODERNIZE-R16-INTEGRATED-20261220-123103-01a2936f\isolated-target-01a29380\opendeck.exe`, SHA-256 `E0422854FA34F3242C1EBC1948F417B35F146344F120DB6A4A8AFA378B3F54ED`. Do not use it as the plug-in release or as a dependency.
 <!-- L99-CURRENT-CHECKPOINT-20261219 END -->
 
 Earlier material below is retained for history or design context. Use the checkpoint above for current status.

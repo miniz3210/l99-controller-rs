@@ -1,5 +1,30 @@
 # Decisions
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Decisions recorded at this checkpoint
+
+- The develop flow is a separate path (#develop, /api/f10/dev-*) so the saved-skin Firmware flow is not touched. Reason: S3 and HID experiments need images that the normal flow refuses on purpose.
+- Develop accepts only two images identified by full SHA-256: S3 83FC11A8 and the Flash 2 rollback 31B3E8C3. It never builds and never uses the saved skin. Reason: an earlier Night Circuit build produced Gaming 3D, and S3 audits need the Flash 2 image as baseline.
+- All flash gates stay as they are (stock verified, Live stop, full 18-byte profile, Agree + L99, read-back CRC). No external approval file.
+- Only the AULA L99 plug-in and the port 47099 Designer are developed. OpenDeck itself is not modified; the R16 custom EXE stays a historical experiment.
+- A separate deploy script is used for the develop EXE because L99-PLUGIN-DEPLOY-R1 requires an R2-format summary.json.
+- Doc sync only writes Markdown. Commit and push of C:\temp\l99-controller-rs happen only on explicit request, with named files.
+<!-- L99-DOC-SYNC-R6 END -->
+
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-20: Doc Sync R5 checkpoint
+Maintain the AULA L99 plug-in and its Designer on port 47099. Use the official OpenDeck distribution; do not build, deploy or maintain a custom opendeck.exe. Host grid sizing, first-row clipping and the bottom Property Inspector divider/collapse belong upstream. The feature request drafts are prepared, not posted.
+
+OpenDeck R16 is a historical experiment only: Windows release build passed; UI acceptance and deployment were not performed. Artifact: `local_analysis\OPENDECK-MODERNIZE-R16-INTEGRATED-20261220-123103-01a2936f\isolated-target-01a29380\opendeck.exe`, SHA-256 `E0422854FA34F3242C1EBC1948F417B35F146344F120DB6A4A8AFA378B3F54ED`. Do not use it as the plug-in release or as a dependency.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 | # | Decision | Date |
 |---|---|---|
 | D1 | Rust only, single executable, no Python or external tools at run time | 2026-12-13 |

@@ -1,6 +1,38 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # l99-controller-rs
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Evidence levels at this checkpoint
+
+| Level | Status |
+|---|---|
+| Offline build and unit tests | PASS. Develop flow R1 stage run L99-DEVELOP-FLOW-R1-20261221-104938-bf2256d7: cargo build exit 0; cargo test (l99-plugin, bin aula_l99_opendeck, features device,vfont) exit 0 with 3 develop unit tests; existing --f10-selftest PASS. |
+| Simulation | PASS. --develop-smoke: no COM, no write; unknown profile refused; wrong, stale and replayed confirmations refused; Agree + L99 accepted in simulation only; the normal candidate is unchanged. |
+| Installed | DEPLOYED. L99-DEVELOP-DEPLOY-R1-20261221-112222-01a29856, RESULT=PASS_DEPLOY: installed com.aula.l99.exe changed from 129996E1 to F0CA93E8; --f10-selftest and --develop-smoke PASS from the installed EXE. |
+| Real device | Owner screenshot shows the develop page on the installed Designer (DEVELOP and HARDWARE ENABLED badges, stock verified, two pinned buttons). Not reported yet: Check only on a pinned image, Live OFF/ON dongle capture, S3 capture. |
+| Firmware write | NONE in this checkpoint. Flash 3 is not done. The latest hardware-verified write remains Flash 2. |
+
+#### Paused: owner is remote
+
+The owner cannot do physical steps for now. Paused, not failed: the Live OFF/ON dongle baseline (L99-RAWINPUT-R4.ps1), the S3 capture and Flash 3. This sync and the commit-scope review were done instead.
+<!-- L99-DOC-SYNC-R6 END -->
+
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-20: Doc Sync R5 checkpoint
+Maintain the AULA L99 plug-in and its Designer on port 47099. Use the official OpenDeck distribution; do not build, deploy or maintain a custom opendeck.exe. Host grid sizing, first-row clipping and the bottom Property Inspector divider/collapse belong upstream. The feature request drafts are prepared, not posted.
+
+Next task: Designer-only Layout Auto Fit, not implemented. Fit the preview to the actual viewport width and height, keep the first row top-aligned and reachable when scrolling, and preserve logical drag/drop coordinates. Validate 4x4 and 4x3 at 1280x720 with Windows 125% scaling and a shorter window. No OpenDeck host change or firmware rebuild is required.
+
+Open firmware checks: candidate tamper, full selection/deletion lifecycle and stock-to-BASE derivation. Flash 2 is historical hardware evidence; Flash 3/S3 remains paused. Do not write firmware or open COM for doc sync. The last confirmed Rust push is `846fa12`; no later Live Flash UX commit/push is confirmed. Only `C:\temp\l99-controller-rs` may be committed/pushed when separately requested. The project repository is documentation-only.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 Unofficial Rust tools for the AULA L99 keyboard and its 320 x 480 touch screen: an OpenDeck plugin with a web Designer, screen previews, a skin system, an offline screen-image patcher with built-in safety checks, a flash engine that is only tested against a simulated device, and live data for the keyboard's clock.
 
 > **Status: work in progress, no installer.** The plugin is built from source. **Nothing in this repository can write to the screen's flash**: the flash engine in `l99-fw` drives a simulated link only ([docs/FLASH_ENGINE.md](docs/FLASH_ENGINE.md)), and the Designer's flash button plays a simulation. The only code that opens a device is the Live tab's keyboard link (wired USB), and it is **off until you switch it on**. No firmware is distributed here.

@@ -1,5 +1,25 @@
 # Firmware patcher, first version (crate l99-fw) and the status bar patch (step B)
 
+<!-- L99-DOC-SYNC-R6 BEGIN -->
+### 2026-12-21: Doc Sync R6 checkpoint
+
+Run L99-DOC-SYNC-R6-20261221-120008-4722973e. Documentation only. This checkpoint supersedes the 2026-12-20 Doc Sync R5 checkpoint where they differ; earlier material below is kept as history. Evidence levels are kept apart: offline, simulation, installed, real device, firmware write. Nothing below claims a hardware result that was not observed.
+
+#### Patcher facts used by the develop flow
+
+- l99build.rs defines the Flash 2 image as B0 (SHA-256 31B3E8C3E0AA3510FE3380C65FDDC55739671EF7F59AC9DC33F2C5D743C35BEC). The S3 mode (--hid-experiment s3) requires --s3-baseline <the approved Flash 2 image> and runs audit_s3; it cannot be combined with --b0-baseline.
+- S3_ONLY_AUDIT=PASS for the S3 pin 83FC11A8: RECORDS=30/30, CHANGED_RECORDS=4, WORDS=16, baseline 31B3E8C3, screen CRC32 285F0C24.
+- The develop flow does not run the patcher. It only selects the two already built images by full SHA-256. A new S3 image from the current Night Circuit settings would need its own S3 build and audit; none was made.
+<!-- L99-DOC-SYNC-R6 END -->
+
+<!-- L99-CURRENT-CHECKPOINT-20261219 BEGIN -->
+## 2026-12-20: Doc Sync R5 checkpoint
+R1D builds from the saved runtime skin and layouts in `%APPDATA%\L99Live`. The verified historical BASE is provisioned separately from stock. Stock-to-BASE derivation is not proven. Normal builds exclude S3.
+<!-- L99-CURRENT-CHECKPOINT-20261219 END -->
+
+Earlier material below is retained for history or design context. Use the checkpoint above for current status.
+
+
 ## What exists now
 `l99-fw` holds the trust list and, new in this version, the code that opens the trusted original screen image and changes it in a provable way:
 
