@@ -28,3 +28,11 @@
 - Raw Input: only R3 reference captures from the morning of 2026-12-18 exist; R4 runs are SELFTEST only. No Live OFF/ON baseline, no S3 capture.
 - Not done (owner remote): dongle baseline, S3 capture, Flash 3. Rust repo changes are uncommitted; commit and push only on request.
 <!-- L99-DOC-SYNC-R6 END -->
+
+<!-- L99-DOC-SYNC-R7 BEGIN -->
+## 2026-12-22 - Doc Sync R7 (Skin Pack v2, Skin tab dialogs, Real-Time Data panels)
+
+- Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only; no source file was changed by this sync. The plug-in executable installed on the owner's PC is 8EF3C94A6A86540D410750F3F1A0E8FAE6BB5621EE01C48C0D2A13BF066823DC.
+- docs\SKINS.md now documents Skin Pack v2 as implemented (tile, bar, gauge, drawn pictures, readability rules); the old "Planned" section is marked superseded. docs\PLUGIN.md describes the Skin tab dialogs, the delete route and the 30 second skin list cache; docs\ARCHITECTURE.md the new modules; docs\DECISIONS.md the decisions; docs\PROJECT_HANDOVER.md the state, the rounds, findings, open items and the Git state; docs\STAGE2.md and docs\RUST_STAGE0_SPEC.md short notes.
+- The source changes of this work (crates\l99-core\src\skin.rs, crates\l99-render\src\gaugeart.rs, tilestyle.rs, pages.rs, lib.rs, page22.rs, panel.rs, crates\l99-plugin\src\bin\aula_l99_opendeck.rs, f10_trial\mod.rs, assets\skins\Deck*.json) are NOT committed; HEAD is still 8757374. Commit only on explicit request, with named files.
+<!-- L99-DOC-SYNC-R7 END -->

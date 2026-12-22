@@ -34,3 +34,5 @@ mod tests {
     }
 }
 pub mod gaming3d;
+pub mod tilestyle;
+pub mod gaugeart;

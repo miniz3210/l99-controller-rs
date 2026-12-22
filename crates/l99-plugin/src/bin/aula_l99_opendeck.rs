@@ -296,7 +296,7 @@ ul.list li button{width:100%;text-align:left;background:none;border:1px solid tr
 ul.list li button[aria-current="true"]{background:#1d2540;border-color:var(--accent)}
 .tag{font-size:11px;color:var(--muted)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.screen{position:relative;width:100%;max-width:max(320px,calc((100vh - 230px)*.6667));container-type:inline-size;aspect-ratio:2/3;margin:0 auto;background:#05070d;border:1px solid var(--line);border-radius:14px;overflow:hidden;touch-action:none;user-select:none}
+.screen{position:relative;width:100%;max-width:max(200px,calc((100vh - 230px)*.6667));container-type:inline-size;aspect-ratio:2/3;margin:0 auto;background:#05070d;border:1px solid var(--line);border-radius:14px;overflow:hidden;touch-action:none;user-select:none}
 .sbar{position:absolute;left:0;right:0;top:0;height:16.667%;background:#121828;border-bottom:1px solid #1f2742;display:flex;align-items:center;justify-content:center;color:#55607f;font-size:11px}
 .cell{position:absolute;border:1px dashed #1f2742;background:none;color:#3a4566;font-size:18px;cursor:pointer;padding:0}
 .cell:hover{color:var(--accent2);border-color:#35406a}
@@ -459,6 +459,10 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
     <p class="sub" id="skinProblems" style="margin-top:4px;color:var(--warn)" aria-live="polite"></p>
   <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="skinAll">Save global skin</button><button type="button" class="hidden" id="skinSave">Legacy</button></div>
   <div id="msgSkin" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
+<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <button type="button" class="btn primary" id="skaOpen" style="width:100%">Create a skin with AI...</button>
+  <p class="sub" style="margin-top:6px">Type the look you want, copy one prompt for any AI, paste the answer back.</p>
+  <button type="button" class="btn" id="skdOpen" style="width:100%;margin-top:8px">Delete a skin...</button>
   <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
   <label class="chk"><input type="checkbox" id="sGlass"> Glass effect (all pages)</label>
   <div class="row" style="margin-top:12px"><button type="button" class="btn primary" id="sSave">Save page settings</button><button type="button" class="btn" id="stockReset">Back to stock</button></div>
@@ -1077,6 +1081,599 @@ function fwCopyText(txt,what){
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(fallback);}else fallback();}
 const F10_TOKEN='__L99_F10_TOKEN__';
 const F10=/^[a-f0-9]{64}$/i.test(F10_TOKEN);
+/* L99-SKIN-AI-R15 BEGIN: Skin tab, "Create a skin with AI": Easy mode (pick a LAYOUT, type your own STYLE) and Custom mode (every part), prompt, paste-and-install */
+(function(){
+var open=q('skaOpen');if(!open)return;
+var FENCE=String.fromCharCode(96)+String.fromCharCode(96)+String.fromCharCode(96);
+var NL=String.fromCharCode(10),H=String.fromCharCode(35),SVGNS='http://www.w3.org/2000/svg',CUSTOM='*';
+var CSS=[
+'.ska-ov{--ska-acc:rgb(70,215,230);position:fixed;left:0;top:0;right:0;bottom:0;z-index:9000;display:none;align-items:center;justify-content:center;background:rgba(4,5,14,.8)}',
+'.ska-ov.on{display:flex}',
+'.ska-dlg{width:min(1180px,96vw);max-height:94vh;display:flex;flex-direction:column;background:rgb(15,19,36);border:1px solid rgba(160,180,255,.3);border-radius:14px;box-shadow:0 18px 60px rgba(0,0,0,.65);color:rgb(232,236,255);font-size:14px;line-height:1.4}',
+'.ska-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid rgba(160,180,255,.18);flex-wrap:wrap}',
+'.ska-hd h2{margin:0;font-size:18px;font-weight:600}',
+'.ska-tabs{display:flex;gap:6px}',
+'.ska-tab{background:rgba(255,255,255,.04);color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:999px;padding:6px 16px;font:inherit;cursor:pointer}',
+'.ska-tab[aria-selected=true]{background:var(--ska-acc);color:rgb(8,12,24);border-color:var(--ska-acc);font-weight:600}',
+'.ska-tab:focus-visible{outline:2px solid var(--ska-acc);outline-offset:2px}',
+'.ska-bd{overflow:auto;padding:16px 18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:24px;align-items:start}',
+'.ska-col{min-width:0}',
+'.ska-side{position:sticky;top:0}',
+'.ska-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:15px;font-weight:600}',
+'.ska-n{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--ska-acc);color:rgb(8,12,24);font-size:13px;font-weight:700}',
+'.ska-p{margin:0 0 8px;color:rgba(232,236,255,.7);font-size:13px}',
+'.ska-l{display:block;margin:10px 0 4px;font-size:13px;color:rgba(232,236,255,.85)}',
+'.ska-i{width:100%;box-sizing:border-box;background:rgba(255,255,255,.04);color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:8px;padding:8px 10px;font:inherit}',
+'.ska-i:focus,.ska-t:focus-visible,.ska-b:focus-visible,.ska-chip:focus-visible,.ska-x:focus-visible,.ska-th:focus-visible{outline:2px solid var(--ska-acc);outline-offset:1px}',
+'textarea.ska-i{resize:vertical;min-height:64px}',
+'.ska-mono{font-family:Consolas,monospace;font-size:12px}',
+'.ska-ex{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:12px;color:rgba(232,236,255,.65)}',
+'.ska-chip{background:rgba(255,255,255,.05);color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:999px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+'.ska-chip:hover{border-color:var(--ska-acc)}',
+'.ska-g{display:grid;grid-template-columns:92px minmax(0,1fr);gap:14px;padding:12px;margin:0 0 12px;border:1px solid rgba(160,180,255,.2);border-radius:12px;background:rgba(255,255,255,.025)}',
+'.ska-w{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:rgba(232,236,255,.6);text-align:center}',
+'.ska-gt{font-weight:600;font-size:14px}',
+'.ska-gc{margin:2px 0 8px;font-size:12px;color:rgba(232,236,255,.7)}',
+'.ska-r{padding:10px 0;border-top:1px solid rgba(160,180,255,.14)}',
+'.ska-r:first-child,.ska-g>.ska-r{border-top:0;padding-top:0}',
+'.ska-w.stick{position:sticky;top:8px;align-self:start}',
+'.ska-sh{margin:16px 0 8px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:rgba(232,236,255,.6)}',
+'.ska-gi{margin:0 0 8px;font-size:12px;color:rgba(232,236,255,.7)}',
+'.ska-cu{margin-top:8px;padding:8px;border:1px dashed rgba(70,215,230,.55);border-radius:10px;background:rgba(70,215,230,.06)}',
+'.ska-cn{margin:6px 0 0;font-size:12px;color:rgba(232,236,255,.65)}',
+'.ska-ts{display:flex;flex-wrap:wrap;gap:6px}',
+'.ska-t{display:flex;flex-direction:column;align-items:center;gap:3px;width:78px;padding:7px 3px 6px;border:1px solid rgba(160,180,255,.28);border-radius:10px;background:rgba(255,255,255,.03);color:inherit;cursor:pointer;font:inherit;font-size:12px}',
+'.ska-t:hover{border-color:rgba(160,180,255,.6)}',
+'.ska-t[aria-checked=true]{border-color:var(--ska-acc);background:rgba(70,215,230,.14);box-shadow:inset 0 0 0 1px var(--ska-acc)}',
+'.ska-t svg{width:60px;height:44px}',
+'.ska-w svg{width:76px;height:114px}',
+'.ska-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}',
+'.ska-th{display:flex;flex-direction:column;gap:6px;text-align:left;padding:8px;border:1px solid rgba(160,180,255,.28);border-radius:12px;background:rgba(255,255,255,.03);color:inherit;cursor:pointer;font:inherit}',
+'.ska-th:hover{border-color:rgba(160,180,255,.6)}',
+'.ska-th[aria-checked=true]{border-color:var(--ska-acc);background:rgba(70,215,230,.14);box-shadow:inset 0 0 0 1px var(--ska-acc)}',
+'.ska-th svg{width:100%;height:auto;border-radius:8px;display:block}',
+'.ska-tn{font-weight:600;font-size:14px}',
+'.ska-tb{font-size:12px;color:rgba(232,236,255,.7)}',
+'.ska-ck{display:flex;gap:8px;align-items:flex-start;margin:12px 0 4px;font-size:13px}',
+'.ska-ck input{margin-top:3px;width:16px;height:16px}',
+'.ska-sum{margin:10px 0 0;padding:10px;border:1px solid rgba(160,180,255,.22);border-radius:10px;background:rgba(255,255,255,.03);font-size:13px}',
+'.ska-sum b{display:block;margin-bottom:4px}',
+'.ska-sum ul{margin:4px 0 0 18px;padding:0;color:rgba(232,236,255,.8)}',
+'.ska-dlg svg .ln{fill:none;stroke:currentColor}',
+'.ska-dlg svg .fl{fill:currentColor;fill-opacity:.2;stroke:none}',
+'.ska-dlg svg .ac{fill:none;stroke:var(--ska-acc)}',
+'.ska-dlg svg .hi{stroke:var(--ska-acc)}',
+'.ska-dlg svg .hf{fill:var(--ska-acc);fill-opacity:.25}',
+'.ska-dlg svg .dm{opacity:.4}',
+'.ska-b{background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(160,180,255,.4);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}',
+'.ska-b:hover{border-color:var(--ska-acc)}',
+'.ska-b.pri{background:var(--ska-acc);color:rgb(8,12,24);border-color:var(--ska-acc);font-weight:600}',
+'.ska-b.big{padding:12px 18px;font-size:15px;width:100%}',
+'.ska-b[disabled]{opacity:.5;cursor:default}',
+'.ska-x{background:transparent;color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:8px;width:34px;height:34px;font-size:18px;cursor:pointer}',
+'.ska-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}',
+'.ska-hide{display:none}',
+'.ska-msg{margin-top:8px;font-size:13px}',
+'.ska-ok{color:rgb(90,225,160)}.ska-er{color:rgb(255,120,120)}.ska-wr{color:rgb(255,200,110)}',
+'.ska-pl{margin:6px 0 0 18px;padding:0;font-size:13px;color:rgb(255,200,110)}',
+'.ska-card{border:1px solid rgba(160,180,255,.22);border-radius:12px;padding:14px;margin:0 0 14px;background:rgba(255,255,255,.025)}',
+'details.ska-d summary{cursor:pointer;font-size:13px;color:rgba(232,236,255,.8);margin-top:10px}'
+].join(NL);
+var st=document.createElement('style');st.id='skaCss';st.textContent=CSS;document.head.appendChild(st);
+
+function mk(tag,props,kids){var e=document.createElement(tag);if(props){for(var k in props){if(k==='text')e.textContent=props[k];else e.setAttribute(k,props[k]);}}(kids||[]).forEach(function(c){e.appendChild(c);});return e;}
+function se(tag,attrs,kids){var e=document.createElementNS(SVGNS,tag);for(var k in attrs){e.setAttribute(k,attrs[k]);}(kids||[]).forEach(function(c){e.appendChild(c);});return e;}
+function rc(x,y,w,h,rx,cls,ex){var a={x:x,y:y,width:w,height:h,rx:rx,'class':cls};for(var k in (ex||{}))a[k]=ex[k];return se('rect',a);}
+function ci(cx,cy,r,cls,ex){var a={cx:cx,cy:cy,r:r,'class':cls};for(var k in (ex||{}))a[k]=ex[k];return se('circle',a);}
+function ln(x1,y1,x2,y2,cls,sw){return se('line',{x1:x1,y1:y1,x2:x2,y2:y2,'class':cls,'stroke-width':sw,'stroke-linecap':'round'});}
+function pa(d,cls,sw){return se('path',{d:d,'class':cls,'stroke-width':sw,'stroke-linejoin':'round'});}
+function box(w,h,vw,vh,kids){var s=se('svg',{width:w,height:h,viewBox:'0 0 '+vw+' '+vh,'aria-hidden':'true',focusable:'false'});kids.forEach(function(k){s.appendChild(k);});return s;}
+var gid=0;
+
+/* ---- the pictures on the option tiles (60 x 44) ---- */
+function keyR(rx,sw,cls){return rc(14,5,32,34,rx,cls||'ln',{'stroke-width':sw});}
+var DRAW={
+ shape:{rounded:function(){return [keyR(8,2.6)];},square:function(){return [keyR(0,2.6)];},chamfer:function(){return [pa('M14 15L24 5H36L46 15V29L36 39H24L14 29Z','ln',2.6)];},pill:function(){return [rc(6,11,48,22,11,'ln',{'stroke-width':2.6})];}},
+ corner:{'6':function(){return [keyR(3,2.6)];},'12':function(){return [keyR(8,2.6)];},'16':function(){return [keyR(14,2.6)];}},
+ border:{'1':function(){return [keyR(8,1.2)];},'2':function(){return [keyR(8,2.6)];},'3':function(){return [keyR(8,4.6)];}},
+ aspect:{square:function(){return [rc(14,2,32,40,2,'ln dm',{'stroke-width':1.2,'stroke-dasharray':'3 3'}),rc(14,6,32,32,7,'ln',{'stroke-width':2.4})];},fill:function(){return [rc(14,2,32,40,7,'ln',{'stroke-width':2.4})];}},
+ fill:{flat:function(){return [keyR(8,0,'fl'),keyR(8,1.6)];},gradient:function(){gid++;var id='skaG'+gid;return [se('defs',{},[se('linearGradient',{id:id,x1:0,y1:0,x2:0,y2:1},[se('stop',{offset:0,'stop-color':'currentColor','stop-opacity':.55}),se('stop',{offset:1,'stop-color':'currentColor','stop-opacity':.06})])]),rc(14,5,32,34,8,'ln',{'stroke-width':1.6,fill:'url('+H+id+')'})];}},
+ shadow:{none:function(){return [keyR(8,2.2)];},glow:function(){return [rc(10,1,40,42,12,'ac',{'stroke-width':6,'stroke-opacity':.12}),rc(12,3,36,38,10,'ac',{'stroke-width':3,'stroke-opacity':.25}),keyR(8,2.2,'ln hi')];}},
+ gauge:{ring:function(){return [ci(30,22,16,'ln dm',{'stroke-width':4}),ci(30,22,16,'ac',{'stroke-width':4,'stroke-dasharray':'72 30','transform':'rotate(135 30 22)'})];},
+  square:function(){return [rc(15,7,30,30,8,'ac',{'stroke-width':2.6})];},
+  ticks:function(){var o=[],i,a,r0,c,s;for(i=0;i<24;i++){a=i*Math.PI/12;r0=(i%6===0)?9:12.5;c=Math.cos(a);s=Math.sin(a);o.push(ln(30+r0*c,22+r0*s,30+18*c,22+18*s,(i%6===0)?'ac':'ln dm',1.8));}return o;},
+  hud:function(){return [ci(30,22,17,'ac',{'stroke-width':3,'stroke-dasharray':'4.2 1.6'}),ci(30,22,12,'ac dm',{'stroke-width':2.4,'stroke-dasharray':'1 2.1'}),ci(30,22,8,'ln dm',{'stroke-width':1}),ln(30,0.8,30,3.6,'ac',1.8),ln(30,40.4,30,43.2,'ac',1.8),ln(8,22,10.8,22,'ac',1.8),ln(49.2,22,52,22,'ac',1.8)];}},
+ mode:{flat:function(){return [keyR(6,0,'fl')];},neon:function(){return [rc(10,1,40,42,10,'ac',{'stroke-width':6,'stroke-opacity':.12}),rc(12,3,36,38,8,'ac',{'stroke-width':3,'stroke-opacity':.25}),keyR(6,2,'ln hi')];}},
+ bar:{soft:function(){return [rc(6,16,12,12,4,'ln',{'stroke-width':1.8}),rc(24,16,12,12,4,'ln',{'stroke-width':1.8}),rc(42,16,12,12,4,'ln',{'stroke-width':1.8})];},
+  neon:function(){var o=[],i,x;for(i=0;i<3;i++){x=6+i*18;o.push(rc(x-2,14,16,16,6,'ac',{'stroke-width':3,'stroke-opacity':.2}));o.push(rc(x,16,12,12,4,'ln hi',{'stroke-width':1.8}));}return o;},
+  chamfer:function(){var o=[],i,x;for(i=0;i<3;i++){x=6+i*18;o.push(pa('M'+(x+3)+' 16H'+(x+9)+'L'+(x+12)+' 19V25L'+(x+9)+' 28H'+(x+3)+'L'+x+' 25V19Z','ln',1.8));}return o;}}
+};
+function unknown(){return [rc(14,5,32,34,8,'ln dm',{'stroke-width':1.8,'stroke-dasharray':'3 3'}),se('text',{x:30,y:29,'text-anchor':'middle','font-size':18,fill:'currentColor','fill-opacity':.7},[document.createTextNode('?')])];}
+function pencil(){return [pa('M14 35L16 28L33 11L38 16L21 33Z','ln',2.2),ln(30,14,35,19,'ln',2),ln(14,35,19,33,'ln dm',2),ln(24,39,46,39,'ac',2)];}
+
+/* ---- the small picture of the screen: where on the 320 x 480 screen the choice acts ---- */
+function where(kind){
+ var k=[],i,j,hi=(kind==='keys');
+ k.push(rc(3,3,314,474,18,'ln dm',{'stroke-width':5}));
+ k.push(rc(10,8,300,22,6,'ln '+(kind==='bar'?'hi':'dm'),{'stroke-width':kind==='bar'?7:4}));
+ if(kind==='bar'){k.push(rc(10,8,300,22,6,'hf',{'stroke-width':0}));}
+ k.push(rc(14,46,120,24,4,'fl dm',{}));
+ if(kind==='keys'||kind==='mode'||kind==='bar'){
+  for(i=0;i<4;i++){for(j=0;j<4;j++){k.push(rc(12+76*j,96+76*i,68,68,12,'ln '+(hi?'hi':'dm'),{'stroke-width':hi?6:4}));if(hi){k.push(rc(12+76*j,96+76*i,68,68,12,'hf',{}));}}}
+ } else {
+  k.push(rc(12,90,296,100,14,'ln dm',{'stroke-width':4}));
+  k.push(rc(80,214,160,72,12,'ln dm',{'stroke-width':4}));
+  var cpu=(kind==='cpu'),gpu=(kind==='gpu');
+  k.push(rc(22,292,124,124,14,'ln '+(cpu?'hi':'dm'),{'stroke-width':cpu?7:4}));
+  k.push(rc(174,292,124,124,14,'ln '+(gpu?'hi':'dm'),{'stroke-width':gpu?7:4}));
+  if(cpu){k.push(rc(22,292,124,124,14,'hf',{}));}
+  if(gpu){k.push(rc(174,292,124,124,14,'hf',{}));}
+ }
+ if(kind==='mode'){k.push(rc(3,3,314,474,18,'ln hi',{'stroke-width':9}));}
+ return box(76,114,320,480,k);
+}
+
+/* ---- the choices of the Custom mode ---- */
+var FIELDS=[
+ {id:'shape',label:'Key and icon outline',key:'tile.shape',kind:'keys',where:'The outline shape of every key',opts:[['rounded','Rounded'],['square','Square'],['chamfer','Cut corners'],['pill','Capsule (long labels cross the edge of a small key)']]},
+ {id:'corner',label:'Corner size',key:'tile.corner',kind:'keys',where:'How round the corners of those keys are',opts:[['6','Small'],['12','Medium'],['16','Very round']]},
+ {id:'border',label:'Outline thickness',key:'tile.border',kind:'keys',where:'The line around each key',opts:[['1','Thin'],['2','Normal'],['3','Thick']]},
+ {id:'aspect',label:'Key proportions',key:'tile.aspect',kind:'keys',where:'Square: every key is a perfect square (Stream Deck style). Tall: every key keeps its whole cell, so the keys of the Home, Numpad and OpenDeck pages are tall rectangles, the shape of the built-in Gaming 3D skin. Combine Tall with Cut corners for the Gaming 3D shape',opts:[['square','Square'],['fill','Tall (fills its cell)']]},
+ {id:'fill',label:'Key fill',key:'tile.fill',kind:'keys',where:'The inside of each key',opts:[['flat','Flat'],['gradient','Lighter at top']]},
+ {id:'shadow',label:'Key glow',key:'tile.shadow',kind:'keys',where:'A soft light around each key',opts:[['none','None'],['glow','Glow']]},
+ {id:'cpu',label:'Real-Time Data: CPU picture',key:'gauge.cpu',kind:'cpu',gauge:true,where:'Bottom left of the Real-Time Data page: the picture behind the CPU number',opts:[['ring','Ring'],['square','Square frame'],['ticks','Tick marks'],['hud','Cockpit']]},
+ {id:'gpu',label:'Real-Time Data: GPU picture',key:'gauge.gpu',kind:'gpu',gauge:true,where:'Bottom right of the Real-Time Data page: the picture behind the GPU number',opts:[['ring','Ring'],['square','Square frame'],['ticks','Tick marks'],['hud','Cockpit']]},
+ {id:'mode',label:'Drawing mode',key:'mode',kind:'mode',where:'The look of the whole screen: matte, or bright glowing outlines',opts:[['flat','Matte'],['neon','Neon']]},
+ {id:'bar',label:'Status bar icons',key:'bar',kind:'bar',where:'The small icons in the strip at the top (keyboard state, battery)',opts:[['soft','Soft'],['neon','Neon'],['chamfer','Cut corners']]}
+];
+var DRAWKEY={cpu:'gauge',gpu:'gauge'};
+var sel={},desc={};FIELDS.forEach(function(f){sel[f.id]='';desc[f.id]='';});
+var STYLES=[['Gundam mecha','Japanese giant-robot mecha style like Gundam: blue, red and yellow with white text on dark gunmetal, sharp technical panels, targeting reticles and radar'],['Japanese anime','Japanese anime style: bright, cheerful and cute, pastel pink and sky blue on a deep night sky, sparkles and little stars'],['Cyberpunk neon','Cyberpunk neon: hot magenta and electric cyan on near-black violet, glowing outlines and a glitchy digital feel'],['Cockpit HUD','Aircraft cockpit HUD: near-black with amber instruments and a little green, calm and precise'],['Retro arcade','Retro arcade pixel style: bright green and hot pink on deep blue, chunky and playful'],['Forest calm','Calm forest: deep green-black with soft moss green and warm wood accents, quiet and natural'],['Minimal mono','Minimal monochrome: black, white and grey only, very quiet']];
+var COLS=[['Graphite + mint','graphite background, mint green accent, white text'],['Black + amber','black background, amber accent, warm white text'],['Navy + cyan','deep navy background, cyan accent, light grey text']];
+var GAUGE_EX=[['Futuristic HUD','A futuristic HUD ring in glowing blue: a thick outer ring broken by four gaps with small bright end caps, bracket arcs on the left and right outside the ring, a dotted inner ring, one bright sweep and a few glowing nodes'],['Radar','A radar: three thin concentric rings, a crosshair made of four short lines, and tick marks around the outside'],['Minimal','Minimal: one thin full ring and one bold arc that covers three quarters of it, nothing else'],['Hexagon','A hexagon outline with a smaller hexagon inside it and a small dot on each corner']];
+var ART_EX=[{shape:'glow',r:50,w:7,color:'accent',spread:8,strength:40},{shape:'ring',r:52,w:5,color:'accent',from:12,to:78},{shape:'ring',r:52,w:5,color:'accent',from:102,to:168},{shape:'ring',r:52,w:5,color:'accent',from:192,to:258},{shape:'ring',r:52,w:5,color:'accent',from:282,to:348},{shape:'ring',r:58,w:3,color:'bright',from:160,to:200},{shape:'ring',r:58,w:3,color:'bright',from:-20,to:20},{shape:'ring',r:43,w:1.2,color:'dim'},{shape:'dots',r:38,count:36,size:0.9,color:'dim'},{shape:'ring',r:47.5,w:2.4,color:'bright',from:200,to:330},{shape:'dot',r:56,angle:28,size:1.8,color:'accent'},{shape:'dot',r:56,angle:118,size:1.8,color:'accent'},{shape:'dot',r:56,angle:205,size:1.8,color:'accent'},{shape:'dot',r:56,angle:300,size:1.8,color:'accent'}];
+
+/* ---- the layouts of the Easy mode: shapes only; the style (colours, mood, decorations) is typed by the owner ---- */
+var LAYOUTS=[
+ {id:'tallc',name:'Tall cut-corner (Gaming 3D shape)',blurb:'Tall keys that fill the whole cell, with cut corners: the key shape of the Gaming 3D skin. Its 3D bevel cannot be copied by your own skins; the lighter-at-top fill comes close.',shape:'chamfer',corner:10,border:2,aspect:'fill',fill:'gradient',bar:'chamfer',g:'twin',
+  cpu:'A thin full ring with a thicker bright arc along three quarters of it, a smaller thin ring inside it, and four short tick marks at the compass points (12, 3, 6 and 9 oclock).',
+  gpu:'Two concentric thin rings with one bold short arc on the outer ring, a small dot on the inner ring and tick marks every 30 degrees around the outside.'},
+ {id:'tallr',name:'Tall rounded',blurb:'Tall keys that fill the whole cell, with round corners.',shape:'rounded',corner:12,border:2,aspect:'fill',fill:'flat',bar:'soft',g:'ring',
+  cpu:'A thin full ring, four short tick marks at the compass points (12, 3, 6 and 9 oclock) and one bold arc along a quarter of the ring.',
+  gpu:'A thin full ring with a smaller thin ring inside it and short tick marks every 30 degrees around the outside.'},
+ {id:'rsq',name:'Rounded squares',blurb:'Tidy rounded square keys with a thin outline. The Stream Deck look.',shape:'rounded',corner:12,border:2,aspect:'square',fill:'gradient',bar:'soft',g:'ring',
+  cpu:'A thin full ring, four short tick marks at the compass points (12, 3, 6 and 9 oclock) and one bold arc along a quarter of the ring.',
+  gpu:'A thin full ring with a smaller thin ring inside it and short tick marks every 30 degrees around the outside.'},
+ {id:'cut',name:'Cut-corner panels',blurb:'Square keys with cut corners, technical and sharp.',shape:'chamfer',corner:12,border:2,aspect:'square',fill:'flat',bar:'chamfer',g:'brackets',
+  cpu:'A ring broken into four arcs by four gaps, and four short L-shaped corner brackets (made of lines) around it like a square frame.',
+  gpu:'Three thin concentric rings, a short bold sweep arc, tick marks every 30 degrees and one small dot on the outer ring.'},
+ {id:'soft',name:'Soft and round',blurb:'Very round, friendly keys with a thick outline.',shape:'rounded',corner:16,border:3,aspect:'square',fill:'gradient',bar:'soft',g:'dots',
+  cpu:'A thick soft ring, four small dots just outside it at 12, 3, 6 and 9 oclock, and a thin dotted inner ring.',
+  gpu:'A ring made of twelve evenly spaced round dots around a small thin ring.'},
+ {id:'blk',name:'Sharp and blocky',blurb:'Square corners and thick outlines, chunky.',shape:'square',corner:'',border:3,aspect:'square',fill:'flat',bar:'soft',g:'diamond',
+  cpu:'Four L-shaped corner brackets made of thick short lines forming a square frame, and a ring of sixteen dots inside it.',
+  gpu:'A diamond made of a polygon outline with a smaller diamond inside it, and one small dot at each of the four corners.'},
+ {id:'cap',name:'Capsule',blurb:'Very round keys. Single keys are round squares with the largest corner, so their labels stay inside; the long keys are capsules.',shape:'rounded',corner:16,border:2,aspect:'square',fill:'flat',bar:'soft',g:'arcs',
+  cpu:'Two concentric arcs of different lengths, each covering about three quarters of a circle, with a small dot at the end of each arc.',
+  gpu:'A thin full ring with one short thick arc on it and 24 tick marks around the outside.'},
+ {id:'min',name:'Minimal',blurb:'Small corners, hairline outlines, nothing extra.',shape:'rounded',corner:6,border:1,aspect:'square',fill:'flat',bar:'soft',g:'thin',
+  cpu:'One thin full ring and four short tick marks at the compass points, nothing else.',
+  gpu:'One thin full ring and one bold arc that covers a quarter of it, nothing else.'}
+];
+var layout=null,drawArt=true;
+
+var inStyle=mk('textarea',{id:'skaStyle',rows:'3','class':'ska-i',placeholder:'Describe the look in your own words, or click an example below'});
+var inCol=mk('input',{id:'skaColours',type:'text','class':'ska-i',placeholder:'Which colours? Or click an example below'});
+var inName=mk('input',{id:'skaName',type:'text',maxlength:'16','class':'ska-i',placeholder:'Optional, 1 to 16 characters'});
+var inNotes=mk('textarea',{id:'skaNotes',rows:'2','class':'ska-i',placeholder:'Anything else the AI should know (optional)'});
+var out=mk('textarea',{id:'skaOut',rows:'10',readonly:'readonly','class':'ska-i ska-mono'});
+var inJson=mk('textarea',{id:'skaIn',rows:'8','class':'ska-i ska-mono',placeholder:'Paste the answer of the AI here. Text around the JSON and code fences are ignored.'});
+var bCopy=mk('button',{type:'button','class':'ska-b pri big',text:'Copy prompt for the AI'});
+var cMsg=mk('div',{id:'skaCopyMsg','class':'ska-msg',role:'status','aria-live':'polite'});
+var bReset=mk('button',{type:'button','class':'ska-b',text:'Reset choices'});
+var bInst=mk('button',{type:'button','class':'ska-b pri',text:'Check and install'});
+var bFix=mk('button',{type:'button','class':'ska-b ska-hide',text:'Copy fix request for the AI'});
+var bDone=mk('button',{type:'button','class':'ska-b ska-hide',text:'Close and preview'});
+var iMsg=mk('div',{id:'skaMsg','class':'ska-msg',role:'status','aria-live':'polite'});
+var iList=mk('ul',{id:'skaProblems','class':'ska-pl'});
+
+function fire(el){var ev;try{ev=new Event('input',{bubbles:true});}catch(e){ev=document.createEvent('Event');ev.initEvent('input',true,true);}el.dispatchEvent(ev);}
+function chips(list,target){var d=mk('div',{'class':'ska-ex'},[mk('span',{text:'Examples:'})]);list.forEach(function(x){var b=mk('button',{type:'button','class':'ska-chip',text:x[0],title:x[1]});b.addEventListener('click',function(){target.value=x[1];fire(target);target.focus();});d.appendChild(b);});return d;}
+function tile(f,v,label,drawFn){
+ var t=mk('button',{type:'button','class':'ska-t',role:'radio','aria-checked':'false','data-f':f.id,'data-v':v,tabindex:'-1'});
+ t.appendChild(box(60,44,60,44,drawFn()));t.appendChild(mk('span',{text:label}));
+ t.addEventListener('click',function(){pick(f.id,v);if(v===CUSTOM){var ta=document.getElementById('skaD_'+f.id);if(ta)ta.focus();}});
+ t.addEventListener('keydown',function(e){var g=t.parentNode.children,i=Array.prototype.indexOf.call(g,t),n=-1;if(e.key==='ArrowRight'||e.key==='ArrowDown')n=(i+1)%g.length;else if(e.key==='ArrowLeft'||e.key==='ArrowUp')n=(i+g.length-1)%g.length;if(n>=0){e.preventDefault();g[n].focus();pick(f.id,g[n].getAttribute('data-v'));}});
+ return t;}
+function row(f){
+ var ts=mk('div',{'class':'ska-ts',role:'radiogroup','aria-label':f.label});
+ ts.appendChild(tile(f,'','AI decides',unknown));
+ var dk=DRAWKEY[f.id]||f.id;
+ f.opts.forEach(function(o){ts.appendChild(tile(f,o[0],o[1],DRAW[dk][o[0]]));});
+ ts.appendChild(tile(f,CUSTOM,'Describe it myself',pencil));
+ var ta=mk('textarea',{id:'skaD_'+f.id,rows:'3','class':'ska-i','aria-label':f.label+': describe it myself',placeholder:f.gauge?'Describe the picture you want, or click an example below. The AI draws it from simple shapes.':'Describe what you want in your own words. The AI picks the closest allowed value.'});
+ ta.addEventListener('input',function(){desc[f.id]=ta.value;refresh();});
+ var cu=mk('div',{id:'skaCu_'+f.id,'class':'ska-cu ska-hide'},[ta]);
+ if(f.gauge){cu.appendChild(chips(GAUGE_EX,ta));cu.appendChild(mk('p',{'class':'ska-cn',text:'The picture is still (it does not move with the value) and is drawn from rings, arcs, dots, lines, boxes and polygons. The middle stays free for the number that the keyboard writes.'}));}
+ else{cu.appendChild(mk('p',{'class':'ska-cn',text:'Only the values shown above are possible here, so the AI chooses the closest one.'}));}
+ return mk('div',{'class':'ska-r'},[mk('div',{'class':'ska-gt',text:f.label}),mk('div',{'class':'ska-gc',text:f.where}),ts,cu]);}
+function byId(id){var r=null;FIELDS.forEach(function(f){if(f.id===id)r=f;});return r;}
+function single(f){return mk('section',{'class':'ska-g'},[mk('div',{'class':'ska-w'},[where(f.kind),mk('span',{text:'Where'})]),row(f)]);}
+function keysSection(ids){
+ var rows=mk('div',{},[]);ids.forEach(function(id){rows.appendChild(row(byId(id)));});
+ return mk('section',{'class':'ska-g'},[mk('div',{'class':'ska-w stick'},[where('keys'),mk('span',{text:'Where'})]),mk('div',{},[mk('p',{'class':'ska-gi',text:'All of these act on the highlighted keys: every key of the Home, Numpad and OpenDeck pages, and the panels of the Real-Time Data page.'}),rows])]);}
+function pick(id,v){sel[id]=v;paint();refresh();}
+function paint(){var all=ov.querySelectorAll('[data-f]'),i,t,on,first={};for(i=0;i<all.length;i++){t=all[i];on=(sel[t.getAttribute('data-f')]===t.getAttribute('data-v'));t.setAttribute('aria-checked',on?'true':'false');t.setAttribute('tabindex',on?'0':'-1');if(on)first[t.getAttribute('data-f')]=1;}
+ for(i=0;i<all.length;i++){t=all[i];if(!first[t.getAttribute('data-f')]&&t.getAttribute('data-v')==='')t.setAttribute('tabindex','0');}
+ FIELDS.forEach(function(f){var b=document.getElementById('skaCu_'+f.id);if(b){if(sel[f.id]===CUSTOM)b.classList.remove('ska-hide');else b.classList.add('ska-hide');}});}
+function val(id){var e=document.getElementById(id);return e?(e.value||'').trim():'';}
+function example(){return JSON.stringify({schema:'l99-skin-pack-v2',name:'Deck Dark',mode:'flat',bar:'soft',bg:H+'0b0f14',panel:H+'1a2029',rim:H+'7b8aa0',accent:H+'3ddc97',secondary:H+'7cc4ff',text:H+'f2f5f9',sub:H+'9aa7b8',tile:{shape:'rounded',corner:12,border:2,aspect:'square',fill:'gradient',shadow:'none',inset:2},gauge:{cpu:'hud',gpu:'square'}});}
+function artExample(){return JSON.stringify({gauge:{cpu_art:ART_EX,gpu:'ring'}});}
+function anyArt(){var r=false;FIELDS.forEach(function(f){if(f.gauge&&sel[f.id]===CUSTOM&&(desc[f.id]||'').trim())r=true;});return r;}
+function prompt(){
+ var L=[],name=val('skaName'),style=val('skaStyle'),col=val('skaColours'),notes=val('skaNotes');
+ L.push('Create ONE skin file for the 320x480 touch screen of a keyboard (AULA L99).');
+ L.push('HOW TO ANSWER: put the JSON object inside ONE code block (open it with '+FENCE+'json on its own line, close it with '+FENCE+' on its own line) and write nothing else: no text before or after the block, no explanation, no preview, no second block. The JSON must be valid: double quotes, no comments, no trailing commas.');
+ L.push('');
+ if(layout)L.push('LAYOUT: '+layout.name+'. The layout (key shapes, proportions and the structure of the CPU and GPU pictures) is fixed by my choices below. The STYLE is my own text: take the colours, the mood and the decorations from it.');
+ L.push('STYLE I WANT: '+(style||'your choice'));
+ L.push('COLOURS: '+(col||'your choice'));
+ L.push('SKIN NAME: '+(name||'your choice, 1 to 16 characters'));
+ L.push('');
+ L.push('MY CHOICES (use them exactly; where it says your choice, pick what fits the style, inside the allowed values):');
+ FIELDS.forEach(function(f){var v=sel[f.id],t='your choice',d=(desc[f.id]||'').trim();
+  if(v===CUSTOM){
+   if(!d){t='your choice (no description was written)';}
+   else if(f.gauge){t='I describe it myself: '+d+'  ->  draw it with gauge.'+f.id+'_art (a list of shapes, see DRAWING A GAUGE PICTURE below)';}
+   else{t='I describe it myself: '+d+'  ->  use the closest allowed value of '+f.key;}
+  }else if(v){f.opts.forEach(function(o){if(o[0]===v)t=o[1]+'  ->  '+f.key+' = '+(isNaN(Number(v))?'"'+v+'"':v);});}
+  L.push('- '+f.label+': '+t);});
+ if(notes)L.push('- Extra notes: '+notes);
+ L.push('');
+ L.push('WHAT THE PARTS ARE (the screen is 320x480):');
+ L.push('- Keys: the square buttons of the Home page, the Numpad page and the OpenDeck page (a 4x4 grid of app icons). The tile settings style them, and also the panels of the Real-Time Data page. The icons inside the keys are fixed and cannot be redrawn.');
+ L.push('- Pill: tile.shape "pill" makes every small single key a full circle, and long words in its label (SETTINGS, NUMPAD, OPENDECK) then cross the edge of the circle. For a rounded look on small keys prefer tile.shape "rounded" with tile.corner 16; the long keys of the Home and Numpad pages become capsules by themselves.');
+ L.push('- Key proportions: tile.aspect "square" draws every key as a perfect square; tile.aspect "fill" keeps the whole cell, so the keys are tall rectangles on the Home, Numpad and OpenDeck pages (the shape of the built-in Gaming 3D skin).');
+ L.push('- Real-Time Data page: a big clock panel, a small weather panel, and two square panels at the bottom: CPU on the left, GPU on the right. gauge.cpu and gauge.gpu choose the picture drawn behind those two numbers.');
+ L.push('- Status bar: the strip at the very top with the clock, the keyboard state icons and the battery. bar chooses the shape of its small icons.');
+ L.push('- Colours: bg page background, panel key body, rim key outline, accent icons and header bar, secondary header labels, text labels and titles, sub muted text.');
+ L.push('');
+ L.push('FORMAT (schema l99-skin-pack-v2). Required fields: schema, name, mode, bg, panel, rim, accent, secondary, text, sub. Optional fields: bar, tile, gauge. No other fields are allowed.');
+ L.push('- schema must be exactly l99-skin-pack-v2.');
+ L.push('- name: 1 to 16 characters, only letters, digits, space and - _ . ( ). No space at the start or end. It must NOT be Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D or All.');
+ L.push('- mode: "flat" or "neon". bar (optional): "soft", "neon" or "chamfer".');
+ L.push('- Every colour is exactly 7 characters: '+H+' followed by 6 hex digits.');
+ L.push('- tile (optional object): shape "square" | "rounded" | "chamfer" | "pill"; corner whole number 0 to 16; border whole number 1 to 4; inset whole number 0 to 8 (space around each key); aspect "fill" | "square"; fill "flat" | "gradient"; shadow "none" | "glow".');
+ L.push('- gauge (optional object): cpu and gpu, each "ring" | "square" | "ticks" | "hud"; or cpu_art and gpu_art, a drawn picture (see below).');
+ if(anyArt()){
+  L.push('');
+  L.push('DRAWING A GAUGE PICTURE: where I describe a CPU or GPU picture myself, write gauge.cpu_art and/or gauge.gpu_art instead of cpu or gpu: a list of 1 to 150 shapes, drawn in order, later shapes on top.');
+  L.push('- The picture is drawn in a square panel of 124x124 pixels. Positions are in pixels from the CENTRE of the panel: x to the right, y down; the visible area is about -60 to 60 in both directions. Angles are in degrees: 0 = 3 o clock, 90 = 6 o clock, 180 = 9 o clock, 270 = 12 o clock (clockwise).');
+  L.push('- Keep the middle free: everything inside a radius of 28 is cut off, because the keyboard writes the CPU or GPU number there. Anything beyond a radius of 60 is cut off too.');
+  L.push('- The picture is still (nothing moves with the value) and the screen has only 16 shades per colour, so use a few clear shapes, not fine detail.');
+  L.push('- "color" is one of: accent, secondary, rim, text, sub, panel, bg, dim, mid, bright, or a hex colour ('+H+' plus 6 hex digits). dim and mid are darker mixes of panel and accent, bright is accent mixed with text.');
+  L.push('Shapes (decimals are allowed; every field is required unless it says optional):');
+  L.push('- ring: {"shape":"ring","r":52,"w":5,"color":"accent","from":12,"to":78}  a circle line or an arc. r radius 1 to 62, w thickness 0.5 to 30. from and to (optional, give both or neither) are the start and end angle, drawn clockwise; leave them out for a full circle.');
+  L.push('- dots: {"shape":"dots","r":38,"count":36,"size":1,"color":"dim","start":0}  count dots (1 to 120, whole number) evenly around a circle of radius r; size is the dot radius 0.5 to 8; start (optional) is the angle of the first dot.');
+  L.push('- dot: {"shape":"dot","r":56,"angle":28,"size":2,"color":"accent"}  one dot.');
+  L.push('- ticks: {"shape":"ticks","r0":40,"r1":46,"count":60,"w":1.5,"color":"accent","from":0,"to":360}  count short radial lines (2 to 180, whole number) between radius r0 and r1; from and to (optional, both or neither) are the first and last angle; leave them out for a full circle.');
+  L.push('- glow: {"shape":"glow","r":50,"w":6,"color":"accent","spread":8,"strength":60}  a soft light around a circle; spread 1 to 20; strength (optional) 5 to 100.');
+  L.push('- line: {"shape":"line","x1":-50,"y1":0,"x2":-30,"y2":0,"w":2,"color":"accent"}');
+  L.push('- rect: {"shape":"rect","x":-40,"y":-40,"w":80,"h":80,"radius":8,"fill":false,"line":2,"color":"accent"}  x and y are the top-left corner; radius (optional) rounds the corners; fill (optional) true fills it, otherwise an outline of thickness line (optional) is drawn.');
+  L.push('- polygon: {"shape":"polygon","points":[[0,-55],[48,-28],[48,28],[0,55],[-48,28],[-48,-28]],"fill":false,"line":2,"color":"accent"}  3 to 12 points; fill and line (optional) as for rect.');
+  L.push('Example of a drawn CPU picture (a ring with four gaps, bracket arcs, dotted inner ring and glowing nodes), shown only inside the gauge object; the other fields are as in the example skin below:');
+  L.push(artExample());
+ }
+ L.push('');
+ L.push('READABILITY RULES (WCAG contrast ratios that must hold):');
+ L.push('- text on panel at least 7; text on bg at least 4.5; sub on bg at least 4.5; accent on bg at least 4.5; accent on panel at least 3; rim on bg at least 3; secondary on bg at least 3.');
+ L.push('- bg and panel must be very dark (relative luminance below 0.05), because the red, amber and green battery colours of the status bar must stay visible on them (contrast at least 3 against both). A bright or white background is therefore not possible: express a light mood with bright accents on a dark base.');
+ L.push('- Light text on dark backgrounds is the easiest way to pass. Calculate the contrast numbers yourself before you answer. If a rule cannot be met, change a colour, never the rule.');
+ L.push('');
+ L.push('EXAMPLE OF A VALID FILE (it shows the format only: do not copy its look. Its name Deck Dark is taken, so never use that name for my skin):');
+ L.push(example());
+ return L.join(NL);}
+function refresh(){out.value=prompt();updateSummary();}
+
+/* ---- Easy mode: pick a layout, type your style ---- */
+function thumb(l){
+ var c={bg:H+'0f1224',panel:H+'1b2040',rim:H+'9db0ff',acc:H+'46d7e6'},k=[],i,j,tall=(l.aspect==='fill'),kh=tall?27:18,pitch=tall?33:22,y0=tall?6:8,sw=l.border*0.8;
+ var rx=(l.shape==='square')?0:(l.corner>=16?8:(l.corner<=6?3:6));
+ k.push(se('rect',{x:0,y:0,width:120,height:72,fill:c.bg}));
+ for(i=0;i<2;i++){for(j=0;j<3;j++){
+  var x=8+j*22,y=y0+i*pitch;
+  if(l.shape==='chamfer'){k.push(se('path',{d:'M'+(x+4)+' '+y+'H'+(x+14)+'L'+(x+18)+' '+(y+4)+'V'+(y+kh-4)+'L'+(x+14)+' '+(y+kh)+'H'+(x+4)+'L'+x+' '+(y+kh-4)+'V'+(y+4)+'Z',fill:c.panel,stroke:c.rim,'stroke-width':sw}));}
+  else if(l.shape==='pill'){k.push(se('rect',{x:6+j*22,y:12+i*22,width:21,height:10,rx:5,fill:c.panel,stroke:c.rim,'stroke-width':sw}));}
+  else{k.push(se('rect',{x:x,y:y,width:18,height:kh,rx:rx,fill:c.panel,stroke:c.rim,'stroke-width':sw}));}
+ }}
+ var g=l.g,cx=94,cy=36,r=20;
+ if(g==='ring'){k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.rim,'stroke-width':1.5}));k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.acc,'stroke-width':4,'stroke-dasharray':'31 95','transform':'rotate(-90 94 36)'}));for(i=0;i<4;i++){k.push(se('line',{x1:cx+(r+3)*Math.cos(i*Math.PI/2),y1:cy+(r+3)*Math.sin(i*Math.PI/2),x2:cx+(r+8)*Math.cos(i*Math.PI/2),y2:cy+(r+8)*Math.sin(i*Math.PI/2),stroke:c.rim,'stroke-width':1.6}));}}
+ else if(g==='twin'){k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.rim,'stroke-width':1.5}));k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.acc,'stroke-width':4,'stroke-dasharray':'94 32','transform':'rotate(-90 94 36)'}));k.push(se('circle',{cx:cx,cy:cy,r:r-9,fill:'none',stroke:c.rim,'stroke-width':1.5}));for(i=0;i<4;i++){k.push(se('line',{x1:cx+(r+3)*Math.cos(i*Math.PI/2),y1:cy+(r+3)*Math.sin(i*Math.PI/2),x2:cx+(r+8)*Math.cos(i*Math.PI/2),y2:cy+(r+8)*Math.sin(i*Math.PI/2),stroke:c.rim,'stroke-width':1.6}));}}
+ else if(g==='brackets'){k.push(se('circle',{cx:cx,cy:cy,r:r-3,fill:'none',stroke:c.acc,'stroke-width':3,'stroke-dasharray':'26 5'}));k.push(se('path',{d:'M76 22V18H80M108 18H112V22M112 50V54H108M80 54H76V50',fill:'none',stroke:c.rim,'stroke-width':2}));}
+ else if(g==='dots'){k.push(se('circle',{cx:cx,cy:cy,r:r-2,fill:'none',stroke:c.acc,'stroke-width':5}));for(i=0;i<4;i++){k.push(se('circle',{cx:cx+(r+6)*Math.cos(i*Math.PI/2),cy:cy+(r+6)*Math.sin(i*Math.PI/2),r:2,fill:c.rim}));}}
+ else if(g==='diamond'){k.push(se('path',{d:'M94 14L116 36L94 58L72 36Z',fill:'none',stroke:c.acc,'stroke-width':2.5}));k.push(se('path',{d:'M94 26L104 36L94 46L84 36Z',fill:'none',stroke:c.rim,'stroke-width':2}));}
+ else if(g==='arcs'){k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.acc,'stroke-width':3.5,'stroke-dasharray':'94 32','transform':'rotate(-90 94 36)'}));k.push(se('circle',{cx:cx,cy:cy,r:r-8,fill:'none',stroke:c.rim,'stroke-width':3,'stroke-dasharray':'56 20','transform':'rotate(-90 94 36)'}));}
+ else{k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.rim,'stroke-width':1}));k.push(se('circle',{cx:cx,cy:cy,r:r,fill:'none',stroke:c.acc,'stroke-width':3,'stroke-dasharray':'31 95','transform':'rotate(-90 94 36)'}));}
+ return se('svg',{viewBox:'0 0 120 72','aria-hidden':'true',focusable:'false'},k);}
+var layoutBtns={};
+function layoutCard(l){
+ var b=mk('button',{type:'button','class':'ska-th',role:'radio','aria-checked':'false','data-layout':l.id},[thumb(l),mk('div',{'class':'ska-tn',text:l.name}),mk('div',{'class':'ska-tb',text:l.blurb})]);
+ b.addEventListener('click',function(){applyLayout(l);});
+ b.addEventListener('keydown',function(e){var g=b.parentNode.children,i=Array.prototype.indexOf.call(g,b),n=-1;if(e.key==='ArrowRight'||e.key==='ArrowDown')n=(i+1)%g.length;else if(e.key==='ArrowLeft'||e.key==='ArrowUp')n=(i+g.length-1)%g.length;if(n>=0){e.preventDefault();g[n].focus();}});
+ layoutBtns[l.id]=b;return b;}
+function applyLayout(l){
+ layout=l;
+ FIELDS.forEach(function(f){
+  var v='',d='';
+  if(f.gauge){if(drawArt){v=CUSTOM;d=l[f.id]+' Decorate it with the motifs and the colours of my style.';}}
+  else{var k=l[f.id];if(k!==undefined&&k!=='')v=String(k);}
+  sel[f.id]=v;desc[f.id]=d;
+  var ta=document.getElementById('skaD_'+f.id);if(ta)ta.value=d;});
+ paintLayouts();paint();refresh();say(cMsg,'','');}
+function paintLayouts(){for(var k in layoutBtns){layoutBtns[k].setAttribute('aria-checked',(layout&&layout.id===k)?'true':'false');}}
+var sumBox=mk('div',{'class':'ska-sum',id:'skaSum'});
+var selLine=mk('div',{id:'skaSel','class':'ska-p',role:'status','aria-live':'polite'});
+function shortStyle(){var s=val('skaStyle');return s.length>44?s.slice(0,44)+'...':s;}
+function updateSummary(){
+ selLine.textContent=(mode==='easy')?((layout?('Layout: '+layout.name):'No layout picked yet')+'  |  '+(val('skaStyle')?('Style: '+shortStyle()):'no style typed yet')):'';
+ sumBox.textContent='';
+ if(!layout||!val('skaStyle')){sumBox.appendChild(mk('b',{text:'Two things to do'}));sumBox.appendChild(mk('div',{text:'1. Pick a layout.  2. Type your own style, for example Gundam, Japanese anime or anything else. Then copy the prompt. You can change every detail afterwards in Custom mode.'}));return;}
+ sumBox.appendChild(mk('b',{text:'You get'}));
+ var ul=mk('ul',{},[]);
+ ul.appendChild(mk('li',{text:'Layout "'+layout.name+'": '+layout.shape+(layout.aspect==='fill'?' tall keys that fill their cell':' keys')+', fixed by you'}));
+ ul.appendChild(mk('li',{text:'Style: your own words decide the colours, the mood and the decorations'}));
+ ul.appendChild(mk('li',{text:drawArt?'CPU and GPU pictures: the AI draws them on the structure of the layout, in your style':'CPU and GPU pictures: a built-in picture style chosen by the AI'}));
+ ul.appendChild(mk('li',{text:'The icons inside the keys keep their built-in look'}));
+ sumBox.appendChild(ul);}
+var cbDraw=mk('input',{type:'checkbox',id:'skaDraw'});cbDraw.checked=true;
+cbDraw.addEventListener('change',function(){drawArt=cbDraw.checked;if(layout)applyLayout(layout);});
+var layoutsGrid=mk('div',{'class':'ska-themes',role:'radiogroup','aria-label':'Layouts'},[]);
+LAYOUTS.forEach(function(l){layoutsGrid.appendChild(layoutCard(l));});
+var nameBlock=mk('div',{},[mk('label',{'class':'ska-l','for':'skaName',text:'Skin name'}),inName]);
+var notesBlock=mk('div',{},[mk('label',{'class':'ska-l','for':'skaNotes',text:'Anything else'}),inNotes]);
+var styleBlock=mk('div',{},[
+  mk('label',{'class':'ska-l','for':'skaStyle',text:'Your style (type anything, or click an example and change it)'}),inStyle,chips(STYLES,inStyle),
+  mk('label',{'class':'ska-l','for':'skaColours',text:'Colours (optional)'}),inCol,chips(COLS,inCol)]);
+var easyStyle=mk('div',{'class':'ska-card'},[mk('h3',{'class':'ska-h'},[mk('span',{'class':'ska-n',text:'2'}),mk('span',{text:'Type your style'})]),
+  mk('p',{'class':'ska-p',text:'The style is yours: a film, a game, a mood, colours. The AI takes the colours, the mood and the decorations from your words. The layout you picked stays as it is.'})]);
+var easyTouches=mk('div',{'class':'ska-card'},[]);
+var bCustomize=mk('button',{type:'button','class':'ska-b',text:'Change every detail in Custom mode'});
+var colE=mk('div',{'class':'ska-col'},[
+ mk('div',{'class':'ska-card'},[mk('h3',{'class':'ska-h'},[mk('span',{'class':'ska-n',text:'1'}),mk('span',{text:'Pick a layout'})]),
+  mk('p',{'class':'ska-p',text:'A layout fixes the key shapes (square or tall) and the structure of the CPU and GPU pictures. It says nothing about colours or mood: that comes from your style in step 2.'}),layoutsGrid]),
+ easyStyle,easyTouches]);
+
+/* ---- Custom mode ---- */
+var describeCard=mk('div',{'class':'ska-card'},[mk('h3',{'class':'ska-h'},[mk('span',{'class':'ska-n',text:'1'}),mk('span',{text:'Describe the look'})])]);
+var colL=mk('div',{'class':'ska-col ska-hide'},[describeCard,
+ mk('h3',{'class':'ska-h'},[mk('span',{'class':'ska-n',text:'2'}),mk('span',{text:'Pick the parts (optional)'})]),
+ mk('p',{'class':'ska-p',text:'The small screen shows where each choice acts. The pictures on the tiles are only examples of the shapes. Leave a row on "AI decides" and the AI picks what fits your style. Choose "Describe it myself" to write what you want in your own words: for the CPU and GPU pictures the AI then draws your picture from simple shapes.'})]);
+colL.appendChild(mk('div',{'class':'ska-sh',text:'Keys and icons'}));colL.appendChild(keysSection(['shape','corner','border','aspect','fill','shadow']));
+colL.appendChild(mk('div',{'class':'ska-sh',text:'Real-Time Data page'}));colL.appendChild(single(byId('cpu')));colL.appendChild(single(byId('gpu')));
+colL.appendChild(mk('div',{'class':'ska-sh',text:'Whole screen'}));colL.appendChild(single(byId('mode')));colL.appendChild(single(byId('bar')));
+var stepCopy=mk('span',{'class':'ska-n',text:'3'}),stepPaste=mk('span',{'class':'ska-n',text:'4'});
+var colR=mk('div',{'class':'ska-col ska-side'},[
+ mk('div',{'class':'ska-card'},[mk('h3',{'class':'ska-h'},[stepCopy,mk('span',{text:'Copy the prompt'})]),
+  mk('p',{'class':'ska-p',text:'One click copies everything the AI needs. Paste it into any AI chat. The AI answers with one code block: use its copy button and paste that into the box below.'}),selLine,bCopy,cMsg,
+  mk('div',{'class':'ska-row'},[bReset]),
+  mk('details',{'class':'ska-d'},[mk('summary',{text:'Show the prompt'}),out])]),
+ mk('div',{'class':'ska-card'},[mk('h3',{'class':'ska-h'},[stepPaste,mk('span',{text:'Paste the AI answer'})]),
+  inJson,mk('div',{'class':'ska-row'},[bInst,bFix,bDone]),iMsg,iList,
+  mk('p',{'class':'ska-p',text:'The AI only writes the file; it cannot show your screen, so it gives no preview. The preview comes from the Designer: after Check and install press Render pages with skin. The skin is checked with the same rules as the skin list. A skin is installed only if it passes, an existing name is never overwritten, and the screen changes only after a later flash.'})])]);
+var bClose=mk('button',{type:'button','class':'ska-x','aria-label':'Close',text:'x'});
+var tabEasy=mk('button',{type:'button','class':'ska-tab',role:'tab','aria-selected':'true',id:'skaTabEasy',text:'Easy mode'});
+var tabCust=mk('button',{type:'button','class':'ska-tab',role:'tab','aria-selected':'false',id:'skaTabCustom',tabindex:'-1',text:'Custom'});
+var tabs=mk('div',{'class':'ska-tabs',role:'tablist','aria-label':'Mode'},[tabEasy,tabCust]);
+var dlg=mk('div',{'class':'ska-dlg',role:'dialog','aria-modal':'true','aria-labelledby':'skaTitle'},[
+ mk('div',{'class':'ska-hd'},[mk('h2',{id:'skaTitle',text:'Create a skin with AI'}),tabs,bClose]),
+ mk('div',{'class':'ska-bd'},[colE,colL,colR])]);
+var ov=mk('div',{'class':'ska-ov',id:'skaOv'},[dlg]);
+document.body.appendChild(ov);
+
+var mode='easy';
+function placeShared(){
+ if(mode==='easy'){
+  easyStyle.appendChild(styleBlock);
+  easyTouches.textContent='';
+  easyTouches.appendChild(mk('h3',{'class':'ska-h'},[mk('span',{'class':'ska-n',text:'3'}),mk('span',{text:'Your touches (optional)'})]));
+  easyTouches.appendChild(nameBlock);
+  var lab=mk('label',{'class':'ska-ck'},[cbDraw,mk('span',{text:'Let the AI draw the CPU and GPU pictures on the structure of the layout, in your style (a still picture made of simple shapes). Untick to let the AI use a built-in picture style instead.'})]);
+  easyTouches.appendChild(lab);
+  easyTouches.appendChild(notesBlock);
+  easyTouches.appendChild(sumBox);
+  easyTouches.appendChild(mk('div',{'class':'ska-row'},[bCustomize]));
+ }else{
+  describeCard.appendChild(styleBlock);describeCard.appendChild(nameBlock);describeCard.appendChild(notesBlock);
+ }}
+function setMode(m,focus){
+ mode=m;
+ tabEasy.setAttribute('aria-selected',m==='easy'?'true':'false');tabEasy.setAttribute('tabindex',m==='easy'?'0':'-1');
+ tabCust.setAttribute('aria-selected',m==='custom'?'true':'false');tabCust.setAttribute('tabindex',m==='custom'?'0':'-1');
+ if(m==='easy'){colE.classList.remove('ska-hide');colL.classList.add('ska-hide');stepCopy.textContent='4';stepPaste.textContent='5';}
+ else{colL.classList.remove('ska-hide');colE.classList.add('ska-hide');stepCopy.textContent='3';stepPaste.textContent='4';}
+ placeShared();paint();refresh();
+ if(focus){(m==='easy'?tabEasy:tabCust).focus();}}
+tabEasy.addEventListener('click',function(){setMode('easy',false);});
+tabCust.addEventListener('click',function(){setMode('custom',false);});
+tabs.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();setMode(mode==='easy'?'custom':'easy',true);}});
+bCustomize.addEventListener('click',function(){setMode('custom',false);setTimeout(function(){inStyle.focus();},0);});
+
+function copyText(t,done){
+ function fb(){var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('style','position:fixed;opacity:0');document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);done(ok);}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true);},fb);}else{fb();}}
+function say(el,t,kind){el.textContent=t;el.className='ska-msg'+(kind==='ok'?' ska-ok':(kind==='err'?' ska-er':''));}
+[inStyle,inCol,inName,inNotes].forEach(function(e){e.addEventListener('input',refresh);});
+bCopy.addEventListener('click',function(){
+ if(mode==='easy'&&(!layout||!val('skaStyle'))){say(cMsg,!layout?'Pick a layout first (step 1), or switch to Custom mode.':'Type your style first (step 2).','err');return;}
+ refresh();copyText(out.value,function(ok){if(!ok){var d=ov.querySelector('details.ska-d');if(d)d.open=true;out.focus();out.select();}say(cMsg,ok?'Copied. Paste it into the AI chat.':'Could not copy automatically: the prompt is shown and selected, press Ctrl+C.',ok?'ok':'err');});});
+bReset.addEventListener('click',function(){inStyle.value='';inCol.value='';inName.value='';inNotes.value='';layout=null;FIELDS.forEach(function(f){sel[f.id]='';desc[f.id]='';var t=document.getElementById('skaD_'+f.id);if(t)t.value='';});paintLayouts();paint();refresh();say(cMsg,'',''); });
+var lastProblems=[];
+function showProblems(list){lastProblems=list||[];iList.textContent='';lastProblems.forEach(function(p){iList.appendChild(mk('li',{text:p}));});if(lastProblems.length){bFix.classList.remove('ska-hide');}else{bFix.classList.add('ska-hide');}}
+bFix.addEventListener('click',function(){var t='The skin file was refused by the checker. Fix every problem below and reply with the corrected JSON object inside ONE code block and nothing else (no explanation, no preview):'+NL+lastProblems.map(function(p){return '- '+p;}).join(NL);copyText(t,function(ok){say(iMsg,ok?'Fix request copied. Paste it into the same AI chat, then paste the new answer above.':'Could not copy automatically.',ok?'ok':'err');});});
+function post(text){
+ return fetch('/api/f10/skin-import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:F10_TOKEN,json:text})}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}if(!j){throw new Error('The Designer answered '+r.status+' without a readable reply');}return j;});});}
+bInst.addEventListener('click',function(){
+ var raw=inJson.value,a=raw.indexOf('{'),b=raw.lastIndexOf('}');showProblems([]);bDone.classList.add('ska-hide');
+ if(a<0||b<a){say(iMsg,'No JSON object found. Paste the AI answer: it starts with { and ends with }.','err');return;}
+ var txt=raw.slice(a,b+1);
+ if(txt.length>60000){say(iMsg,'The text is longer than a skin file may be (64 KB).','err');return;}
+ var note='';try{JSON.parse(txt);}catch(e0){var BS=String.fromCharCode(92),t2=txt.replace(new RegExp(BS+'s*['+BS+'r'+BS+'n]+'+BS+'s*','g'),'');try{JSON.parse(t2);txt=t2;note=' (the pasted text had line breaks inside it; they were joined)';}catch(e){say(iMsg,'That is not valid JSON: '+e0.message,'err');showProblems(['not valid JSON: '+e0.message]);return;}}
+ if(!F10){say(iMsg,'Installing needs the installed Designer. Save the text as a .json file in the skins folder of L99Live in your AppData instead.','err');return;}
+ bInst.disabled=true;say(iMsg,'Checking...','');
+ post(txt).then(function(j){
+  bInst.disabled=false;
+  if(j.error){say(iMsg,j.error.replace(/[.]$/,'')+(j.problems&&j.problems.length?':':'.'),'err');showProblems(j.problems||[]);return;}
+  var ss=document.getElementById('skinSel'),has=false,i;
+  if(ss){for(i=0;i<ss.options.length;i++){if(ss.options[i].value===j.name)has=true;}if(!has){ss.appendChild(mk('option',{value:j.name,text:j.name}));}ss.value=j.name;try{ss.dispatchEvent(new Event('change',{bubbles:true}));}catch(e){var ce=document.createEvent('Event');ce.initEvent('change',true,true);ss.dispatchEvent(ce);}}
+  if(typeof S!=='undefined'&&S){S.skinTouched=true;}
+  if(typeof api==='function'&&typeof adopt==='function'){api('GET','/api/state').then(function(st){
+ var names=(st&&st.skin&&st.skin.skins)||[],known=names.indexOf(j.name)>=0;
+ try{adopt(st,false);}catch(e1){}
+ var s2=document.getElementById('skinSel');
+ if(s2){var has2=false,k2;for(k2=0;k2<s2.options.length;k2++){if(s2.options[k2].value===j.name)has2=true;}if(!has2){s2.appendChild(mk('option',{value:j.name,text:j.name}));}s2.value=j.name;try{s2.dispatchEvent(new Event('change',{bubbles:true}));}catch(e2){}}
+ iMsg.textContent+=known?' Check: the Designer server lists this skin now ('+names.length+' skins known).':' WARNING: the Designer server does not list this skin yet ('+names.length+' skins known). Wait 30 seconds and press Render pages with skin again; if it still fails, tell the assistant this message.';
+}).catch(function(e3){});}
+  inJson.value='';say(iMsg,(j.message||'Installed')+note+(ss?'. It is selected in the Skin list: press Render pages to preview it, then Save global skin to use it.':'. Reload this page (Ctrl+F5) and look for it in the Skin list.'),'ok');
+  bDone.classList.remove('ska-hide');
+ }).catch(function(e){bInst.disabled=false;say(iMsg,'Could not install: '+e.message,'err');});});
+
+var lastFocus=null,prevOverflow='';
+function focusables(){return Array.prototype.filter.call(ov.querySelectorAll('button,textarea,input,summary'),function(e){return !e.disabled&&e.offsetParent!==null&&e.getAttribute('tabindex')!=='-1';});}
+function openDlg(){lastFocus=document.activeElement;prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';ov.classList.add('on');paint();refresh();setTimeout(function(){var f=layoutsGrid.firstChild;if(mode==='easy'&&f)f.focus();else inStyle.focus();},0);}
+function closeDlg(){ov.classList.remove('on');document.body.style.overflow=prevOverflow;if(lastFocus&&lastFocus.focus)lastFocus.focus();}
+open.addEventListener('click',openDlg);bClose.addEventListener('click',closeDlg);bDone.addEventListener('click',closeDlg);
+ov.addEventListener('keydown',function(e){
+ if(e.key==='Escape'){e.preventDefault();closeDlg();return;}
+ if(e.key==='Tab'){var f=focusables();if(!f.length)return;var first=f[0],last=f[f.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+setMode('easy',false);
+})();
+/* L99-SKIN-AI-R15 END */
+/* L99-SKIN-DEL-R10 BEGIN: Skin tab, "Delete a skin" (your own skins only, moved to a trash folder, Undo) */
+(function(){
+var open=q('skdOpen');if(!open)return;
+var NL=String.fromCharCode(10);
+var CSS=[
+'.skd-ov{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9100;display:none;align-items:center;justify-content:center;background:rgba(4,5,14,.8)}',
+'.skd-ov.on{display:flex}',
+'.skd-dlg{width:min(640px,94vw);max-height:90vh;display:flex;flex-direction:column;background:rgb(15,19,36);border:1px solid rgba(160,180,255,.3);border-radius:14px;box-shadow:0 18px 60px rgba(0,0,0,.65);color:rgb(232,236,255);font-size:14px;line-height:1.4}',
+'.skd-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid rgba(160,180,255,.18)}',
+'.skd-hd h2{margin:0;font-size:18px;font-weight:600}',
+'.skd-bd{overflow:auto;padding:14px 18px 18px}',
+'.skd-p{margin:0 0 10px;color:rgba(232,236,255,.72);font-size:13px}',
+'.skd-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 0 8px;border:1px solid rgba(160,180,255,.22);border-radius:10px;background:rgba(255,255,255,.03)}',
+'.skd-nm{font-weight:600}',
+'.skd-fl{font-size:12px;color:rgba(232,236,255,.6)}',
+'.skd-use{font-size:12px;color:rgb(255,200,110)}',
+'.skd-ac{display:flex;gap:8px;align-items:center;flex-wrap:wrap}',
+'.skd-b{background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(160,180,255,.4);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}',
+'.skd-b:hover{border-color:rgb(70,215,230)}',
+'.skd-b.dng{border-color:rgba(255,120,120,.7);color:rgb(255,170,170)}',
+'.skd-b.dng.sure{background:rgb(190,50,60);border-color:rgb(190,50,60);color:rgb(255,255,255);font-weight:600}',
+'.skd-b:focus-visible,.skd-x:focus-visible{outline:2px solid rgb(70,215,230);outline-offset:1px}',
+'.skd-x{background:transparent;color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:8px;width:34px;height:34px;font-size:18px;cursor:pointer}',
+'.skd-msg{margin-top:10px;font-size:13px}',
+'.skd-ok{color:rgb(90,225,160)}.skd-er{color:rgb(255,120,120)}',
+'.skd-undo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding:10px 12px;border:1px solid rgba(90,225,160,.5);border-radius:10px;background:rgba(90,225,160,.08)}'
+].join(NL);
+var st=document.createElement('style');st.id='skdCss';st.textContent=CSS;document.head.appendChild(st);
+function mk(tag,props,kids){var e=document.createElement(tag);if(props){for(var k in props){if(k==='text')e.textContent=props[k];else e.setAttribute(k,props[k]);}}(kids||[]).forEach(function(c){e.appendChild(c);});return e;}
+var listBox=mk('div',{id:'skdList'});
+var undoBox=mk('div',{id:'skdUndo','class':'skd-undo',style:'display:none'});
+var msg=mk('div',{id:'skdMsg','class':'skd-msg',role:'status','aria-live':'polite'});
+var bClose=mk('button',{type:'button','class':'skd-x','aria-label':'Close',text:'x'});
+var dlg=mk('div',{'class':'skd-dlg',role:'dialog','aria-modal':'true','aria-labelledby':'skdTitle'},[
+ mk('div',{'class':'skd-hd'},[mk('h2',{id:'skdTitle',text:'Delete a skin'}),bClose]),
+ mk('div',{'class':'skd-bd'},[
+  mk('p',{'class':'skd-p',text:'These are the skins you created or installed. The built-in skins cannot be deleted. A deleted skin is moved to the folder skins_trash next to your skins folder, and Undo brings it back.'}),
+  listBox,undoBox,msg])]);
+var ov=mk('div',{'class':'skd-ov',id:'skdOv'},[dlg]);
+document.body.appendChild(ov);
+var state={skins:[],saved:'',confirm:'',last:null,busy:false};
+function norm(s){return String(s||'').trim().toLowerCase();}
+function say(t,kind){msg.textContent=t;msg.className='skd-msg'+(kind==='ok'?' skd-ok':(kind==='err'?' skd-er':''));}
+function post(op,obj){
+ obj.token=F10_TOKEN;
+ return fetch('/api/f10/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}if(!j){throw new Error('The Designer answered '+r.status+' without a readable reply');}return j;});});}
+function selectBox(){return document.getElementById('skinSel');}
+function dropFromSelect(name){
+ var ss=selectBox(),i;if(!ss)return;
+ for(i=ss.options.length-1;i>=0;i--){if(ss.options[i].value===name){ss.removeChild(ss.options[i]);}}
+ var want=state.saved,has=false;for(i=0;i<ss.options.length;i++){if(ss.options[i].value===want)has=true;}
+ if(has)ss.value=want;}
+function addToSelect(name){
+ var ss=selectBox(),i,has=false;if(!ss)return;
+ for(i=0;i<ss.options.length;i++){if(ss.options[i].value===name)has=true;}
+ if(!has){ss.appendChild(mk('option',{value:name,text:name}));}}
+function drawList(){
+ listBox.textContent='';
+ if(!state.skins.length){listBox.appendChild(mk('p',{'class':'skd-p',text:'You have no skins of your own yet. Use Create a skin with AI to make one.'}));}
+ state.skins.forEach(function(s){
+  var inUse=(norm(s.name)===norm(state.saved));
+  var left=mk('div',{},[mk('div',{'class':'skd-nm',text:s.name}),mk('div',{'class':'skd-fl',text:s.file})]);
+  var right=mk('div',{'class':'skd-ac'},[]);
+  if(inUse){
+   right.appendChild(mk('span',{'class':'skd-use',text:'Saved global skin (in use). Save another skin as global first.'}));
+  }else if(state.confirm===s.file){
+   right.appendChild(mk('span',{text:'Move this skin to the trash?'}));
+   var yes=mk('button',{type:'button','class':'skd-b dng sure',text:'Yes, delete','data-yes':s.file});
+   var no=mk('button',{type:'button','class':'skd-b',text:'Cancel'});
+   yes.addEventListener('click',function(){doDelete(s);});
+   no.addEventListener('click',function(){state.confirm='';drawList();keepFocus();});
+   right.appendChild(yes);right.appendChild(no);
+  }else{
+   var del=mk('button',{type:'button','class':'skd-b dng','aria-label':'Delete '+s.name,text:'Delete','data-del':s.file});
+   del.addEventListener('click',function(){state.confirm=s.file;say('','');drawList();var y=listBox.querySelector('[data-yes]');if(y)y.focus();});
+   right.appendChild(del);
+  }
+  listBox.appendChild(mk('div',{'class':'skd-row'},[left,right]));
+ });}
+function drawUndo(){
+ undoBox.textContent='';
+ if(!state.last){undoBox.style.display='none';return;}
+ undoBox.style.display='flex';
+ undoBox.appendChild(mk('span',{text:'Deleted "'+state.last.name+'".'}));
+ var u=mk('button',{type:'button','class':'skd-b',text:'Undo',id:'skdUndoBtn'});
+ u.addEventListener('click',doRestore);
+ undoBox.appendChild(u);}
+function load(){
+ say('Reading your skins...','');
+ return post('skin-user-list',{}).then(function(j){
+  if(j.error){say(j.error,'err');return;}
+  state.skins=j.skins||[];state.saved=j.saved||'';state.confirm='';drawList();drawUndo();say('','');
+ }).catch(function(e){say('Could not read the skins: '+e.message,'err');});}
+function doDelete(s){
+ if(state.busy)return;state.busy=true;say('Deleting...','');
+ post('skin-delete',{name:s.name,file:s.file}).then(function(j){
+  state.busy=false;state.confirm='';
+  if(j.error){say(j.error,'err');drawList();keepFocus();return;}
+  state.last={name:j.name||s.name,trash:j.trash};
+  dropFromSelect(s.name);
+  return load().then(function(){state.last={name:j.name||s.name,trash:j.trash};drawUndo();say((j.message||'Moved to the trash')+'.','ok');keepFocus();});
+ }).catch(function(e){state.busy=false;say('Could not delete: '+e.message,'err');drawList();});}
+function doRestore(){
+ if(!state.last||state.busy)return;state.busy=true;say('Restoring...','');
+ var rec=state.last;
+ post('skin-restore',{trash:rec.trash}).then(function(j){
+  state.busy=false;
+  if(j.error){say(j.error,'err');return;}
+  state.last=null;addToSelect(j.name||rec.name);
+  return load().then(function(){say((j.message||'Restored')+'.','ok');keepFocus();});
+ }).catch(function(e){state.busy=false;say('Could not restore: '+e.message,'err');});}
+var lastFocus=null,prevOverflow='';
+function focusables(){return Array.prototype.filter.call(ov.querySelectorAll('button'),function(e){return !e.disabled&&e.offsetParent!==null;});}
+function keepFocus(){if(!ov.classList.contains('on'))return;if(ov.contains(document.activeElement)&&document.activeElement!==ov)return;var f=focusables();if(f.length)f[0].focus();}
+function openDlg(){
+ lastFocus=document.activeElement;prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';ov.classList.add('on');
+ if(!F10){say('Deleting needs the installed Designer.','err');return;}
+ load().then(function(){var f=focusables();if(f.length)f[0].focus();});}
+function closeDlg(){ov.classList.remove('on');document.body.style.overflow=prevOverflow;if(lastFocus&&lastFocus.focus)lastFocus.focus();}
+open.addEventListener('click',openDlg);bClose.addEventListener('click',closeDlg);
+document.addEventListener('keydown',function(e){
+ if(!ov.classList.contains('on'))return;
+ if(e.key==='Escape'){e.preventDefault();closeDlg();return;}
+ if(e.key==='Tab'){var f=focusables();if(!f.length)return;var first=f[0],last=f[f.length-1],a=document.activeElement;if(!ov.contains(a)){e.preventDefault();first.focus();}else if(e.shiftKey&&a===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&a===last){e.preventDefault();first.focus();}}});
+})();
+/* L99-SKIN-DEL-R10 END */
 const DEV=F10&&window.location.hash==='#develop';
 function devDraw(){
  var box=q('devBox');if(!box||!f10State)return;
@@ -1089,10 +1686,10 @@ function devDraw(){
   b.addEventListener('click',function(){f10Call('select',{id:p.id}).then(function(){fwMsg('');return fwLoad();}).catch(function(e){fwMsg(e.message,'err');});});
   row.appendChild(b);});
  q('devNote').textContent=missing?'A pinned image is missing from the firmware develop folder. Run the develop provisioning step first.':(sel?'Pinned image selected. Use Check only, then Flash custom firmware.':'Select a pinned image.');
- q('fwSkinLine').textContent='Develop mode: only the two pinned images can be selected. The saved skin is not used.';}
+ q('fwSkinLine').textContent='Develop mode: only the two pinned images can be selected. The saved skin is not used.';var li0=q('fwImages').firstChild;if(li0&&li0.textContent==='No custom firmware yet.')li0.textContent='No pinned image selected yet. Choose one above.';}
 function devInit(){
  document.title='AULA L99 Designer - DEVELOP';
- q('fwBuild').style.display='none';q('fwGoSkin').style.display='none';
+ q('fwBuild').style.display='none';q('fwGoSkin').style.display='none';q('fwDelCustom').style.display='none';
  var tag=document.createElement('span');tag.className='simtag';tag.textContent='DEVELOP';
  var h2=document.querySelector('#pFirmware .fwhead h2');if(h2)h2.appendChild(tag);
  var box=document.createElement('div');box.id='devBox';
@@ -1742,6 +2339,20 @@ static DESIGNER_SKINS: DesignerSkins = DesignerSkins;
 
 type SkinCache = std::sync::Mutex<Option<(std::time::Instant, Vec<String>, Vec<String>)>>;
 static DESIGNER_SKIN_CACHE: std::sync::OnceLock<SkinCache> = std::sync::OnceLock::new();
+
+/// Forgets the cached list of skins, so that the next check reads the skins folder again. Called after the Designer installs, deletes or restores a skin file.
+fn designer_skin_cache_clear() {
+    if let Some(c) = DESIGNER_SKIN_CACHE.get() {
+        if let Ok(mut g) = c.lock() {
+            *g = None;
+        }
+    }
+}
+
+/// True when the skin list cache holds a list (used by the skin cache smoke).
+fn designer_skin_cache_filled() -> bool {
+    DESIGNER_SKIN_CACHE.get().map_or(false, |c| c.lock().map_or(false, |g| g.is_some()))
+}
 
 fn designer_skin_lists() -> (Vec<String>, Vec<String>) {
     let cache = DESIGNER_SKIN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
@@ -3130,6 +3741,9 @@ async fn main() -> openaction::OpenActionResult<()> {
             "--f10-designer" => Some(f10_trial::serve()),
             "--installed-firmware-smoke" => Some(f10_trial::installed_smoke()),
             "--develop-smoke" => Some(f10_trial::develop_smoke()),
+            "--skin-import-smoke" => Some(f10_trial::skin_import_smoke()),
+            "--skin-cache-smoke" => Some(f10_trial::skin_cache_smoke()),
+            "--skin-delete-smoke" => Some(f10_trial::skin_delete_smoke()),
             _ => None,
         };
         if let Some(result) = result {

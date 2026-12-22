@@ -1,5 +1,36 @@
 # Adding skins
 
+<!-- L99-DOC-SYNC-R7 BEGIN -->
+### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
+
+Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only: this sync changed no Rust source, no installed executable, no skin file and no Git object. This checkpoint supersedes the 2026-12-21 Doc Sync R6 checkpoint where they differ (the Skin tab, Skin Pack v2, the installed plug-in executable and the open items); the rest of R6 stands. Sources: run logs under C:\temp\aula-l99-controller\local_analysis, owner screenshots, source lines that the owner pasted on 2026-12-22, and the read-only scouts L99-DOC-SCOUT-R1 and L99-DOC-SCOUT-R2-20261222-103858-2a9a9b18. Whatever was not checked says "not verified".
+
+#### Skin Pack v2: what is implemented (this section supersedes "Planned: skin schema v2 and an AI prompt (not implemented)" further down)
+The plug-in's checker (crates\l99-core\src\skin.rs) decides what is accepted; the Designer's prompt (R15) gives the AI the same format. A file is one JSON object, at most 64 KB, in %APPDATA%\L99Live\skins. Version 1 files (schema l99-skin-pack-v1) stay valid.
+
+Required fields: schema (exactly l99-skin-pack-v2), name, mode ("flat" or "neon"), bg, panel, rim, accent, secondary, text, sub (each #RRGGBB). Optional: bar ("soft", "neon" or "chamfer"); tile; gauge. Other fields are refused.
+- name: 1 to 16 characters, letters, digits, space and - _ . ( ), no space at the start or end; not Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D or All; an existing name is never overwritten.
+- tile: shape "square", "rounded", "chamfer" or "pill"; corner 0 to 16; border 1 to 4; inset 0 to 8; aspect "square" (every key a square) or "fill" (a key keeps its whole cell, tall keys); fill "flat" or "gradient"; shadow "none" or "glow". A pill takes its radius from the shorter side: on a single square key it is a full circle and long labels cross its edge (S3).
+- gauge: cpu and gpu, each "ring", "square", "ticks" or "hud" (fixed pictures behind the CPU and GPU number of the Real-Time Data page), or cpu_art and gpu_art, a drawn picture (below). With tile or a drawn picture the two panels are 124 x 124 squares centred on the number (R14B).
+- Readability rules (WCAG contrast ratios): text on panel at least 7; text on bg 4.5; sub on bg 4.5; accent on bg 4.5; accent on panel 3; rim on bg 3; secondary on bg 3; bg and panel must be very dark (relative luminance below 0.05) and the meaning colours of the status bar (red, amber, green) must stay visible on both (at least 3). So a light or white background is not possible.
+
+Drawn gauge picture: a list of 1 to 150 shapes drawn in order into the square panel. Positions are pixels from the centre of the panel (x right, y down, about -60 to 60 visible, clipped at 57 since R14B); angles are degrees clockwise from 3 o'clock; inside radius 28 nothing is drawn (the keyboard writes the number there); the picture is still and the screen has 16 shades per colour. Colour: accent, secondary, rim, text, sub, panel, bg, dim, mid, bright or #RRGGBB.
+| Shape | Fields (ranges) |
+|---|---|
+| ring | r 1 to 62, w 0.5 to 30, color, optional from and to together (an arc) |
+| dots | r 1 to 62, count 1 to 120, size 0.5 to 8, color, optional start |
+| dot | r 0 to 62, angle, size 0.5 to 8, color |
+| ticks | r0 and r1 0 to 62, count 2 to 180, w 0.5 to 30, color, optional from and to together |
+| glow | r 1 to 62, w 0.5 to 30, spread 1 to 20, color, optional strength 5 to 100 |
+| line | x1, y1, x2, y2 -62 to 62, w 0.5 to 30, color |
+| rect | x, y -62 to 62, w and h 1 to 124, color, optional radius 0 to 62, fill, line 0.5 to 30 |
+| polygon | points 3 to 12 pairs [x, y] -62 to 62, color, optional fill and line |
+Every problem of a refused file is listed with its shape number (for example "gauge.cpu_art shape 2: ...").
+
+Example skins: assets\skins\DeckDark.json, DeckNeon.json, DeckCut.json and DeckTech.json (drawn pictures) in the Rust repository; the owner's own skins are in the skins folder (S9).
+What a skin cannot change: the icons inside the keys, the action of a touch, what the firmware draws itself (clock, numbers, timer, the Play visualiser box), the 3D bevel of the built-in Gaming 3D skin. Not implemented from the old plan: background style, type, header and icon style (as far as the evidence of this checkpoint shows).
+<!-- L99-DOC-SYNC-R7 END -->
+
 A skin is a drawing mode, the shape family of the status bar sprites and eight colours. Five skins are built in (Factory, Night Circuit,
 Preset 2, Preset 3, Gaming 3D). More are added with a Skin Pack: one small JSON file. No code change and no new build of the program is needed.
 
@@ -62,6 +93,8 @@ The Designer's Skin tab lists the five built-in skins and the files of the skins
 
 <!-- DOC-SYNC: 20261215-FULL-R5 -->
 ## Planned: skin schema v2 and an AI prompt (not implemented)
+
+> Superseded 2026-12-22: this plan is implemented in part; see the Skin Pack v2 section at the top of this file (Doc Sync R7). <!-- L99-DOC-SYNC-R7 SUPERSEDED -->
 
 A skin should be able to change the style, not only the colours. Planned fields of `l99-skin-pack-v2` (version 1 files stay valid): `colors` (adds `bg2` and `pressed`), `tile` (`shape` square, rounded, chamfer or pill; `corner` 0 to 16; `border` 0 to 4; `fill` flat, gradient or glass; `shadow` none, soft, hard or glow; `gap` 2 to 8), `background` (`style` solid, vertical-gradient, grid, dots or scanlines; `pattern_opacity` 0 to 40), `type` (font, weight, case), `icons` (line, solid or duotone), `header` (bar-left, underline, plate or none) and `bar` (soft, neon or chamfer).
 

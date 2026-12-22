@@ -1,5 +1,24 @@
 # The OpenDeck plugin and Designer (crate l99-plugin)
 
+<!-- L99-DOC-SYNC-R7 BEGIN -->
+### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
+
+Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only: this sync changed no Rust source, no installed executable, no skin file and no Git object. This checkpoint supersedes the 2026-12-21 Doc Sync R6 checkpoint where they differ (the Skin tab, Skin Pack v2, the installed plug-in executable and the open items); the rest of R6 stands. Sources: run logs under C:\temp\aula-l99-controller\local_analysis, owner screenshots, source lines that the owner pasted on 2026-12-22, and the read-only scouts L99-DOC-SCOUT-R1 and L99-DOC-SCOUT-R2-20261222-103858-2a9a9b18. Whatever was not checked says "not verified".
+
+#### What the Skin tab offers at this checkpoint
+- Skin list, "Render pages with skin" (a preview of all five pages, not saved), "Save global skin" (Layout and Home use the saved global skin), "Create a skin with AI...", "Delete a skin...".
+- Create a skin with AI, Easy mode: eight layouts (Tall cut-corner "Gaming 3D shape", Tall rounded, Rounded squares, Cut-corner panels, Soft and round, Sharp and blocky, Capsule, Minimal) and a style that the owner types in his own words (example chips only fill the box). A layout fixes key shape, corner, outline, proportions, fill, status bar shape and the structure of the CPU and GPU pictures; it says nothing about colours or mood. Optional skin name, notes, and a tick box that lets the AI draw the CPU and GPU pictures.
+- Custom mode: every part with pictures (key outline, corner, outline thickness, proportions Square or Tall, fill, glow, CPU picture, GPU picture, drawing mode, status bar icons), each with "AI decides", fixed values and "Describe it myself".
+- The prompt (R15): the AI answers with one code block that holds one JSON object; the prompt carries the format, the readability rules and an example. "Copy fix request" asks for a corrected object. The AI cannot show the keyboard screen, so it gives no preview: the preview is "Render pages with skin" after "Check and install".
+- Check and install: POST /api/f10/skin-import with the session token; the plug-in's checker; the file is written to %APPDATA%\L99Live\skins and an existing name is never overwritten; line breaks inside the pasted text are joined once if the text is not valid JSON.
+- Delete a skin: POST /api/f10/skin-user-list, /api/f10/skin-delete, /api/f10/skin-restore. Only valid .json files (up to 64 KB) of the skins folder are listed; a delete moves the file to %APPDATA%\L99Live\skins_trash as <seconds>_<file>.json; Undo restores the last one; the saved global skin is refused; built-in skins are not listed.
+- Server side list of accepted skins: DESIGNER_SKINS, read from the skins folder at most every 30 seconds (DESIGNER_SKIN_CACHE); Render, Save skin and Save global skin answer UNKNOWN_SKIN for a name that is not in it. R16 empties the cache after a successful install, delete or restore.
+- Smokes of the installed executable: --f10-selftest, --develop-smoke, --skin-import-smoke, --skin-delete-smoke, --skin-cache-smoke.
+
+#### UNKNOWN_SKIN (S1)
+- S1 UNKNOWN_SKIN. Source lines pasted by the owner (aula_l99_opendeck.rs, lines 2326 to 2353 and 2739 to 2814 on 2026-12-22): the list DESIGNER_SKINS is cached for 30 seconds and three routes (Save skin, Save global skin, Render) check it. The dialog had only added an option to the page's own list. R13 (a change event) did not cure it; waiting did not cure it either; picking another skin and then the new one did. R16 empties the cache after install, delete and restore and prints a Check or WARNING line; the owner reported "UNKNOWN_SKIN fixed". The reason why waiting did not help was never established.
+<!-- L99-DOC-SYNC-R7 END -->
+
 <!-- L99-DOC-SYNC-R6 BEGIN -->
 ### 2026-12-21: Doc Sync R6 checkpoint
 

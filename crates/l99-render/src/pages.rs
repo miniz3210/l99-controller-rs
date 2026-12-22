@@ -12,11 +12,11 @@ use crate::canvas::{Canvas, Layer, Mask, Rgb};
 use crate::fonts::{Fonts, BASELINE_K};
 use crate::glass::render_glass;
 use crate::icons::flat_icon_alpha;
-use crate::panel::{clip_to_panel, draw_panel_canvas, draw_panel_layer, RectI};
+use crate::panel::{draw_panel_canvas, draw_panel_layer, RectI};
 use crate::raster::{or_into, p_arc, p_ellipse, p_pie, p_wide_line, Plane};
 
 use l99_core::pages::*;
-use l99_core::skin::{SkinMode, SkinParams};
+use l99_core::skin::{GaugeStyle, SkinMode, SkinParams};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -181,7 +181,7 @@ impl<'a> Painter<'a> {
     }
 
     fn icon_layer(&self, name: &str, size: usize) -> Layer {
-        if self.sk.mode == SkinMode::Gaming3D {
+        if self.sk.mode == SkinMode::Gaming3D && self.sk.tile.is_none() {
             return crate::gaming3d::render_icon(name, size, self.sk.accent, self.sk.secondary, Some(self.fonts));
         }
         let a = match flat_icon_alpha(name, size, Some(self.fonts)) {
@@ -256,7 +256,7 @@ impl<'a> Painter<'a> {
         if self.opts.glass {
             let mut g = self.glass(w, h);
             if self.opts.clip_glass {
-                g = clip_to_panel(&g, 0, 0, rect, self.sk.mode);
+                g = crate::tilestyle::clip_to_panel_sk(&g, 0, 0, rect, self.sk);
             }
             t.over(0, 0, &g);
         }
@@ -270,7 +270,7 @@ impl<'a> Painter<'a> {
         }
         let mut g = self.glass(w as usize, h as usize);
         if self.opts.clip_glass {
-            g = clip_to_panel(&g, gx, gy, panel, self.sk.mode);
+            g = crate::tilestyle::clip_to_panel_sk(&g, gx, gy, panel, self.sk);
         }
         cv.over_layer(gx, gy, &g);
     }
@@ -344,12 +344,17 @@ impl<'a> Painter<'a> {
         for (i, app) in APPS.iter().enumerate() {
             if let Some(r) = lay.rects[i] {
                 let sub = if r.w >= 120 && r.h >= 80 { app.sub } else { None };
-                let tile = self.key_tile(r.w as usize, r.h as usize, Some(app.label), Some(app.icon), sub);
+                let tile = sq_cell(tile_square(self.sk), r.w as usize, r.h as usize, |a, b| self.key_tile(a, b, Some(app.label), Some(app.icon), sub));
                 cv.over_layer(r.x, r.y, &tile);
             }
         }
         let b = HOME_BAR;
-        let rect = inc(b.x, b.y, b.w, b.h);
+        let rect = if media_bar && tile_square(sk) {
+            self.home_bar_squares(&mut cv, b.x, b.y, b.w, b.h);
+            (b.x, b.y, b.x, b.y)
+        } else {
+            inc(b.x, b.y, b.w, b.h)
+        };
         draw_panel_canvas(&mut cv, rect, sk, true, None);
         if media_bar && self.opts.glass {
             for i in 0..4 {
@@ -381,7 +386,7 @@ impl<'a> Painter<'a> {
         let mut down = base;
         let accent = self.sk.accent;
         for k in numpad_keys().iter() {
-            let tile = self.key_tile(k.rect.w as usize, k.rect.h as usize, Some(k.label), None, None);
+            let tile = sq_cell(tile_square(self.sk), k.rect.w as usize, k.rect.h as usize, |a, b| self.key_tile(a, b, Some(k.label), None, None));
             up.over_layer(k.rect.x, k.rect.y, &tile);
             let pressed = crate::gaming3d::pressed_state(&tile, accent);
             down.over_layer(k.rect.x, k.rect.y, &pressed);
@@ -398,12 +403,14 @@ impl<'a> Painter<'a> {
         // puts the bar on the ring (seen on the device 2026-12-18). The CPU and GPU panels of the firmware picture start 8 px higher
         // (bar at y 296..298); their bottom edge, the rings, the arcs and the labels stay where the firmware's widgets expect them.
         for (n, r) in [DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU].iter().enumerate() {
-            let up = if n >= 2 { 8 } else { 0 };
-            let (py, ph) = (r.y - up, r.h + up);
-            let rect = inc(r.x, py, r.w, ph);
+            let sqd = n >= 2 && data_square(sk);
+            let sqr = data_square_rect(r.x, r.y, r.w, r.h);
+            let up = if n >= 2 && !sqd { 8 } else { 0 };
+            let (px0, py, pw0, ph) = if sqd { (sqr.0, sqr.1, sqr.2, sqr.3) } else { (r.x, r.y - up, r.w, r.h + up) };
+            let rect = inc(px0, py, pw0, ph);
             draw_panel_canvas(&mut cv, rect, sk, true, None);
             if self.opts.glass {
-                self.paste_glass(&mut cv, r.x, py, r.w, ph, rect);
+                self.paste_glass(&mut cv, px0, py, pw0, ph, rect);
             }
         }
         let il = self.icon_layer("bright", 18);
@@ -414,9 +421,16 @@ impl<'a> Painter<'a> {
         for (cx, lb) in [(84i32, "CPU"), (236i32, "GPU")].iter() {
             let fx = *cx as f64;
             let ring = ellipse_ring(w, h, fx - 52.0, 302.0, fx + 52.0, 406.0, 8);
-            stamp_cv(&mut cv, &ring, sk.panel);
+            let gstyle = crate::gaugeart::gauge_style(sk, *cx);
+            if gstyle == GaugeStyle::Ring {
+                stamp_cv(&mut cv, &ring, sk.panel);
+            } else {
+                crate::gaugeart::draw_gauge_frame(&mut cv, *cx, gstyle, sk);
+            }
             let arc = p_arc(w, h, fx - 52.0, 302.0, fx + 52.0, 406.0, 135.0, 405.0, 2);
-            stamp_cv(&mut cv, &arc, sk.accent);
+            if gstyle == GaugeStyle::Ring {
+                stamp_cv(&mut cv, &arc, sk.accent);
+            }
             self.text_cv(&mut cv, lb, *cx as f32, 430.0, 13.0, sk.text, Anchor::Middle, true);
         }
         cv
@@ -453,7 +467,7 @@ impl<'a> Painter<'a> {
         cv.fill_rect_incl(0, t, W, H, [0.0, 0.0, 0.0]);
         cv.fill_rect_incl(0, t, W, t, sk.accent);
         for (r, icon) in [(PLAY_PREV, "prev"), (PLAY_PP, "play"), (PLAY_NEXT, "next")].iter() {
-            let tile = self.key_tile(r.w as usize, r.h as usize, None, Some(*icon), None);
+            let tile = sq_cell(tile_square(self.sk), r.w as usize, r.h as usize, |a, b| self.key_tile(a, b, None, Some(*icon), None));
             cv.over_layer(r.x, r.y, &tile);
         }
         cv
@@ -462,7 +476,7 @@ impl<'a> Painter<'a> {
     pub fn render_numpad(&mut self, headers: &Headers) -> Canvas {
         let mut cv = self.page_base(Some(("< HOME", headers.p21.title.as_str(), headers.p21.code.as_str())));
         for k in numpad_keys().iter() {
-            let tile = self.key_tile(k.rect.w as usize, k.rect.h as usize, Some(k.label), None, None);
+            let tile = sq_cell(tile_square(self.sk), k.rect.w as usize, k.rect.h as usize, |a, b| self.key_tile(a, b, Some(k.label), None, None));
             cv.over_layer(k.rect.x, k.rect.y, &tile);
         }
         cv
@@ -473,10 +487,13 @@ impl<'a> Painter<'a> {
         let d = self.opts.data.clone();
         let mut cv = self.page_base(Some(("< HOME", headers.p19.title.as_str(), headers.p19.code.as_str())));
         for r in [DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU].iter() {
-            let rect = inc(r.x, r.y, r.w, r.h);
+            let sqr = data_square_rect(r.x, r.y, r.w, r.h);
+            let sqd = sqr.4 && data_square(sk);
+            let (qx, qy, qw, qh) = if sqd { (sqr.0, sqr.1, sqr.2, sqr.3) } else { (r.x, r.y, r.w, r.h) };
+            let rect = inc(qx, qy, qw, qh);
             draw_panel_canvas(&mut cv, rect, sk, true, None);
             if self.opts.glass {
-                self.paste_glass(&mut cv, r.x, r.y, r.w, r.h, rect);
+                self.paste_glass(&mut cv, qx, qy, qw, qh, rect);
             }
         }
         let il = self.icon_layer("bright", 18);
@@ -484,7 +501,12 @@ impl<'a> Painter<'a> {
         let il = self.icon_layer("cloud", 18);
         cv.over_layer(90, 260, &il);
         for (cx, lb, pct) in [(84i32, "CPU", d.cpu), (236i32, "GPU", d.gpu)].iter() {
-            draw_gauge(&mut cv, *cx, 354, *pct, sk);
+            let gstyle = crate::gaugeart::gauge_style(sk, *cx);
+            if gstyle == GaugeStyle::Ring {
+                draw_gauge(&mut cv, *cx, 354, *pct, sk);
+            } else {
+                crate::gaugeart::draw_gauge_frame(&mut cv, *cx, gstyle, sk);
+            }
             self.text_cv(&mut cv, lb, *cx as f32, 430.0, 13.0, sk.text, Anchor::Middle, true);
         }
         // sample values (firmware widgets on the device)
@@ -735,5 +757,205 @@ mod tests {
     fn eff_mode_maps_gaming_3d_to_neon() {
         assert_eq!(crate::panel::eff_mode(SkinMode::Gaming3D), SkinMode::Neon);
         assert_eq!(crate::panel::eff_mode(SkinMode::Flat), SkinMode::Flat);
+    }
+}
+
+// ---- Skin Pack v2 (round 2): square tiles on every page ----------------------------------------------------------------------------
+// With `tile.aspect` square (a v2 skin) a key is drawn as a square of the shorter side, centred in its cell; the touch area is not changed
+// (it is the whole cell). The Real-Time Data CPU and GPU panels become squares centred on the gauge, so the firmware's number sits in the
+// middle of the tile. Skins without a v2 square tile (the five built-in skins and every v1 file) draw exactly as before.
+
+/// True when the skin has a v2 tile with the square aspect.
+fn tile_square(sk: &SkinParams) -> bool {
+    sk.tile.as_ref().map_or(false, |t| t.aspect == l99_core::skin::TileAspect::Square)
+}
+
+/// Draws a key with `f` (which gets the width and the height to draw). With `sq` true the key is a square of the shorter side, centred in
+/// a transparent layer of the cell size.
+fn sq_cell<F: FnOnce(usize, usize) -> Layer>(sq: bool, w: usize, h: usize, f: F) -> Layer {
+    let s = w.min(h);
+    let _ = s;
+    let (iw, ih) = sq_size(w, h);
+    if !sq || (iw == w && ih == h) {
+        return f(w, h);
+    }
+    let inner = f(iw, ih);
+    let mut out = Layer::new(w, h);
+    out.over(((w - iw) / 2) as i32, ((h - ih) / 2) as i32, &inner);
+    out
+}
+
+/// The square that replaces the CPU or GPU panel of the Real-Time Data page: 124 x 124, centred on the gauge centre (84 or 236, 354).
+/// Any other panel is returned unchanged with false.
+fn data_square_rect(x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32, bool) {
+    let is_cpu = (x, y, w, h) == (DATA_CPU.x, DATA_CPU.y, DATA_CPU.w, DATA_CPU.h);
+    let is_gpu = (x, y, w, h) == (DATA_GPU.x, DATA_GPU.y, DATA_GPU.w, DATA_GPU.h);
+    if is_cpu || is_gpu {
+        let cx = if is_cpu { 84 } else { 236 };
+        return (cx - 62, 354 - 62, 124, 124, true);
+    }
+    (x, y, w, h, false)
+}
+
+impl<'a> Painter<'a> {
+    /// The function bar of Home as four squares, one per touch zone (a v2 skin with the square aspect).
+    fn home_bar_squares(&mut self, cv: &mut Canvas, bx: i32, by: i32, bw: i32, bh: i32) {
+        let sk = self.sk;
+        let side = (bh - 10).min(bw / 4 - 6).max(8);
+        for i in 0..4 {
+            let a = bx + py_round(i as f64 * bw as f64 / 4.0);
+            let z = bx + py_round((i + 1) as f64 * bw as f64 / 4.0);
+            let x0 = a + (z - a - side) / 2;
+            let y0 = by + (bh - side) / 2;
+            let rect = inc(x0, y0, side, side);
+            draw_panel_canvas(cv, rect, sk, true, None);
+            if self.opts.glass {
+                self.paste_glass(cv, x0, y0, side, side, rect);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod square_tests {
+    use super::*;
+    use l99_core::skin::{by_name, TileAspect, TileStyle};
+
+    #[test]
+    fn a_square_key_is_centred_in_its_cell_and_a_plain_key_fills_it() {
+        let f = |a: usize, b: usize| {
+            let mut l = Layer::new(a, b);
+            for i in 0..a * b {
+                l.a[i] = 255.0;
+            }
+            l
+        };
+        let sq = sq_cell(true, 68, 89, f);
+        assert_eq!((sq.w, sq.h), (68, 89));
+        assert_eq!(sq.a[9 * 68 + 34], 0.0);
+        assert_eq!(sq.a[10 * 68 + 34], 255.0);
+        assert_eq!(sq.a[77 * 68 + 34], 255.0);
+        assert_eq!(sq.a[78 * 68 + 34], 0.0);
+        let plain = sq_cell(false, 68, 89, f);
+        assert_eq!((plain.w, plain.h), (68, 89));
+        assert_eq!(plain.a[0], 255.0);
+        assert_eq!(plain.a[88 * 68 + 67], 255.0);
+    }
+
+    #[test]
+    fn the_data_tiles_are_squares_centred_on_the_gauge_centres() {
+        assert_eq!(data_square_rect(DATA_CPU.x, DATA_CPU.y, DATA_CPU.w, DATA_CPU.h), (22, 292, 124, 124, true));
+        assert_eq!(data_square_rect(DATA_GPU.x, DATA_GPU.y, DATA_GPU.w, DATA_GPU.h), (174, 292, 124, 124, true));
+        let h = data_square_rect(DATA_HERO.x, DATA_HERO.y, DATA_HERO.w, DATA_HERO.h);
+        assert_eq!(h, (DATA_HERO.x, DATA_HERO.y, DATA_HERO.w, DATA_HERO.h, false));
+    }
+
+    #[test]
+    fn only_a_v2_skin_with_the_square_aspect_turns_the_square_keys_on() {
+        let mut sk = by_name("Night Circuit").unwrap();
+        assert!(!tile_square(&sk));
+        sk.tile = Some(TileStyle { aspect: TileAspect::Fill, ..TileStyle::default() });
+        assert!(!tile_square(&sk));
+        sk.tile = Some(TileStyle { aspect: TileAspect::Square, ..TileStyle::default() });
+        assert!(tile_square(&sk));
+    }
+}
+
+/// The width of one column of the four-column pages (Home, Numpad). A key that spans cells is at most this thick across, so it is as thick as the
+/// square one-cell keys around it.
+const SQ_UNIT: usize = 68;
+
+/// The size a key of a w x h cell is drawn at when the skin asks for square keys. A key of one cell becomes a square of the shorter side. A key that
+/// spans cells (its long side is at least 1.5 times its short side: Numpad "+", ENTER and "0", Home PLAY) keeps its whole span along the long side and is
+/// as thick as a one-cell key (at most SQ_UNIT) across, so it stays aligned with the keys around it.
+fn sq_size(w: usize, h: usize) -> (usize, usize) {
+    let (long, short) = (w.max(h), w.min(h));
+    if long * 2 >= short * 3 {
+        let s = short.min(SQ_UNIT);
+        if w >= h {
+            (w, s)
+        } else {
+            (s, h)
+        }
+    } else {
+        (short, short)
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    fn solid(a: usize, b: usize) -> Layer {
+        let mut l = Layer::new(a, b);
+        for i in 0..a * b {
+            l.a[i] = 255.0;
+        }
+        l
+    }
+
+    #[test]
+    fn one_cell_keys_become_squares_and_spanning_keys_keep_their_whole_span() {
+        assert_eq!(sq_size(68, 68), (68, 68));
+        assert_eq!(sq_size(68, 89), (68, 68));
+        assert_eq!(sq_size(89, 68), (68, 68));
+        assert_eq!(sq_size(68, 144), (68, 144));
+        assert_eq!(sq_size(144, 68), (144, 68));
+        assert_eq!(sq_size(144, 89), (144, 68));
+    }
+
+    #[test]
+    fn a_tall_key_and_a_wide_key_fill_their_whole_span() {
+        let tall = sq_cell(true, 68, 144, solid);
+        assert_eq!((tall.w, tall.h), (68, 144));
+        assert_eq!(tall.a[0], 255.0);
+        assert_eq!(tall.a[143 * 68 + 67], 255.0);
+        let wide = sq_cell(true, 144, 68, solid);
+        assert_eq!((wide.w, wide.h), (144, 68));
+        assert_eq!(wide.a[0], 255.0);
+        assert_eq!(wide.a[67 * 144 + 143], 255.0);
+    }
+
+    #[test]
+    fn the_wide_home_key_is_as_tall_as_its_square_neighbours_and_centred_in_its_cell() {
+        let p = sq_cell(true, 144, 89, solid);
+        assert_eq!((p.w, p.h), (144, 89));
+        assert_eq!(p.a[9 * 144 + 72], 0.0);
+        assert_eq!(p.a[10 * 144 + 72], 255.0);
+        assert_eq!(p.a[77 * 144 + 72], 255.0);
+        assert_eq!(p.a[78 * 144 + 72], 0.0);
+        let one = sq_cell(true, 68, 89, solid);
+        assert_eq!(one.a[9 * 68 + 34], 0.0);
+        assert_eq!(one.a[10 * 68 + 34], 255.0);
+        assert_eq!(one.a[77 * 68 + 34], 255.0);
+        assert_eq!(one.a[78 * 68 + 34], 0.0);
+    }
+}
+
+/// Skin Pack v2, round 14: the CPU and GPU panels of the Real-Time Data page are the 124 x 124 square centred on the number for every skin that has a tile style or a drawn gauge picture, whatever the key
+/// proportions are (tall keys included): the keyboard writes the number at the gauge centre, and a 140 x 160 panel has 57 pixels above that centre and 103 below it, so a centred picture sat too high and crossed the top edge.
+/// The built-in skins and version 1 files have neither and keep the old panels.
+fn data_square(sk: &SkinParams) -> bool {
+    sk.tile.is_some() || sk.gauge.cpu_art.is_some() || sk.gauge.gpu_art.is_some()
+}
+
+#[cfg(test)]
+mod data_square_tests {
+    use super::*;
+    use l99_core::skin::{by_name, ArtColour, GaugeShape, TileAspect, TileStyle};
+
+    #[test]
+    fn the_data_panels_are_squares_for_every_v2_skin_with_a_tile_or_a_drawn_picture_and_unchanged_for_the_others() {
+        let mut sk = by_name("Night Circuit").unwrap();
+        assert!(!data_square(&sk), "a built-in skin keeps the old panels");
+        sk.tile = Some(TileStyle { aspect: TileAspect::Fill, ..TileStyle::default() });
+        assert!(data_square(&sk), "tall keys now get the square panels too");
+        sk.tile = Some(TileStyle { aspect: TileAspect::Square, ..TileStyle::default() });
+        assert!(data_square(&sk));
+        sk.tile = None;
+        assert!(!data_square(&sk));
+        let art: &'static [GaugeShape] = Box::leak(vec![GaugeShape::Dot { r: 400, angle: 0, size: 10, c: ArtColour::Accent }].into_boxed_slice());
+        sk.gauge.gpu_art = Some(art);
+        assert!(data_square(&sk), "a drawn picture without a tile style gets them too");
     }
 }

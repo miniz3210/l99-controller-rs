@@ -99,11 +99,15 @@ pub struct SkinParams {
     pub text: Rgb,
     /// muted text
     pub sub: Rgb,
+    /// Skin Pack v2 tile style; None for the five built-in skins and for version 1 files (their tiles follow the mode).
+    pub tile: Option<TileStyle>,
+    /// Skin Pack v2 static gauge frames of the Real-Time Data page.
+    pub gauge: GaugeStyles,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn builtin(name: &'static str, mode: SkinMode, bar: BarShape, bg: Rgb, panel: Rgb, rim: Rgb, accent: Rgb, secondary: Rgb, text: Rgb, sub: Rgb) -> SkinParams {
-    SkinParams { name, mode, bar, bg, panel, rim, accent, secondary, text, sub }
+    SkinParams { name, mode, bar, bg, panel, rim, accent, secondary, text, sub, tile: None, gauge: GaugeStyles::default() }
 }
 
 /// The five built-in skins, in the order of the current Skins tab.
@@ -213,6 +217,225 @@ pub fn rule_problems(bg: Rgb, panel: Rgb, rim: Rgb, accent: Rgb, secondary: Rgb,
 // ---------------------------------------------------------------------------------------------------- Skin Pack
 const FIELDS: [&str; 11] = ["schema", "name", "mode", "bar", "bg", "panel", "rim", "accent", "secondary", "text", "sub"];
 const COLOUR_FIELDS: [&str; 7] = ["bg", "panel", "rim", "accent", "secondary", "text", "sub"];
+// ---------------------------------------------------------------------------------------------------- Skin Pack v2
+/// The schema that adds `tile` and `gauge` to a Skin Pack. Version 1 files stay valid and unchanged.
+pub const SCHEMA_V2: &str = "l99-skin-pack-v2";
+const V2_EXTRA: [&str; 2] = ["tile", "gauge"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileShape {
+    Square,
+    Rounded,
+    Chamfer,
+    Pill,
+}
+
+impl TileShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            TileShape::Square => "square",
+            TileShape::Rounded => "rounded",
+            TileShape::Chamfer => "chamfer",
+            TileShape::Pill => "pill",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<TileShape> {
+        match s.trim().to_lowercase().as_str() {
+            "square" => Some(TileShape::Square),
+            "rounded" => Some(TileShape::Rounded),
+            "chamfer" => Some(TileShape::Chamfer),
+            "pill" => Some(TileShape::Pill),
+            _ => None,
+        }
+    }
+}
+
+/// `fill`: the tile uses its whole cell. `square`: on Page 22 the tile is a square of the shorter side, centred in its cell (the touch area stays the whole cell).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileAspect {
+    Fill,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileFill {
+    Flat,
+    Gradient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileShadow {
+    Off,
+    Glow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileStyle {
+    pub shape: TileShape,
+    /// corner radius (rounded) or cut size (chamfer), 0 to 16 pixels
+    pub corner: u8,
+    /// outline width, 1 to 4 pixels
+    pub border: u8,
+    pub aspect: TileAspect,
+    pub fill: TileFill,
+    pub shadow: TileShadow,
+    /// space kept free around the tile inside its cell on Page 22, 0 to 8 pixels
+    pub inset: u8,
+    /// strength of the Page 22 icon colour in percent (50 to 100): the icons are drawn in a mix of the tile colour and the accent colour; 100 is the accent colour
+    pub icon_tone: u8,
+}
+
+impl Default for TileStyle {
+    fn default() -> TileStyle {
+        TileStyle { shape: TileShape::Rounded, corner: 8, border: 2, aspect: TileAspect::Fill, fill: TileFill::Flat, shadow: TileShadow::Off, inset: 0, icon_tone: 100 }
+    }
+}
+
+/// The static frame drawn for a Real-Time Data gauge. The firmware's widgets draw the number on top; nothing here follows a value on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaugeStyle {
+    Ring,
+    Square,
+    Ticks,
+    Hud,
+}
+
+impl GaugeStyle {
+    pub fn from_name(s: &str) -> Option<GaugeStyle> {
+        match s.trim().to_lowercase().as_str() {
+            "ring" => Some(GaugeStyle::Ring),
+            "square" => Some(GaugeStyle::Square),
+            "ticks" => Some(GaugeStyle::Ticks),
+            "hud" => Some(GaugeStyle::Hud),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GaugeStyles {
+    pub cpu: GaugeStyle,
+    pub gpu: GaugeStyle,
+    /// Skin Pack v2 round 8: a drawn picture (a list of shapes) for the CPU gauge; None when the skin names a picture style.
+    pub cpu_art: Option<&'static [GaugeShape]>,
+    /// Skin Pack v2 round 8: a drawn picture for the GPU gauge.
+    pub gpu_art: Option<&'static [GaugeShape]>,
+}
+
+impl Default for GaugeStyles {
+    fn default() -> GaugeStyles {
+        GaugeStyles { cpu: GaugeStyle::Ring, gpu: GaugeStyle::Ring, cpu_art: None, gpu_art: None }
+    }
+}
+
+fn is_v2_schema(o: &serde_json::Map<String, Value>) -> bool {
+    o.get("schema").and_then(|x| x.as_str()) == Some(SCHEMA_V2)
+}
+
+fn int_in(v: &Value, lo: i64, hi: i64) -> Option<u8> {
+    let n = v.as_i64()?;
+    if n >= lo && n <= hi {
+        Some(n as u8)
+    } else {
+        None
+    }
+}
+
+/// The `tile` and `gauge` objects of a v2 pack. Every problem is added to `problems`.
+fn parse_v2_extras(o: &serde_json::Map<String, Value>, problems: &mut Vec<String>) -> (Option<TileStyle>, GaugeStyles) {
+    let mut tile: Option<TileStyle> = None;
+    let mut gauge = GaugeStyles::default();
+    if let Some(t) = o.get("tile") {
+        match t.as_object() {
+            None => problems.push("tile must be an object".to_string()),
+            Some(m) => {
+                let mut st = TileStyle::default();
+                for (k, v) in m.iter() {
+                    match k.as_str() {
+                        "shape" => match v.as_str().and_then(TileShape::from_name) {
+                            Some(x) => st.shape = x,
+                            None => problems.push("tile.shape must be square, rounded, chamfer or pill".to_string()),
+                        },
+                        "corner" => match int_in(v, 0, 16) {
+                            Some(n) => st.corner = n,
+                            None => problems.push("tile.corner must be a whole number from 0 to 16".to_string()),
+                        },
+                        "border" => match int_in(v, 1, 4) {
+                            Some(n) => st.border = n,
+                            None => problems.push("tile.border must be a whole number from 1 to 4".to_string()),
+                        },
+                        "inset" => match int_in(v, 0, 8) {
+                            Some(n) => st.inset = n,
+                            None => problems.push("tile.inset must be a whole number from 0 to 8".to_string()),
+                        },
+                        "icon_tone" => match int_in(v, 50, 100) {
+                            Some(n) => st.icon_tone = n,
+                            None => problems.push("tile.icon_tone must be a whole number from 50 to 100".to_string()),
+                        },
+                        "aspect" => match v.as_str().map(|s| s.trim().to_lowercase()).as_deref() {
+                            Some("fill") => st.aspect = TileAspect::Fill,
+                            Some("square") => st.aspect = TileAspect::Square,
+                            _ => problems.push("tile.aspect must be fill or square".to_string()),
+                        },
+                        "fill" => match v.as_str().map(|s| s.trim().to_lowercase()).as_deref() {
+                            Some("flat") => st.fill = TileFill::Flat,
+                            Some("gradient") => st.fill = TileFill::Gradient,
+                            _ => problems.push("tile.fill must be flat or gradient".to_string()),
+                        },
+                        "shadow" => match v.as_str().map(|s| s.trim().to_lowercase()).as_deref() {
+                            Some("none") => st.shadow = TileShadow::Off,
+                            Some("glow") => st.shadow = TileShadow::Glow,
+                            _ => problems.push("tile.shadow must be none or glow".to_string()),
+                        },
+                        other => problems.push(format!("unknown tile field '{}' (known fields: shape, corner, border, inset, aspect, fill, shadow, icon_tone)", other)),
+                    }
+                }
+                tile = Some(st);
+            }
+        }
+    }
+    if let Some(g) = o.get("gauge") {
+        match g.as_object() {
+            None => problems.push("gauge must be an object".to_string()),
+            Some(m) => {
+                for (k, v) in m.iter() {
+                    match k.as_str() {
+                        "cpu" | "gpu" => match v.as_str().and_then(GaugeStyle::from_name) {
+                            Some(x) => {
+                                if k == "cpu" {
+                                    gauge.cpu = x;
+                                } else {
+                                    gauge.gpu = x;
+                                }
+                            }
+                            None => problems.push(format!("gauge.{} must be ring, square, ticks or hud", k)),
+                        },
+                        "cpu_art" | "gpu_art" => match parse_gauge_art(v) {
+                            Ok(list) => {
+                                let art = art_intern(list);
+                                if k == "cpu_art" {
+                                    gauge.cpu_art = Some(art);
+                                    gauge.cpu = GaugeStyle::Hud;
+                                } else {
+                                    gauge.gpu_art = Some(art);
+                                    gauge.gpu = GaugeStyle::Hud;
+                                }
+                            }
+                            Err(list) => {
+                                for e in list {
+                                    problems.push(format!("gauge.{} {}", k, e));
+                                }
+                            }
+                        },
+                        other => problems.push(format!("unknown gauge field '{}' (known fields: cpu, gpu, cpu_art, gpu_art)", other)),
+                    }
+                }
+            }
+        }
+    }
+    (tile, gauge)
+}
 
 fn name_problems(n: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
@@ -246,13 +469,13 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
     };
     let mut problems: Vec<String> = Vec::new();
     for k in o.keys() {
-        if !FIELDS.contains(&k.as_str()) {
+        if !FIELDS.contains(&k.as_str()) && !(is_v2_schema(o) && V2_EXTRA.contains(&k.as_str())) {
             problems.push(format!("unknown field '{}' (known fields: {})", k, FIELDS.join(", ")));
         }
     }
     match o.get("schema").and_then(|x| x.as_str()) {
-        Some(s) if s == SCHEMA => {}
-        Some(s) => problems.push(format!("schema is '{}', expected '{}'", s, SCHEMA)),
+        Some(s) if s == SCHEMA || s == SCHEMA_V2 => {}
+        Some(s) => problems.push(format!("schema is '{}', expected '{}' or '{}'", s, SCHEMA, SCHEMA_V2)),
         None => problems.push(format!("schema is missing, expected '{}'", SCHEMA)),
     }
     let mut name = String::new();
@@ -288,6 +511,7 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
             None => problems.push(format!("{} is missing (a colour like #1a2b3c)", key)),
         }
     }
+    let (tile, gauge) = if is_v2_schema(o) { parse_v2_extras(o, &mut problems) } else { (None, GaugeStyles::default()) };
     if cols.len() == COLOUR_FIELDS.len() {
         problems.extend(rule_problems(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6]));
     }
@@ -310,6 +534,8 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
         secondary: cols[4],
         text: cols[5],
         sub: cols[6],
+        tile,
+        gauge,
     })
 }
 
@@ -486,5 +712,544 @@ mod tests {
         }
         assert_eq!(SkinMode::from_name(" NEON "), Some(SkinMode::Neon));
         assert_eq!(BarShape::from_name("round"), None);
+    }
+}
+#[cfg(test)]
+mod v2_tests {
+    use super::*;
+
+    const V2: &str = r##"{"schema":"l99-skin-pack-v2","name":"Deck","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8","tile":{"shape":"rounded","corner":12,"border":2,"aspect":"square","fill":"gradient","shadow":"none","inset":2},"gauge":{"cpu":"ring","gpu":"square"}}"##;
+
+    fn problems_of(text: &str) -> Vec<String> {
+        parse_skin_pack(text).expect_err("must be refused")
+    }
+
+    #[test]
+    fn a_v2_pack_is_read_with_its_tile_and_gauge() {
+        let s = parse_skin_pack(V2).expect("valid");
+        assert_eq!(s.name, "Deck");
+        let t = s.tile.expect("a tile style");
+        assert_eq!((t.shape, t.corner, t.border, t.inset), (TileShape::Rounded, 12, 2, 2));
+        assert_eq!((t.aspect, t.fill, t.shadow), (TileAspect::Square, TileFill::Gradient, TileShadow::Off));
+        assert_eq!((s.gauge.cpu, s.gauge.gpu), (GaugeStyle::Ring, GaugeStyle::Square));
+    }
+
+    #[test]
+    fn a_v2_pack_without_tile_and_gauge_keeps_the_defaults_and_the_built_in_skins_have_none() {
+        let plain = V2.replace(",\"tile\":{\"shape\":\"rounded\",\"corner\":12,\"border\":2,\"aspect\":\"square\",\"fill\":\"gradient\",\"shadow\":\"none\",\"inset\":2},\"gauge\":{\"cpu\":\"ring\",\"gpu\":\"square\"}", "");
+        let s = parse_skin_pack(&plain).expect("valid");
+        assert!(s.tile.is_none());
+        assert_eq!(s.gauge, GaugeStyles::default());
+        for b in all().iter() {
+            assert!(b.tile.is_none(), "{}", b.name);
+            assert_eq!(b.gauge, GaugeStyles::default());
+        }
+    }
+
+    #[test]
+    fn a_v1_pack_may_not_use_the_v2_fields() {
+        let v1 = V2.replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = problems_of(&v1);
+        assert!(p.iter().any(|x| x.contains("unknown field 'tile'")), "{:?}", p);
+        assert!(p.iter().any(|x| x.contains("unknown field 'gauge'")), "{:?}", p);
+    }
+
+    #[test]
+    fn the_schema_message_names_both_versions() {
+        let wrong = V2.replace("l99-skin-pack-v2", "l99-skin-pack-v9");
+        let p = problems_of(&wrong);
+        assert!(p.iter().any(|x| x.contains("expected 'l99-skin-pack-v1' or 'l99-skin-pack-v2'")), "{:?}", p);
+    }
+
+    #[test]
+    fn every_bad_tile_and_gauge_value_is_named() {
+        let bad = V2.replace("\"corner\":12", "\"corner\":99").replace("\"shape\":\"rounded\"", "\"shape\":\"blob\"").replace("\"border\":2", "\"border\":0").replace("\"gpu\":\"square\"", "\"gpu\":\"round\"");
+        let p = problems_of(&bad);
+        for part in ["tile.corner", "tile.shape", "tile.border", "gauge.gpu"].iter() {
+            assert!(p.iter().any(|x| x.contains(part)), "{}: {:?}", part, p);
+        }
+        let extra = V2.replace("\"inset\":2", "\"inset\":2,\"radius\":3");
+        assert!(problems_of(&extra).iter().any(|x| x.contains("unknown tile field 'radius'")));
+        let not_obj = V2.replace("\"tile\":{\"shape\":\"rounded\",\"corner\":12,\"border\":2,\"aspect\":\"square\",\"fill\":\"gradient\",\"shadow\":\"none\",\"inset\":2}", "\"tile\":5");
+        assert!(problems_of(&not_obj).iter().any(|x| x.contains("tile must be an object")));
+    }
+
+    #[test]
+    fn the_readability_rules_still_apply_to_a_v2_pack() {
+        let dim = V2.replace("#f2f5f9", "#6b7d8a");
+        assert!(problems_of(&dim).iter().any(|x| x.starts_with("text on panel")));
+    }
+}
+
+#[cfg(test)]
+mod v2_tests_r2 {
+    use super::*;
+
+    #[test]
+    fn the_hud_gauge_style_is_accepted_and_the_message_names_all_four_styles() {
+        let ok = r##"{"schema":"l99-skin-pack-v2","name":"Hud","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8","gauge":{"cpu":"hud","gpu":"ticks"}}"##;
+        let s = parse_skin_pack(ok).expect("valid");
+        assert_eq!((s.gauge.cpu, s.gauge.gpu), (GaugeStyle::Hud, GaugeStyle::Ticks));
+        let bad = ok.replace("\"hud\"", "\"orbit\"");
+        let p = parse_skin_pack(&bad).expect_err("must be refused");
+        assert!(p.iter().any(|x| x.contains("gauge.cpu must be ring, square, ticks or hud")), "{:?}", p);
+    }
+}
+
+#[cfg(test)]
+mod v2_tests_r5 {
+    use super::*;
+
+    const BASE: &str = r##"{"schema":"l99-skin-pack-v2","name":"Tone","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8","tile":{"shape":"rounded","icon_tone":60}}"##;
+
+    #[test]
+    fn icon_tone_is_read_checked_and_defaults_to_full_strength() {
+        let s = parse_skin_pack(BASE).expect("valid");
+        assert_eq!(s.tile.expect("a tile style").icon_tone, 60);
+        let none = BASE.replace(",\"icon_tone\":60", "");
+        assert_eq!(parse_skin_pack(&none).expect("valid").tile.expect("a tile style").icon_tone, 100);
+        assert_eq!(TileStyle::default().icon_tone, 100);
+        for bad in ["49", "101", "0", "\"half\"", "60.5"].iter() {
+            let text = BASE.replace("\"icon_tone\":60", &format!("\"icon_tone\":{}", bad));
+            let p = parse_skin_pack(&text).expect_err("must be refused");
+            assert!(p.iter().any(|x| x.contains("tile.icon_tone")), "{}: {:?}", bad, p);
+        }
+    }
+}
+
+// ---- Skin Pack v2, round 8: drawn gauge pictures (gauge.cpu_art and gauge.gpu_art) -----------------------------------------------------------------
+/// Most shapes in one gauge picture.
+pub const ART_MAX_SHAPES: usize = 150;
+
+/// The colour of a shape: a role of the skin, a mix of two roles, or a fixed colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtColour {
+    Accent,
+    Secondary,
+    Rim,
+    Text,
+    Sub,
+    Panel,
+    Bg,
+    Dim,
+    Mid,
+    Bright,
+    Hex(u8, u8, u8),
+}
+
+/// One shape of a gauge picture. Lengths and angles are stored in tenths (523 is 52.3 pixels or degrees); the middle of the panel is (0, 0), x goes right
+/// and y goes down, angles run clockwise from 3 o'clock. `count` is a whole number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaugeShape {
+    Ring { r: i32, w: i32, from: i32, to: i32, full: bool, c: ArtColour },
+    Dots { r: i32, count: i32, size: i32, start: i32, c: ArtColour },
+    Dot { r: i32, angle: i32, size: i32, c: ArtColour },
+    Ticks { r0: i32, r1: i32, count: i32, w: i32, from: i32, to: i32, full: bool, c: ArtColour },
+    Glow { r: i32, w: i32, spread: i32, strength: i32, c: ArtColour },
+    Line { x1: i32, y1: i32, x2: i32, y2: i32, w: i32, c: ArtColour },
+    Rect { x: i32, y: i32, w: i32, h: i32, radius: i32, fill: bool, line: i32, c: ArtColour },
+    Polygon { pts: [(i32, i32); 12], n: usize, fill: bool, line: i32, c: ArtColour },
+}
+
+static ART_STORE: std::sync::Mutex<Vec<&'static [GaugeShape]>> = std::sync::Mutex::new(Vec::new());
+
+/// A parsed picture is kept for the life of the program (a few kilobytes at most) so that a skin stays `Copy`; the same picture is stored once.
+fn art_intern(list: Vec<GaugeShape>) -> &'static [GaugeShape] {
+    let mut store = ART_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    for s in store.iter() {
+        if *s == list.as_slice() {
+            return *s;
+        }
+    }
+    let leaked: &'static [GaugeShape] = Box::leak(list.into_boxed_slice());
+    store.push(leaked);
+    leaked
+}
+
+type ArtObject = serde_json::Map<String, serde_json::Value>;
+
+fn art_value(v: &serde_json::Value, key: &str, lo: f64, hi: f64, errs: &mut Vec<String>, at: &str) -> Option<i32> {
+    match v.as_f64() {
+        Some(x) if x.is_finite() && x >= lo && x <= hi => Some((x * 10.0).round() as i32),
+        _ => {
+            errs.push(format!("{}: '{}' must be a number from {} to {}", at, key, lo, hi));
+            None
+        }
+    }
+}
+
+fn art_num(o: &ArtObject, key: &str, lo: f64, hi: f64, errs: &mut Vec<String>, at: &str) -> Option<i32> {
+    match o.get(key) {
+        None => {
+            errs.push(format!("{}: '{}' is missing", at, key));
+            None
+        }
+        Some(v) => art_value(v, key, lo, hi, errs, at),
+    }
+}
+
+fn art_opt(o: &ArtObject, key: &str, lo: f64, hi: f64, default: i32, errs: &mut Vec<String>, at: &str) -> i32 {
+    match o.get(key) {
+        None => default,
+        Some(v) => art_value(v, key, lo, hi, errs, at).unwrap_or(default),
+    }
+}
+
+fn art_int(o: &ArtObject, key: &str, lo: i64, hi: i64, errs: &mut Vec<String>, at: &str) -> Option<i32> {
+    match o.get(key) {
+        None => {
+            errs.push(format!("{}: '{}' is missing", at, key));
+            None
+        }
+        Some(v) => match v.as_f64() {
+            Some(x) if x.is_finite() && x.fract() == 0.0 && x >= lo as f64 && x <= hi as f64 => Some(x as i32),
+            _ => {
+                errs.push(format!("{}: '{}' must be a whole number from {} to {}", at, key, lo, hi));
+                None
+            }
+        },
+    }
+}
+
+fn art_bool(o: &ArtObject, key: &str, default: bool, errs: &mut Vec<String>, at: &str) -> bool {
+    match o.get(key) {
+        None => default,
+        Some(v) => match v.as_bool() {
+            Some(b) => b,
+            None => {
+                errs.push(format!("{}: '{}' must be true or false", at, key));
+                default
+            }
+        },
+    }
+}
+
+fn art_keys(o: &ArtObject, allowed: &[&str], errs: &mut Vec<String>, at: &str) {
+    for k in o.keys() {
+        if !allowed.contains(&k.as_str()) {
+            errs.push(format!("{}: unknown field '{}' (known fields: {})", at, k, allowed.join(", ")));
+        }
+    }
+}
+
+fn art_colour(o: &ArtObject, errs: &mut Vec<String>, at: &str) -> ArtColour {
+    let s = match o.get("color").and_then(|v| v.as_str()) {
+        Some(s) => s.trim().to_lowercase(),
+        None => {
+            errs.push(format!("{}: 'color' is missing (a colour name or a hex colour)", at));
+            return ArtColour::Accent;
+        }
+    };
+    match s.as_str() {
+        "accent" => ArtColour::Accent,
+        "secondary" => ArtColour::Secondary,
+        "rim" => ArtColour::Rim,
+        "text" => ArtColour::Text,
+        "sub" => ArtColour::Sub,
+        "panel" => ArtColour::Panel,
+        "bg" => ArtColour::Bg,
+        "dim" => ArtColour::Dim,
+        "mid" => ArtColour::Mid,
+        "bright" => ArtColour::Bright,
+        _ => {
+            if s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+                let p = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(0);
+                ArtColour::Hex(p(1), p(3), p(5))
+            } else {
+                errs.push(format!("{}: unknown colour '{}' (use accent, secondary, rim, text, sub, panel, bg, dim, mid, bright or a hex colour like #2ea8ff)", at, s));
+                ArtColour::Accent
+            }
+        }
+    }
+}
+
+/// from and to of a ring or of ticks: both or neither (neither is a full circle).
+fn art_span(o: &ArtObject, errs: &mut Vec<String>, at: &str) -> (i32, i32, bool) {
+    let has_from = o.contains_key("from");
+    let has_to = o.contains_key("to");
+    if !has_from && !has_to {
+        return (0, 0, true);
+    }
+    if has_from != has_to {
+        errs.push(format!("{}: give both 'from' and 'to', or neither for a full circle", at));
+        return (0, 0, true);
+    }
+    let f = art_opt(o, "from", -720.0, 720.0, 0, errs, at);
+    let t = art_opt(o, "to", -720.0, 720.0, 0, errs, at);
+    (f, t, false)
+}
+
+fn art_shape(v: &serde_json::Value, idx: usize, errs: &mut Vec<String>) -> Option<GaugeShape> {
+    let at = format!("shape {}", idx + 1);
+    let o = match v.as_object() {
+        Some(o) => o,
+        None => {
+            errs.push(format!("{}: must be an object like {{\"shape\":\"ring\",\"r\":50,\"w\":4,\"color\":\"accent\"}}", at));
+            return None;
+        }
+    };
+    let kind = match o.get("shape").and_then(|x| x.as_str()) {
+        Some(k) => k.trim().to_lowercase(),
+        None => {
+            errs.push(format!("{}: 'shape' is missing (ring, dots, dot, ticks, glow, line, rect or polygon)", at));
+            return None;
+        }
+    };
+    let before = errs.len();
+    let shape = match kind.as_str() {
+        "ring" => {
+            art_keys(o, &["shape", "r", "w", "color", "from", "to"], errs, &at);
+            let r = art_num(o, "r", 1.0, 62.0, errs, &at);
+            let w = art_num(o, "w", 0.5, 30.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            let (from, to, full) = art_span(o, errs, &at);
+            match (r, w) {
+                (Some(r), Some(w)) => Some(GaugeShape::Ring { r, w, from, to, full, c }),
+                _ => None,
+            }
+        }
+        "dots" => {
+            art_keys(o, &["shape", "r", "count", "size", "color", "start"], errs, &at);
+            let r = art_num(o, "r", 1.0, 62.0, errs, &at);
+            let count = art_int(o, "count", 1, 120, errs, &at);
+            let size = art_num(o, "size", 0.5, 8.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            let start = art_opt(o, "start", -720.0, 720.0, 0, errs, &at);
+            match (r, count, size) {
+                (Some(r), Some(count), Some(size)) => Some(GaugeShape::Dots { r, count, size, start, c }),
+                _ => None,
+            }
+        }
+        "dot" => {
+            art_keys(o, &["shape", "r", "angle", "size", "color"], errs, &at);
+            let r = art_num(o, "r", 0.0, 62.0, errs, &at);
+            let angle = art_num(o, "angle", -720.0, 720.0, errs, &at);
+            let size = art_num(o, "size", 0.5, 8.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (r, angle, size) {
+                (Some(r), Some(angle), Some(size)) => Some(GaugeShape::Dot { r, angle, size, c }),
+                _ => None,
+            }
+        }
+        "ticks" => {
+            art_keys(o, &["shape", "r0", "r1", "count", "w", "color", "from", "to"], errs, &at);
+            let r0 = art_num(o, "r0", 0.0, 62.0, errs, &at);
+            let r1 = art_num(o, "r1", 0.0, 62.0, errs, &at);
+            let count = art_int(o, "count", 2, 180, errs, &at);
+            let w = art_num(o, "w", 0.5, 30.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            let (from, to, full) = art_span(o, errs, &at);
+            match (r0, r1, count, w) {
+                (Some(r0), Some(r1), Some(count), Some(w)) => Some(GaugeShape::Ticks { r0, r1, count, w, from, to, full, c }),
+                _ => None,
+            }
+        }
+        "glow" => {
+            art_keys(o, &["shape", "r", "w", "color", "spread", "strength"], errs, &at);
+            let r = art_num(o, "r", 1.0, 62.0, errs, &at);
+            let w = art_num(o, "w", 0.5, 30.0, errs, &at);
+            let spread = art_num(o, "spread", 1.0, 20.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            let strength = art_opt(o, "strength", 5.0, 100.0, 600, errs, &at);
+            match (r, w, spread) {
+                (Some(r), Some(w), Some(spread)) => Some(GaugeShape::Glow { r, w, spread, strength, c }),
+                _ => None,
+            }
+        }
+        "line" => {
+            art_keys(o, &["shape", "x1", "y1", "x2", "y2", "w", "color"], errs, &at);
+            let x1 = art_num(o, "x1", -62.0, 62.0, errs, &at);
+            let y1 = art_num(o, "y1", -62.0, 62.0, errs, &at);
+            let x2 = art_num(o, "x2", -62.0, 62.0, errs, &at);
+            let y2 = art_num(o, "y2", -62.0, 62.0, errs, &at);
+            let w = art_num(o, "w", 0.5, 30.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x1, y1, x2, y2, w) {
+                (Some(x1), Some(y1), Some(x2), Some(y2), Some(w)) => Some(GaugeShape::Line { x1, y1, x2, y2, w, c }),
+                _ => None,
+            }
+        }
+        "rect" => {
+            art_keys(o, &["shape", "x", "y", "w", "h", "color", "radius", "fill", "line"], errs, &at);
+            let x = art_num(o, "x", -62.0, 62.0, errs, &at);
+            let y = art_num(o, "y", -62.0, 62.0, errs, &at);
+            let w = art_num(o, "w", 1.0, 124.0, errs, &at);
+            let h = art_num(o, "h", 1.0, 124.0, errs, &at);
+            let c = art_colour(o, errs, &at);
+            let radius = art_opt(o, "radius", 0.0, 62.0, 0, errs, &at);
+            let fill = art_bool(o, "fill", false, errs, &at);
+            let line = art_opt(o, "line", 0.5, 30.0, 15, errs, &at);
+            match (x, y, w, h) {
+                (Some(x), Some(y), Some(w), Some(h)) => Some(GaugeShape::Rect { x, y, w, h, radius, fill, line, c }),
+                _ => None,
+            }
+        }
+        "polygon" => {
+            art_keys(o, &["shape", "points", "color", "fill", "line"], errs, &at);
+            let c = art_colour(o, errs, &at);
+            let fill = art_bool(o, "fill", false, errs, &at);
+            let line = art_opt(o, "line", 0.5, 30.0, 15, errs, &at);
+            let mut pts = [(0i32, 0i32); 12];
+            let mut n = 0usize;
+            let mut ok = false;
+            if let Some(list) = o.get("points").and_then(|p| p.as_array()) {
+                if list.len() >= 3 && list.len() <= 12 {
+                    ok = true;
+                    for p in list.iter() {
+                        let xy = p.as_array().filter(|a| a.len() == 2);
+                        match xy {
+                            Some(a) => {
+                                let x = art_value(&a[0], "points", -62.0, 62.0, errs, &at);
+                                let y = art_value(&a[1], "points", -62.0, 62.0, errs, &at);
+                                match (x, y) {
+                                    (Some(x), Some(y)) => {
+                                        pts[n] = (x, y);
+                                        n += 1;
+                                    }
+                                    _ => ok = false,
+                                }
+                            }
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if !ok {
+                errs.push(format!("{}: 'points' must be a list of 3 to 12 points like [x, y], each from -62 to 62", at));
+                None
+            } else {
+                Some(GaugeShape::Polygon { pts, n, fill, line, c })
+            }
+        }
+        other => {
+            errs.push(format!("{}: unknown shape '{}' (known shapes: ring, dots, dot, ticks, glow, line, rect, polygon)", at, other));
+            None
+        }
+    };
+    if errs.len() != before {
+        None
+    } else {
+        shape
+    }
+}
+
+/// The list of shapes of `gauge.cpu_art` or `gauge.gpu_art`. Every problem is returned (the first twenty).
+pub fn parse_gauge_art(v: &serde_json::Value) -> Result<Vec<GaugeShape>, Vec<String>> {
+    let arr = match v.as_array() {
+        Some(a) => a,
+        None => return Err(vec!["must be a list of shapes like [ {\"shape\":\"ring\",\"r\":50,\"w\":4,\"color\":\"accent\"} ]".to_string()]),
+    };
+    if arr.is_empty() {
+        return Err(vec!["must hold at least one shape".to_string()]);
+    }
+    if arr.len() > ART_MAX_SHAPES {
+        return Err(vec![format!("has {} shapes, at most {} are allowed", arr.len(), ART_MAX_SHAPES)]);
+    }
+    let mut errs: Vec<String> = Vec::new();
+    let mut out: Vec<GaugeShape> = Vec::new();
+    for (i, s) in arr.iter().enumerate() {
+        if let Some(x) = art_shape(s, i, &mut errs) {
+            out.push(x);
+        }
+        if errs.len() >= 20 {
+            errs.push("more problems follow; only the first ones are listed".to_string());
+            break;
+        }
+    }
+    if errs.is_empty() {
+        Ok(out)
+    } else {
+        Err(errs)
+    }
+}
+
+#[cfg(test)]
+mod v2_tests_r8 {
+    use super::*;
+
+    const HEAD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Art","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8","gauge":"##;
+
+    fn pack(gauge: &str) -> String {
+        format!("{}{}}}", HEAD, gauge)
+    }
+
+    const GOOD: &str = r##"{"cpu":"ring","cpu_art":[{"shape":"ring","r":52,"w":5,"color":"accent","from":12,"to":78},{"shape":"dots","r":38,"count":36,"size":1,"color":"dim"},{"shape":"dot","r":56,"angle":28,"size":1.8,"color":"#2ea8ff"},{"shape":"ticks","r0":40,"r1":46,"count":60,"w":1.5,"color":"bright"},{"shape":"glow","r":50,"w":6,"color":"accent","spread":8,"strength":60},{"shape":"line","x1":-50,"y1":0,"x2":-30,"y2":0,"w":2,"color":"rim"},{"shape":"rect","x":-40,"y":-40,"w":80,"h":80,"radius":8,"fill":false,"line":2,"color":"text"},{"shape":"polygon","points":[[0,-55],[48,-28],[48,28],[0,55],[-48,28],[-48,-28]],"fill":true,"color":"panel"}],"gpu_art":[{"shape":"ring","r":50,"w":3,"color":"secondary"}]}"##;
+
+    #[test]
+    fn a_drawn_picture_is_read_with_all_its_shapes_and_replaces_the_picture_style() {
+        let s = parse_skin_pack(&pack(GOOD)).expect("valid");
+        let cpu = s.gauge.cpu_art.expect("a cpu picture");
+        assert_eq!(cpu.len(), 8);
+        assert!(matches!(cpu[0], GaugeShape::Ring { r: 520, w: 50, from: 120, to: 780, full: false, .. }));
+        assert!(matches!(cpu[1], GaugeShape::Dots { r: 380, count: 36, size: 10, start: 0, c: ArtColour::Dim }));
+        assert!(matches!(cpu[2], GaugeShape::Dot { r: 560, angle: 280, size: 18, c: ArtColour::Hex(0x2e, 0xa8, 0xff) }));
+        assert!(matches!(cpu[4], GaugeShape::Glow { spread: 80, strength: 600, .. }));
+        assert!(matches!(cpu[7], GaugeShape::Polygon { n: 6, fill: true, .. }));
+        assert_eq!(s.gauge.cpu, GaugeStyle::Hud);
+        let gpu = s.gauge.gpu_art.expect("a gpu picture");
+        assert_eq!(gpu.len(), 1);
+        assert_eq!(s.gauge.gpu, GaugeStyle::Hud);
+    }
+
+    #[test]
+    fn the_same_picture_is_stored_once_and_a_skin_without_one_has_none() {
+        let a = parse_skin_pack(&pack(GOOD)).expect("valid").gauge.cpu_art.expect("art");
+        let b = parse_skin_pack(&pack(GOOD)).expect("valid").gauge.cpu_art.expect("art");
+        assert!(std::ptr::eq(a.as_ptr(), b.as_ptr()));
+        let none = parse_skin_pack(&pack(r##"{"cpu":"hud"}"##)).expect("valid");
+        assert!(none.gauge.cpu_art.is_none() && none.gauge.gpu_art.is_none());
+        assert!(GaugeStyles::default().cpu_art.is_none() && GaugeStyles::default().gpu_art.is_none());
+        for b in all().iter() {
+            assert!(b.gauge.cpu_art.is_none() && b.gauge.gpu_art.is_none(), "{}", b.name);
+        }
+    }
+
+    #[test]
+    fn every_bad_shape_is_named_with_its_number() {
+        let bad = r##"{"cpu_art":[{"shape":"ring","r":99,"w":5,"color":"accent"},{"shape":"star"},{"shape":"dots","r":38,"count":0,"size":1,"color":"red"},{"shape":"dot","r":10,"angle":0,"size":1,"color":"accent","extra":1},{"shape":"polygon","points":[[0,0],[1,1]],"color":"accent"},{"shape":"ring","r":40,"w":3,"color":"accent","from":10}]}"##;
+        let p = parse_skin_pack(&pack(bad)).expect_err("refused");
+        for part in [
+            "shape 1: 'r' must be a number from 1 to 62",
+            "shape 2: unknown shape 'star'",
+            "shape 3: 'count' must be a whole number from 1 to 120",
+            "shape 3: unknown colour 'red'",
+            "shape 4: unknown field 'extra'",
+            "shape 5: 'points' must be a list of 3 to 12 points",
+            "shape 6: give both 'from' and 'to'",
+        ]
+        .iter()
+        {
+            assert!(p.iter().any(|x| x.contains(part)), "{}: {:?}", part, p);
+        }
+        assert!(p.iter().all(|x| x.starts_with("gauge.cpu_art ")), "{:?}", p);
+    }
+
+    #[test]
+    fn the_size_of_a_picture_is_limited_and_a_list_must_be_a_list() {
+        let one = r#"{"shape":"dot","r":40,"angle":0,"size":1,"color":"accent"}"#;
+        let many = vec![one; ART_MAX_SHAPES + 1].join(",");
+        let p = parse_skin_pack(&pack(&format!("{{\"cpu_art\":[{}]}}", many))).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("at most 150")), "{:?}", p);
+        let ok = vec![one; ART_MAX_SHAPES].join(",");
+        assert!(parse_skin_pack(&pack(&format!("{{\"gpu_art\":[{}]}}", ok))).is_ok());
+        let p = parse_skin_pack(&pack(r##"{"cpu_art":[]}"##)).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("at least one shape")), "{:?}", p);
+        let p = parse_skin_pack(&pack(r##"{"cpu_art":{"shape":"ring"}}"##)).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("must be a list of shapes")), "{:?}", p);
+        let pts: Vec<String> = (0..13).map(|i| format!("[{},{}]", i, i)).collect();
+        let poly = format!("{{\"cpu_art\":[{{\"shape\":\"polygon\",\"points\":[{}],\"color\":\"accent\"}}]}}", pts.join(","));
+        let p = parse_skin_pack(&pack(&poly)).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("'points' must be a list of 3 to 12 points")), "{:?}", p);
+    }
+
+    #[test]
+    fn the_gauge_message_lists_the_new_fields_and_the_old_rules_still_apply() {
+        let p = parse_skin_pack(&pack(r##"{"cpu_art":[{"shape":"dot","r":40,"angle":0,"size":1,"color":"accent"}],"speed":3}"##)).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("unknown gauge field 'speed' (known fields: cpu, gpu, cpu_art, gpu_art)")), "{:?}", p);
+        let dim = pack(GOOD).replace("#f2f5f9", "#6b7d8a");
+        assert!(parse_skin_pack(&dim).expect_err("refused").iter().any(|x| x.starts_with("text on panel")));
     }
 }

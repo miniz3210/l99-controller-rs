@@ -1,5 +1,21 @@
 # Decisions
 
+<!-- L99-DOC-SYNC-R7 BEGIN -->
+### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
+
+Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only: this sync changed no Rust source, no installed executable, no skin file and no Git object. This checkpoint supersedes the 2026-12-21 Doc Sync R6 checkpoint where they differ (the Skin tab, Skin Pack v2, the installed plug-in executable and the open items); the rest of R6 stands. Sources: run logs under C:\temp\aula-l99-controller\local_analysis, owner screenshots, source lines that the owner pasted on 2026-12-22, and the read-only scouts L99-DOC-SCOUT-R1 and L99-DOC-SCOUT-R2-20261222-103858-2a9a9b18. Whatever was not checked says "not verified".
+
+#### Decisions recorded at this checkpoint (owner unless stated)
+- Easy mode keeps layout and style apart: layouts are shapes, the style is typed by the owner in his own words (2026-12-21).
+- Tall keys: a layout "Tall cut-corner" gives the Gaming 3D key shape; the 3D bevel of the built-in skin is not copied (2026-12-21).
+- The AI answers with one code block that holds one JSON object; it gives no preview because it cannot see the screen; the Designer gives the preview (2026-12-22).
+- Capsule: option A. The layout is changed, not the renderer: single keys are rounded squares with corner 16, tile.shape pill stays selectable in Custom mode with a warning (2026-12-22).
+- A label fit for circle keys is not built; the owner proposed editable Home labels instead (2026-12-22); the decision whether to build it is open.
+- A skin background is wanted by the owner; not started; offline work only, no flash without explicit approval.
+- Doc sync only writes Markdown. Commit and push of C:\temp\l99-controller-rs happen only on explicit request, with named files; C:\temp\aula-l99-controller is never committed.
+- Script rules learnt: do not trust remembered hashes; question a check that reports 0; a measurement that only informs must not block an install.
+<!-- L99-DOC-SYNC-R7 END -->
+
 <!-- L99-DOC-SYNC-R6 BEGIN -->
 ### 2026-12-21: Doc Sync R6 checkpoint
 

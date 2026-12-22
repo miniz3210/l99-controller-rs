@@ -267,6 +267,8 @@ pub(super) fn route(method: &str, path: &str, is_json: bool, body: &[u8], dir: &
     let mut s=c.state.lock().unwrap();
     let ok=|v:Value| designer_json("200 OK",&v);
     let blocked=|e:String| ok(json!({"error":e}));
+    if path == "/api/f10/skin-import" { return skin_import_route(&v, l99_render::skins::user_dir()); }
+    if path == "/api/f10/skin-user-list" || path == "/api/f10/skin-delete" || path == "/api/f10/skin-restore" { let saved: Option<String> = if c.installed { saved_skin(repo).ok().map(|x| x.to_string()) } else { None }; return skin_manage_route(path, &v, l99_render::skins::user_dir(), saved); }
     if path.starts_with("/api/f10/dev-") { return dev_route(c,s,path,&v,dir,fonts); }
     let skin=if c.installed {saved_skin(repo).ok()} else {Some("Gaming 3D".into())};
     let fp=if c.installed {fingerprint(&inp).ok().map(|x|x.0)} else {None};
@@ -643,4 +645,592 @@ mod develop_tests {
     fn unknown_develop_id_is_refused_before_any_file_is_touched() {
         for id in ["", "night", "S3", "../s3", "83FC11A8"] { assert!(dev_candidate(id).is_err()); }
     }
+}
+
+// ---- Skin import (R6): check and install ONE Skin Pack file pasted in the Skin tab ---------------------------------------------------------------
+// The check is the plug-in's own: the text is written to a temporary folder and read back with l99_render::skins::load_dir (which uses parse_skin_pack),
+// so a skin is accepted here exactly when the Designer would list it. Nothing is overwritten; no firmware, device or setting is touched.
+static SKIN_IMPORT_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn skin_import_install_in(text: &str, dir: &std::path::Path) -> Result<(String, String), (String, Vec<String>)> {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return Err(("The skin text is empty".to_string(), Vec::new()));
+    }
+    if text.len() as u64 > l99_render::skins::MAX_FILE_BYTES {
+        return Err((format!("The skin text is larger than {} bytes", l99_render::skins::MAX_FILE_BYTES), Vec::new()));
+    }
+    let tmp = std::env::temp_dir().join(format!("l99_skin_import_{}_{}", std::process::id(), SKIN_IMPORT_N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| (format!("Cannot use a temporary folder: {}", e), Vec::new()))?;
+    let checked = match std::fs::write(tmp.join("candidate.json"), text.as_bytes()) {
+        Ok(()) => Ok(l99_render::skins::load_dir(&tmp)),
+        Err(e) => Err(e.to_string()),
+    };
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (skins, problems) = checked.map_err(|e| (format!("Cannot write a temporary file: {}", e), Vec::new()))?;
+    if !problems.is_empty() {
+        let list: Vec<String> = problems.iter().map(|p| p.strip_prefix("candidate.json: ").unwrap_or(p.as_str()).to_string()).collect();
+        let n = list.len();
+        return Err((format!("The skin was refused ({} problem{})", n, if n == 1 { "" } else { "s" }), list));
+    }
+    let name = match skins.as_slice() {
+        [one] => one.name.to_string(),
+        _ => return Err(("The text is not one Skin Pack".to_string(), Vec::new())),
+    };
+    if l99_render::skins::find_in(&name, Some(dir)).is_some() {
+        return Err((format!("A skin named \"{}\" already exists (built-in or installed). Choose another name.", name), Vec::new()));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| (format!("Cannot create the skins folder: {}", e), Vec::new()))?;
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect();
+    let path = dir.join(format!("{}.json", safe));
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err((format!("A file named {}.json already exists in the skins folder; it was not overwritten", safe), Vec::new()));
+        }
+        Err(e) => return Err((format!("Cannot create the skin file: {}", e), Vec::new())),
+    };
+    use std::io::Write;
+    file.write_all(text.as_bytes()).map_err(|e| (format!("Cannot write the skin file: {}", e), Vec::new()))?;
+    Ok((name, path.display().to_string()))
+}
+
+fn skin_import_route(v: &Value, dir: Option<std::path::PathBuf>) -> DesignerResponse {
+    let ok = |v: Value| designer_json("200 OK", &v);
+    let text = match v["json"].as_str() {
+        Some(t) => t,
+        None => return ok(json!({"error": "No skin text was sent", "problems": Vec::<String>::new()})),
+    };
+    let dir = match dir {
+        Some(d) => d,
+        None => return ok(json!({"error": "The skins folder is not known (APPDATA is not set)", "problems": Vec::<String>::new()})),
+    };
+    match skin_import_install_in(text, &dir) {
+        Ok((name, file)) => {
+            super::designer_skin_cache_clear();
+            ok(json!({"message": format!("Installed skin \"{}\"", name), "name": name, "file": file}))
+        }
+        Err((error, problems)) => ok(json!({"error": error, "problems": problems})),
+    }
+}
+
+const SKIN_IMPORT_GOOD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Smoke Deck","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8","tile":{"shape":"rounded","corner":12,"border":2,"aspect":"square","fill":"gradient","shadow":"none","inset":2},"gauge":{"cpu":"hud","gpu":"square"}}"##;
+
+/// The checks of the skin import against a temporary skins folder. Writes nothing outside that folder.
+fn skin_import_checks(dir: &std::path::Path) -> Result<(), String> {
+    let call = |text: &str| -> Result<Value, String> {
+        let r = skin_import_route(&json!({"json": text}), Some(dir.to_path_buf()));
+        serde_json::from_slice(&r.body).map_err(|e| e.to_string())
+    };
+    let refused = |v: &Value, part: &str| -> bool { v.get("error").is_some() && (v["error"].as_str().map_or(false, |e| e.contains(part)) || v["problems"].as_array().map_or(false, |a| a.iter().any(|x| x.as_str().map_or(false, |s| s.contains(part))))) };
+    let first = call(SKIN_IMPORT_GOOD)?;
+    if first["name"] != "Smoke Deck" || !first["message"].as_str().map_or(false, |m| m.starts_with("Installed skin")) {
+        return Err(format!("A valid skin was not installed: {}", first));
+    }
+    let file = dir.join("Smoke_Deck.json");
+    if std::fs::read_to_string(&file).map_err(|e| e.to_string())? != SKIN_IMPORT_GOOD {
+        return Err("The installed file is not the pasted text".to_string());
+    }
+    if l99_render::skins::find_in("Smoke Deck", Some(dir)).is_none() {
+        return Err("The installed skin is not found by the skin list".to_string());
+    }
+    let again = call(SKIN_IMPORT_GOOD)?;
+    if !refused(&again, "already exists") {
+        return Err(format!("A second install of the same name was accepted: {}", again));
+    }
+    let builtin = call(&SKIN_IMPORT_GOOD.replace("Smoke Deck", "Factory"))?;
+    if builtin.get("error").is_none() {
+        return Err("A built-in skin name was accepted".to_string());
+    }
+    let corner = call(&SKIN_IMPORT_GOOD.replace("Smoke Deck", "Smoke Two").replace("\"corner\":12", "\"corner\":99"))?;
+    if !refused(&corner, "tile.corner") {
+        return Err(format!("A bad tile.corner was not named: {}", corner));
+    }
+    let old = call(&SKIN_IMPORT_GOOD.replace("Smoke Deck", "Smoke Three").replace("l99-skin-pack-v2", "l99-skin-pack-v1"))?;
+    if !refused(&old, "unknown field 'tile'") {
+        return Err(format!("Version 1 with version 2 fields was not refused: {}", old));
+    }
+    let dim = call(&SKIN_IMPORT_GOOD.replace("Smoke Deck", "Smoke Four").replace("#f2f5f9", "#6b7d8a"))?;
+    if !refused(&dim, "text on panel") {
+        return Err(format!("A low contrast skin was not refused: {}", dim));
+    }
+    if !refused(&call("")?, "empty") {
+        return Err("Empty text was not refused".to_string());
+    }
+    if !refused(&call(&"x".repeat(70_000))?, "larger than") {
+        return Err("Oversize text was not refused".to_string());
+    }
+    if call("hello")?.get("error").is_none() {
+        return Err("Text that is not JSON was accepted".to_string());
+    }
+    let n = std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().extension().map_or(false, |x| x == "json")).count();
+    if n != 1 {
+        return Err(format!("Expected exactly one installed skin file, found {}", n));
+    }
+    Ok(())
+}
+
+/// Offline acceptance of the skin import: the checks above against a temporary folder, and the route of the installed Designer reached with an empty text
+/// (so that nothing is written to the real skins folder).
+pub(super) fn skin_import_smoke() -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!("l99_skin_import_smoke_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let result = skin_import_checks(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    result?;
+    simulate()?;
+    init_installed(false)?;
+    let c = SESSION.get().ok_or("No installed session")?;
+    let ctx = super::DesignerCtx::live(47099);
+    let raw = |op: &str, v: Value| super::designer_route("POST", &format!("/api/f10/{op}"), Some("127.0.0.1:47099"), Some("application/json"), &serde_json::to_vec(&v).unwrap(), &ctx);
+    let reply: Value = serde_json::from_slice(&raw("skin-import", json!({"token": c.token.clone(), "json": ""})).body).map_err(|e| e.to_string())?;
+    if !reply["error"].as_str().map_or(false, |e| e.contains("empty")) {
+        return Err(format!("The Designer route did not answer an empty skin text: {}", reply));
+    }
+    if raw("skin-import", json!({"token": "bad", "json": SKIN_IMPORT_GOOD})).status != "403 Forbidden" {
+        return Err("The skin import route does not check the session token".to_string());
+    }
+    println!("SKIN_IMPORT_SMOKE=PASS (one valid skin installed into a temporary folder; duplicate, built-in name, bad value, old schema with new fields, low contrast, empty, oversize and not-JSON refused; the Designer route answers and checks the token; nothing written outside the temporary folder)");
+    Ok(())
+}
+
+#[cfg(test)]
+mod skin_import_tests {
+    use super::*;
+
+    fn temp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("l99_skin_import_t_{}_{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_valid_skin_is_installed_once_and_found_by_name() {
+        let d = temp("valid");
+        let (name, file) = skin_import_install_in(SKIN_IMPORT_GOOD, &d).expect("installed");
+        assert_eq!(name, "Smoke Deck");
+        assert!(file.ends_with("Smoke_Deck.json"), "{}", file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SKIN_IMPORT_GOOD);
+        assert!(l99_render::skins::find_in("smoke deck", Some(&d)).is_some());
+        let again = skin_import_install_in(SKIN_IMPORT_GOOD, &d).expect_err("a second install is refused");
+        assert!(again.0.contains("already exists"), "{:?}", again);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_refused_skin_names_every_problem_and_writes_nothing() {
+        let d = temp("refused");
+        let bad = SKIN_IMPORT_GOOD.replace("\"corner\":12", "\"corner\":99").replace("\"border\":2", "\"border\":0").replace("#f2f5f9", "#6b7d8a");
+        let (msg, problems) = skin_import_install_in(&bad, &d).expect_err("refused");
+        assert!(msg.starts_with("The skin was refused"), "{}", msg);
+        for part in ["tile.corner", "tile.border", "text on panel"].iter() {
+            assert!(problems.iter().any(|p| p.contains(part)), "{}: {:?}", part, problems);
+        }
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_route_answers_a_missing_text_and_a_missing_folder_with_an_error() {
+        let a: Value = serde_json::from_slice(&skin_import_route(&json!({}), Some(temp("route").clone())).body).unwrap();
+        assert!(a["error"].as_str().unwrap().contains("No skin text"), "{}", a);
+        let b: Value = serde_json::from_slice(&skin_import_route(&json!({"json": SKIN_IMPORT_GOOD}), None).body).unwrap();
+        assert!(b["error"].as_str().unwrap().contains("skins folder"), "{}", b);
+    }
+}
+
+// ---- Skin management (R10): list, delete (to a trash folder) and restore the skins of the user ------------------------------------------------------
+// Only files of the user's own skins folder are ever touched. A built-in skin is not a file and cannot be listed. The skin that is saved as the global skin is
+// refused. A delete is a move to the folder `skins_trash` next to the skins folder, never a removal; a restore moves the file back and never overwrites.
+
+fn norm_skin_name(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// A plain file name of a skin file: no folder part, no drive, ends with .json.
+fn skin_file_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 120 && !name.contains(['/', '\\', ':']) && !name.contains("..") && name.to_lowercase().ends_with(".json")
+}
+
+/// The name of the skin in one file, read with the plug-in's own skin checker; None when the file is not a valid skin.
+fn skin_name_of_file(path: &std::path::Path) -> Option<String> {
+    let len = std::fs::metadata(path).ok()?.len();
+    if len > l99_render::skins::MAX_FILE_BYTES {
+        return None;
+    }
+    let tmp = std::env::temp_dir().join(format!("l99_skin_name_{}_{}", std::process::id(), SKIN_IMPORT_N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).ok()?;
+    let copied = std::fs::copy(path, tmp.join("candidate.json")).is_ok();
+    let result = if copied { Some(l99_render::skins::load_dir(&tmp)) } else { None };
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (skins, problems) = result?;
+    if problems.is_empty() && skins.len() == 1 {
+        Some(skins[0].name.to_string())
+    } else {
+        None
+    }
+}
+
+/// The valid skin files of a folder as (skin name, file name), sorted by name. Files that are not valid skins are not listed and not touched.
+fn user_skin_files(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return out,
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() || p.extension().map_or(true, |x| !x.eq_ignore_ascii_case("json")) {
+            continue;
+        }
+        let fname = match p.file_name().and_then(|n| n.to_str()) {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        if let Some(name) = skin_name_of_file(&p) {
+            out.push((name, fname));
+        }
+    }
+    out.sort_by(|a, b| norm_skin_name(&a.0).cmp(&norm_skin_name(&b.0)));
+    out
+}
+
+fn skin_trash_dir(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    dir.parent().map(|p| p.join("skins_trash"))
+}
+
+fn move_file(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    if to.exists() {
+        return Err("The target file already exists".to_string());
+    }
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to).map_err(|e| format!("Cannot copy the file: {}", e))?;
+    std::fs::remove_file(from).map_err(|e| format!("Cannot remove the original file: {}", e))
+}
+
+/// Moves one skin file to the trash. `file` must be a file of the list and its skin name must be `name`. Returns (skin name, trash file name).
+fn skin_delete_in(dir: &std::path::Path, name: &str, file: &str, saved: Option<&str>) -> Result<(String, String), String> {
+    if !skin_file_ok(file) {
+        return Err("That is not the name of a skin file".to_string());
+    }
+    let list = user_skin_files(dir);
+    let hit = match list.iter().find(|(n, f)| f == file && norm_skin_name(n) == norm_skin_name(name)) {
+        Some(h) => h.clone(),
+        None => return Err("That skin is not one of your own skins (built-in skins cannot be deleted)".to_string()),
+    };
+    if saved.map(norm_skin_name) == Some(norm_skin_name(&hit.0)) {
+        return Err(format!("\"{}\" is the saved global skin. Save another skin as global first, then delete it", hit.0));
+    }
+    let trash = skin_trash_dir(dir).ok_or("The trash folder is not known")?;
+    std::fs::create_dir_all(&trash).map_err(|e| format!("Cannot create the trash folder: {}", e))?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let tname = format!("{}_{}", stamp, hit.1);
+    let src = dir.join(&hit.1);
+    let dest = trash.join(&tname);
+    move_file(&src, &dest)?;
+    if src.exists() || !dest.is_file() {
+        return Err("The skin file was not moved as expected; check the skins folder".to_string());
+    }
+    Ok((hit.0, tname))
+}
+
+/// Moves a file of the trash back into the skins folder. Never overwrites, never creates a second skin of the same name. Returns (skin name, file name).
+fn skin_restore_in(dir: &std::path::Path, trash_name: &str) -> Result<(String, String), String> {
+    if !skin_file_ok(trash_name) {
+        return Err("That is not the name of a trashed skin".to_string());
+    }
+    let (stamp, orig) = trash_name.split_once('_').ok_or("That is not the name of a trashed skin")?;
+    if stamp.is_empty() || !stamp.chars().all(|c| c.is_ascii_digit()) || !skin_file_ok(orig) {
+        return Err("That is not the name of a trashed skin".to_string());
+    }
+    let trash = skin_trash_dir(dir).ok_or("The trash folder is not known")?;
+    let src = trash.join(trash_name);
+    if !src.is_file() {
+        return Err("Nothing to restore: the trashed file was not found".to_string());
+    }
+    let dest = dir.join(orig);
+    if dest.exists() {
+        return Err(format!("A file named {} already exists in the skins folder; nothing was restored", orig));
+    }
+    let name = skin_name_of_file(&src).ok_or("The trashed file is not a valid skin any more")?;
+    if user_skin_files(dir).iter().any(|(n, _)| norm_skin_name(n) == norm_skin_name(&name)) {
+        return Err(format!("A skin named \"{}\" exists already; nothing was restored", name));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create the skins folder: {}", e))?;
+    move_file(&src, &dest)?;
+    Ok((name, orig.to_string()))
+}
+
+fn skin_manage_route(path: &str, v: &Value, dir: Option<std::path::PathBuf>, saved: Option<String>) -> DesignerResponse {
+    let ok = |v: Value| designer_json("200 OK", &v);
+    let dir = match dir {
+        Some(d) => d,
+        None => return ok(json!({"error": "The skins folder is not known (APPDATA is not set)"})),
+    };
+    match path {
+        "/api/f10/skin-user-list" => {
+            let list: Vec<Value> = user_skin_files(&dir).into_iter().map(|(n, f)| json!({"name": n, "file": f})).collect();
+            ok(json!({"skins": list, "saved": saved, "builtin": 5}))
+        }
+        "/api/f10/skin-delete" => {
+            let name = v["name"].as_str().unwrap_or("");
+            let file = v["file"].as_str().unwrap_or("");
+            match skin_delete_in(&dir, name, file, saved.as_deref()) {
+                Ok((n, t)) => {
+                super::designer_skin_cache_clear();
+                ok(json!({"message": format!("Moved \"{}\" to the trash", n), "name": n, "trash": t}))
+            }
+                Err(e) => ok(json!({"error": e})),
+            }
+        }
+        "/api/f10/skin-restore" => {
+            let trash = v["trash"].as_str().unwrap_or("");
+            match skin_restore_in(&dir, trash) {
+                Ok((n, f)) => {
+                super::designer_skin_cache_clear();
+                ok(json!({"message": format!("Restored \"{}\"", n), "name": n, "file": f}))
+            }
+                Err(e) => ok(json!({"error": e})),
+            }
+        }
+        _ => designer_error("404 Not Found", "NOT_FOUND"),
+    }
+}
+
+/// Offline acceptance of the skin management: a temporary skins folder with two valid skins, one invalid file and one text file; the real folder is only read.
+pub(super) fn skin_delete_smoke() -> Result<(), String> {
+    let base = std::env::temp_dir().join(format!("l99_skin_delete_smoke_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let skins = base.join("skins");
+    std::fs::create_dir_all(&skins).map_err(|e| e.to_string())?;
+    let result = (|| -> Result<(), String> {
+        let two = SKIN_IMPORT_GOOD.replace("Smoke Deck", "Smoke Two");
+        std::fs::write(skins.join("Smoke_Deck.json"), SKIN_IMPORT_GOOD).map_err(|e| e.to_string())?;
+        std::fs::write(skins.join("Smoke_Two.json"), &two).map_err(|e| e.to_string())?;
+        std::fs::write(skins.join("broken.json"), "{ not a skin").map_err(|e| e.to_string())?;
+        std::fs::write(skins.join("notes.txt"), "keep me").map_err(|e| e.to_string())?;
+        let call = |path: &str, v: Value, saved: Option<&str>| -> Result<Value, String> {
+            let r = skin_manage_route(path, &v, Some(skins.clone()), saved.map(|s| s.to_string()));
+            serde_json::from_slice(&r.body).map_err(|e| e.to_string())
+        };
+        let names = |v: &Value| -> Vec<String> { v["skins"].as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(|s| s.to_string())).collect()).unwrap_or_default() };
+        let first = call("/api/f10/skin-user-list", json!({}), Some("Smoke Two"))?;
+        if names(&first) != vec!["Smoke Deck".to_string(), "Smoke Two".to_string()] || first["saved"] != "Smoke Two" {
+            return Err(format!("The list is wrong: {}", first));
+        }
+        let refused = call("/api/f10/skin-delete", json!({"name": "Smoke Two", "file": "Smoke_Two.json"}), Some("smoke two"))?;
+        if !refused["error"].as_str().map_or(false, |e| e.contains("saved global skin")) || !skins.join("Smoke_Two.json").is_file() {
+            return Err(format!("The saved global skin was not protected: {}", refused));
+        }
+        for (n, f) in [("Smoke Deck", "..\\x.json"), ("Smoke Deck", "Smoke_Two.json"), ("Factory", "Factory.json"), ("Smoke Deck", "broken.json"), ("Smoke Deck", "notes.txt")].iter() {
+            let r = call("/api/f10/skin-delete", json!({"name": n, "file": f}), None)?;
+            if r.get("error").is_none() {
+                return Err(format!("A wrong delete request was accepted: {} {}", n, f));
+            }
+        }
+        let del = call("/api/f10/skin-delete", json!({"name": "Smoke Deck", "file": "Smoke_Deck.json"}), Some("Smoke Two"))?;
+        let trash = del["trash"].as_str().ok_or_else(|| format!("No trash name: {}", del))?.to_string();
+        if skins.join("Smoke_Deck.json").exists() || !base.join("skins_trash").join(&trash).is_file() {
+            return Err("The skin file was not moved to the trash".to_string());
+        }
+        if names(&call("/api/f10/skin-user-list", json!({}), None)?) != vec!["Smoke Two".to_string()] {
+            return Err("The list still shows the deleted skin".to_string());
+        }
+        for bad in ["../x.json", "x.json", "123_nothing.json", "abc_Smoke_Deck.json"].iter() {
+            if call("/api/f10/skin-restore", json!({"trash": bad}), None)?.get("error").is_none() {
+                return Err(format!("A wrong restore request was accepted: {}", bad));
+            }
+        }
+        let back = call("/api/f10/skin-restore", json!({"trash": trash}), None)?;
+        if back["name"] != "Smoke Deck" || !skins.join("Smoke_Deck.json").is_file() || std::fs::read_to_string(skins.join("Smoke_Deck.json")).map_err(|e| e.to_string())? != SKIN_IMPORT_GOOD {
+            return Err(format!("The restore did not bring the skin back: {}", back));
+        }
+        if call("/api/f10/skin-restore", json!({"trash": trash}), None)?.get("error").is_none() {
+            return Err("A second restore of the same trash file was accepted".to_string());
+        }
+        if std::fs::read_to_string(skins.join("notes.txt")).map_err(|e| e.to_string())? != "keep me" || !skins.join("broken.json").is_file() {
+            return Err("A file that is not a listed skin was touched".to_string());
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&base);
+    result?;
+    simulate()?;
+    init_installed(false)?;
+    let c = SESSION.get().ok_or("No installed session")?;
+    let ctx = super::DesignerCtx::live(47099);
+    let raw = |op: &str, v: Value| super::designer_route("POST", &format!("/api/f10/{op}"), Some("127.0.0.1:47099"), Some("application/json"), &serde_json::to_vec(&v).unwrap(), &ctx);
+    let reply: Value = serde_json::from_slice(&raw("skin-user-list", json!({"token": c.token.clone()})).body).map_err(|e| e.to_string())?;
+    if !reply["skins"].is_array() && reply.get("error").is_none() {
+        return Err(format!("The Designer route answered nothing useful: {}", reply));
+    }
+    if raw("skin-delete", json!({"token": "bad", "name": "x", "file": "x.json"})).status != "403 Forbidden" {
+        return Err("The delete route does not check the session token".to_string());
+    }
+    println!("SKIN_DELETE_SMOKE=PASS (list, delete to the trash, restore, saved global skin protected, wrong names and paths refused, other files untouched, all in a temporary folder; the Designer route answers and checks the token; the real skins folder was only read)");
+    Ok(())
+}
+
+#[cfg(test)]
+mod skin_delete_tests {
+    use super::*;
+
+    fn fixture(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let base = std::env::temp_dir().join(format!("l99_skin_del_t_{}_{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&base);
+        let skins = base.join("skins");
+        std::fs::create_dir_all(&skins).unwrap();
+        std::fs::write(skins.join("Smoke_Deck.json"), SKIN_IMPORT_GOOD).unwrap();
+        std::fs::write(skins.join("Smoke_Two.json"), SKIN_IMPORT_GOOD.replace("Smoke Deck", "Smoke Two")).unwrap();
+        (base, skins)
+    }
+
+    #[test]
+    fn only_valid_skin_files_are_listed_and_sorted_by_name() {
+        let (base, skins) = fixture("list");
+        std::fs::write(skins.join("broken.json"), "{ nope").unwrap();
+        std::fs::write(skins.join("notes.txt"), "x").unwrap();
+        std::fs::write(skins.join("big.json"), "x".repeat(70_000)).unwrap();
+        std::fs::write(skins.join("Factory.json"), SKIN_IMPORT_GOOD.replace("Smoke Deck", "Factory")).unwrap();
+        let l = user_skin_files(&skins);
+        assert_eq!(l, vec![("Smoke Deck".to_string(), "Smoke_Deck.json".to_string()), ("Smoke Two".to_string(), "Smoke_Two.json".to_string())]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_delete_moves_the_file_to_the_trash_and_touches_nothing_else() {
+        let (base, skins) = fixture("move");
+        std::fs::write(skins.join("notes.txt"), "keep").unwrap();
+        let (name, trash) = skin_delete_in(&skins, "smoke deck", "Smoke_Deck.json", None).expect("deleted");
+        assert_eq!(name, "Smoke Deck");
+        assert!(!skins.join("Smoke_Deck.json").exists());
+        assert_eq!(std::fs::read_to_string(base.join("skins_trash").join(&trash)).unwrap(), SKIN_IMPORT_GOOD);
+        assert!(trash.ends_with("_Smoke_Deck.json"));
+        assert!(skins.join("Smoke_Two.json").is_file() && skins.join("notes.txt").is_file());
+        assert_eq!(user_skin_files(&skins).len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_saved_global_skin_and_wrong_requests_are_refused_and_nothing_moves() {
+        let (base, skins) = fixture("refuse");
+        let e = skin_delete_in(&skins, "Smoke Two", "Smoke_Two.json", Some("Smoke Two")).expect_err("refused");
+        assert!(e.contains("saved global skin"), "{}", e);
+        assert!(skin_delete_in(&skins, "Smoke Deck", "Smoke_Two.json", None).is_err(), "name and file must match");
+        assert!(skin_delete_in(&skins, "Smoke Deck", "..\\Smoke_Deck.json", None).is_err());
+        assert!(skin_delete_in(&skins, "Smoke Deck", "../Smoke_Deck.json", None).is_err());
+        assert!(skin_delete_in(&skins, "Smoke Deck", "C:Smoke_Deck.json", None).is_err());
+        assert!(skin_delete_in(&skins, "Factory", "Factory.json", None).is_err());
+        assert!(skin_delete_in(&skins, "Smoke Deck", "Smoke_Deck.txt", None).is_err());
+        assert_eq!(user_skin_files(&skins).len(), 2);
+        assert!(!base.join("skins_trash").exists() || std::fs::read_dir(base.join("skins_trash")).unwrap().count() == 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_restore_brings_the_file_back_once_and_never_overwrites() {
+        let (base, skins) = fixture("restore");
+        let (_, trash) = skin_delete_in(&skins, "Smoke Deck", "Smoke_Deck.json", None).expect("deleted");
+        for bad in ["../x.json", "x.json", "123_none.json", "abc_Smoke_Deck.json", "_Smoke_Deck.json", "1\\2_x.json"].iter() {
+            assert!(skin_restore_in(&skins, bad).is_err(), "{}", bad);
+        }
+        std::fs::write(skins.join("Smoke_Deck.json"), "in the way").unwrap();
+        let e = skin_restore_in(&skins, &trash).expect_err("a file is in the way");
+        assert!(e.contains("already exists"), "{}", e);
+        std::fs::remove_file(skins.join("Smoke_Deck.json")).unwrap();
+        let (name, file) = skin_restore_in(&skins, &trash).expect("restored");
+        assert_eq!((name.as_str(), file.as_str()), ("Smoke Deck", "Smoke_Deck.json"));
+        assert_eq!(std::fs::read_to_string(skins.join("Smoke_Deck.json")).unwrap(), SKIN_IMPORT_GOOD);
+        assert!(skin_restore_in(&skins, &trash).is_err(), "the trash file is gone");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_restore_does_not_create_a_second_skin_with_the_same_name() {
+        let (base, skins) = fixture("dup");
+        let (_, trash) = skin_delete_in(&skins, "Smoke Deck", "Smoke_Deck.json", None).expect("deleted");
+        std::fs::write(skins.join("Other_File.json"), SKIN_IMPORT_GOOD).unwrap();
+        let e = skin_restore_in(&skins, &trash).expect_err("same name exists");
+        assert!(e.contains("exists already"), "{}", e);
+        assert!(base.join("skins_trash").join(&trash).is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_route_lists_deletes_and_restores_and_reports_a_missing_folder() {
+        let (base, skins) = fixture("route");
+        let l: Value = serde_json::from_slice(&skin_manage_route("/api/f10/skin-user-list", &json!({}), Some(skins.clone()), Some("Smoke Two".to_string())).body).unwrap();
+        assert_eq!(l["skins"].as_array().unwrap().len(), 2);
+        assert_eq!(l["saved"], "Smoke Two");
+        let d: Value = serde_json::from_slice(&skin_manage_route("/api/f10/skin-delete", &json!({"name": "Smoke Deck", "file": "Smoke_Deck.json"}), Some(skins.clone()), None).body).unwrap();
+        assert!(d["message"].as_str().unwrap().starts_with("Moved"), "{}", d);
+        let r: Value = serde_json::from_slice(&skin_manage_route("/api/f10/skin-restore", &json!({"trash": d["trash"]}), Some(skins.clone()), None).body).unwrap();
+        assert_eq!(r["name"], "Smoke Deck");
+        let none: Value = serde_json::from_slice(&skin_manage_route("/api/f10/skin-user-list", &json!({}), None, None).body).unwrap();
+        assert!(none["error"].as_str().unwrap().contains("skins folder"), "{}", none);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// ---- Skin list cache (R16): the install, delete and restore routes empty the Designer's 30 second list of accepted skins -------------------------------------
+/// Offline acceptance of the cache clearing, in a temporary folder (the real skins folder is not touched; the list of skins is only read).
+pub(super) fn skin_cache_smoke() -> Result<(), String> {
+    let fill = || -> Result<(), String> {
+        let l = super::designer_skin_lists();
+        if l.0.is_empty() {
+            return Err("The skin list is empty".to_string());
+        }
+        if !super::designer_skin_cache_filled() {
+            return Err("A read of the skin list did not fill the cache".to_string());
+        }
+        Ok(())
+    };
+    fill()?;
+    super::designer_skin_cache_clear();
+    if super::designer_skin_cache_filled() {
+        return Err("designer_skin_cache_clear did not empty the cache".to_string());
+    }
+    fill()?;
+    let base = std::env::temp_dir().join(format!("l99_skin_cache_smoke_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let skins = base.join("skins");
+    std::fs::create_dir_all(&skins).map_err(|e| e.to_string())?;
+    let result = (|| -> Result<(), String> {
+        fill()?;
+        let r = skin_import_route(&json!({"json": SKIN_IMPORT_GOOD}), Some(skins.clone()));
+        let v: Value = serde_json::from_slice(&r.body).map_err(|e| e.to_string())?;
+        if v["name"] != "Smoke Deck" {
+            return Err(format!("The install did not work: {}", v));
+        }
+        if super::designer_skin_cache_filled() {
+            return Err("A successful install did not empty the skin list cache".to_string());
+        }
+        fill()?;
+        let d = skin_manage_route("/api/f10/skin-delete", &json!({"name": "Smoke Deck", "file": "Smoke_Deck.json"}), Some(skins.clone()), None);
+        let dv: Value = serde_json::from_slice(&d.body).map_err(|e| e.to_string())?;
+        let trash = dv["trash"].as_str().ok_or_else(|| format!("The delete did not work: {}", dv))?.to_string();
+        if super::designer_skin_cache_filled() {
+            return Err("A successful delete did not empty the skin list cache".to_string());
+        }
+        fill()?;
+        let b = skin_manage_route("/api/f10/skin-restore", &json!({"trash": trash}), Some(skins.clone()), None);
+        let bv: Value = serde_json::from_slice(&b.body).map_err(|e| e.to_string())?;
+        if bv["name"] != "Smoke Deck" {
+            return Err(format!("The restore did not work: {}", bv));
+        }
+        if super::designer_skin_cache_filled() {
+            return Err("A successful restore did not empty the skin list cache".to_string());
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&base);
+    result?;
+    println!("SKIN_CACHE_SMOKE=PASS (the cache is filled by a read; clear empties it; a successful install, delete and restore each empty it; a read fills it again; all in a temporary folder)");
+    Ok(())
 }

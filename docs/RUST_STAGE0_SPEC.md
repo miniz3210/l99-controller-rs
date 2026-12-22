@@ -1,5 +1,14 @@
 # L99 Rust-only plan: Stage 0 specification (DRAFT v0.4, 2026-12-13)
 
+<!-- L99-DOC-SYNC-R7 BEGIN -->
+### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
+
+Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only: this sync changed no Rust source, no installed executable, no skin file and no Git object. This checkpoint supersedes the 2026-12-21 Doc Sync R6 checkpoint where they differ (the Skin tab, Skin Pack v2, the installed plug-in executable and the open items); the rest of R6 stands. Sources: run logs under C:\temp\aula-l99-controller\local_analysis, owner screenshots, source lines that the owner pasted on 2026-12-22, and the read-only scouts L99-DOC-SCOUT-R1 and L99-DOC-SCOUT-R2-20261222-103858-2a9a9b18. Whatever was not checked says "not verified".
+
+#### Status of package P5 (style engine) at this checkpoint
+P5 in the table of this file says "Not started". It is partly done: Skin Pack v2 (tile, bar, gauge and drawn pictures), the validating import, the fixed AI prompt and the Designer dialogs are installed (see SKINS.md, PLUGIN.md and the project handover). Not done from the P5 plan as far as this checkpoint's evidence shows: background style, type, header and icon style. The table below is history and is not edited.
+<!-- L99-DOC-SYNC-R7 END -->
+
 <!-- L99-DOC-SYNC-R6 BEGIN -->
 ### 2026-12-21: Doc Sync R6 checkpoint
 

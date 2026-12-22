@@ -219,7 +219,7 @@ fn load_asset(dir: &PathBuf, name: &str) -> Result<Layer, String> {
     Ok(Layer::from_rgba8(w, h, &rgba))
 }
 
-fn draw_brick(
+fn draw_brick_cell(
     fonts: &Fonts,
     sk: &SkinParams,
     b: &Brick,
@@ -229,17 +229,20 @@ fn draw_brick(
     glass_cache: &mut HashMap<(usize, usize), Layer>,
     rep: &mut RenderReport,
 ) -> Layer {
-    let mut tile = if sk.mode == SkinMode::Gaming3D {
+    let mut tile = if sk.mode == SkinMode::Gaming3D && sk.tile.is_none() {
         crate::gaming3d::render_tile(tw, th, sk.accent, sk.secondary, sk.panel)
     } else {
-        tile_layer(tw, th, sk.mode, sk.panel, sk.rim)
+        match sk.tile.as_ref() {
+            Some(st) => crate::tilestyle::styled_tile_layer(tw, th, st, sk.panel, sk.rim),
+            None => tile_layer(tw, th, sk.mode, sk.panel, sk.rim),
+        }
     };
     let has_label = b.label_enabled && !b.label.is_empty();
     let (ix, iy, side) = icon_box(tw as i32, th as i32, has_label, &b.label_position);
     let side_u = side.max(1) as usize;
     let mut placeholder: Option<String> = None;
     match icon_key(&b.icon, b.position) {
-        IconKind::Skin(name) if sk.mode == SkinMode::Gaming3D => {
+        IconKind::Skin(name) if sk.mode == SkinMode::Gaming3D && sk.tile.is_none() => {
             let l = crate::gaming3d::render_icon(&name, side_u.max(8), sk.accent, sk.secondary, Some(fonts));
             tile.over(ix, iy, &l);
         }
@@ -250,9 +253,9 @@ fn draw_brick(
             };
             let mut l = Layer::new(side_u, side_u);
             for i in 0..side_u * side_u {
-                l.rgb[i * 3] = sk.accent[0];
-                l.rgb[i * 3 + 1] = sk.accent[1];
-                l.rgb[i * 3 + 2] = sk.accent[2];
+                l.rgb[i * 3] = icon_colour(sk)[0];
+                l.rgb[i * 3 + 1] = icon_colour(sk)[1];
+                l.rgb[i * 3 + 2] = icon_colour(sk)[2];
                 l.a[i] = a[i] as f32;
             }
             tile.over(ix, iy, &l);
@@ -299,7 +302,7 @@ fn draw_brick(
             glass_cache.insert((tw, th), render_glass(tw, th));
         }
         let g = &glass_cache[&(tw, th)];
-        if opts.clip_glass {
+        if opts.clip_glass || sk.tile.is_some() {
             let mut c = g.clone();
             for i in 0..tw * th {
                 if tile.a[i] <= 0.0 {
@@ -314,10 +317,50 @@ fn draw_brick(
     tile
 }
 
+/// Skin Pack v2: `tile.aspect` square draws the tile as a square of the shorter side, centred in its cell, and `tile.inset` keeps space free
+/// around it. The touch area is not changed (it is the whole cell). Skins without a v2 tile draw exactly as before.
+fn draw_brick(
+    fonts: &Fonts,
+    sk: &SkinParams,
+    b: &Brick,
+    tw: usize,
+    th: usize,
+    opts: &RenderOptions,
+    glass_cache: &mut HashMap<(usize, usize), Layer>,
+    rep: &mut RenderReport,
+) -> Layer {
+    let st = match sk.tile.as_ref() {
+        Some(s) => s,
+        None => return draw_brick_cell(fonts, sk, b, tw, th, opts, glass_cache, rep),
+    };
+    let (mut cw, mut ch, mut ox, mut oy) = (tw, th, 0usize, 0usize);
+    if st.aspect == l99_core::skin::TileAspect::Square {
+        let s = tw.min(th);
+        ox = (tw - s) / 2;
+        oy = (th - s) / 2;
+        cw = s;
+        ch = s;
+    }
+    let inset = st.inset as usize;
+    if inset > 0 && cw > 2 * inset + 12 && ch > 2 * inset + 12 {
+        ox += inset;
+        oy += inset;
+        cw -= 2 * inset;
+        ch -= 2 * inset;
+    }
+    if cw == tw && ch == th {
+        return draw_brick_cell(fonts, sk, b, tw, th, opts, glass_cache, rep);
+    }
+    let inner = draw_brick_cell(fonts, sk, b, cw, ch, opts, glass_cache, rep);
+    let mut out = Layer::new(tw, th);
+    out.over(ox as i32, oy as i32, &inner);
+    out
+}
+
 pub fn render_page22(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &RenderOptions) -> (Canvas, RenderReport) {
     let mut rep = RenderReport::default();
     let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
-    status_bar(&mut cv, sk);
+    top_plate(&mut cv, sk);
     if opts.status_values {
         crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
     }
@@ -495,5 +538,72 @@ mod tests {
         assert_eq!(cv.get_u8(5, 25), [57, 255, 136]);
         // background between tiles
         assert_eq!(cv.get_u8(79, 130), [6, 18, 12]);
+    }
+}
+
+/// The top 26 rows of the Page 22 preview. A Skin Pack v2 skin (a tile style is present) gets the plain page plate, like Home, Play, Numpad and
+/// Real-Time Data and like the firmware picture (`status_plate`): the accent line of `status_bar` is a copy of the old Designer and ran through the status
+/// bar icons on the device. The five built-in skins and the version 1 files keep `status_bar`, so their pictures are not changed.
+fn top_plate(cv: &mut Canvas, sk: &SkinParams) {
+    if sk.tile.is_some() {
+        status_plate(cv, sk);
+    } else {
+        status_bar(cv, sk);
+    }
+}
+
+#[cfg(test)]
+mod plate_tests {
+    use super::*;
+    use l99_core::skin::{by_name, TileStyle};
+
+    #[test]
+    fn a_v2_skin_gets_the_plain_plate_and_the_other_skins_keep_the_preview_line() {
+        let mut sk = by_name("Preset 3").unwrap();
+        let accent = [sk.accent[0] as u8, sk.accent[1] as u8, sk.accent[2] as u8];
+        let mut old = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+        top_plate(&mut old, &sk);
+        assert_eq!(old.get_u8(5, 25), accent);
+        sk.tile = Some(TileStyle::default());
+        let mut v2 = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+        top_plate(&mut v2, &sk);
+        let mut plate = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+        status_plate(&mut plate, &sk);
+        for x in [0usize, 5, 160, 319].iter() {
+            assert_ne!(v2.get_u8(*x, 25), accent, "x {}", x);
+            assert_eq!(v2.get_u8(*x, 25), plate.get_u8(*x, 25), "x {}", x);
+        }
+    }
+}
+
+/// The colour of the Page 22 icons: the accent colour, or, for a Skin Pack v2 tile with `icon_tone` below 100, a mix of the tile colour and the accent colour
+/// (a quieter icon, so the sixteen large icons of this page do not outshine the other pages). Built-in skins and version 1 files always get the accent colour.
+fn icon_colour(sk: &SkinParams) -> Rgb {
+    match sk.tile.as_ref() {
+        Some(t) if t.icon_tone < 100 => {
+            let k = t.icon_tone as f32 / 100.0;
+            [sk.panel[0] + (sk.accent[0] - sk.panel[0]) * k, sk.panel[1] + (sk.accent[1] - sk.panel[1]) * k, sk.panel[2] + (sk.accent[2] - sk.panel[2]) * k]
+        }
+        _ => sk.accent,
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+    use l99_core::skin::{by_name, TileStyle};
+
+    #[test]
+    fn the_page_22_icon_colour_follows_the_tone_only_for_a_v2_tile() {
+        let mut sk = by_name("Preset 3").unwrap();
+        assert_eq!(icon_colour(&sk), sk.accent);
+        sk.tile = Some(TileStyle::default());
+        assert_eq!(icon_colour(&sk), sk.accent);
+        sk.tile = Some(TileStyle { icon_tone: 50, ..TileStyle::default() });
+        let c = icon_colour(&sk);
+        for k in 0..3 {
+            let want = sk.panel[k] + (sk.accent[k] - sk.panel[k]) * 0.5;
+            assert!((c[k] - want).abs() < 0.01, "channel {}: {} against {}", k, c[k], want);
+        }
     }
 }

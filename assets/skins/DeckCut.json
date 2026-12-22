@@ -1,0 +1,1 @@
+{"schema":"l99-skin-pack-v2","name":"Deck Cut","mode":"flat","bar":"chamfer","bg":"#0a0f0c","panel":"#16221b","rim":"#ffb347","accent":"#ffb347","secondary":"#7ee0a8","text":"#fff6e6","sub":"#b3a58a","tile":{"shape":"chamfer","corner":10,"border":2,"aspect":"square","fill":"flat","shadow":"none","inset":0},"gauge":{"cpu":"hud","gpu":"hud"}}

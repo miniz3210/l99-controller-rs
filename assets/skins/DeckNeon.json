@@ -1,0 +1,1 @@
+{"schema":"l99-skin-pack-v2","name":"Deck Neon","mode":"neon","bg":"#07060f","panel":"#141226","rim":"#b08cff","accent":"#b08cff","secondary":"#4de2ff","text":"#f3efff","sub":"#a79ccc","tile":{"shape":"rounded","corner":14,"border":2,"aspect":"square","fill":"flat","shadow":"glow","inset":3},"gauge":{"cpu":"hud","gpu":"ticks"}}

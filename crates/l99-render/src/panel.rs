@@ -155,6 +155,10 @@ fn body_pixels(rect: RectI, mode: SkinMode) -> Vec<(i32, i32, bool)> {
 
 /// Draw a panel into an RGBA layer (a tile). Panels smaller than 7 px are skipped like the current code.
 pub fn draw_panel_layer(l: &mut Layer, rect: RectI, sk: &SkinParams, glow: bool, fill: Option<Rgb>) {
+    if let Some(st) = sk.tile.as_ref() {
+        crate::tilestyle::styled_panel_layer(l, rect, sk, st, glow, fill);
+        return;
+    }
     let (x1, y1, x2, y2) = rect;
     if x2 - x1 < 6 || y2 - y1 < 6 {
         return;
@@ -179,6 +183,10 @@ pub fn draw_panel_layer(l: &mut Layer, rect: RectI, sk: &SkinParams, glow: bool,
 
 /// Draw a panel on the opaque page.
 pub fn draw_panel_canvas(cv: &mut Canvas, rect: RectI, sk: &SkinParams, glow: bool, fill: Option<Rgb>) {
+    if let Some(st) = sk.tile.as_ref() {
+        crate::tilestyle::styled_panel_canvas(cv, rect, sk, st, glow, fill);
+        return;
+    }
     let (x1, y1, x2, y2) = rect;
     if x2 - x1 < 6 || y2 - y1 < 6 {
         return;
