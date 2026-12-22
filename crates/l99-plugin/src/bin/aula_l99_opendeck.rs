@@ -1348,8 +1348,8 @@ function prompt(){
  if(anyArt()){
   L.push('');
   L.push('DRAWING A GAUGE PICTURE: where I describe a CPU or GPU picture myself, write gauge.cpu_art and/or gauge.gpu_art instead of cpu or gpu: a list of 1 to 150 shapes, drawn in order, later shapes on top.');
-  L.push('- The picture is drawn in a square panel of 124x124 pixels. Positions are in pixels from the CENTRE of the panel: x to the right, y down; the visible area is about -60 to 60 in both directions. Angles are in degrees: 0 = 3 o clock, 90 = 6 o clock, 180 = 9 o clock, 270 = 12 o clock (clockwise).');
-  L.push('- Keep the middle free: everything inside a radius of 28 is cut off, because the keyboard writes the CPU or GPU number there. Anything beyond a radius of 60 is cut off too.');
+  L.push('- The picture is drawn in a square panel of 124x124 pixels. Positions are in pixels from the CENTRE of the panel: x to the right, y down; the visible area is the square from about -57 to 57 in both directions (anything outside this square is cut off). Angles are in degrees: 0 = 3 o clock, 90 = 6 o clock, 180 = 9 o clock, 270 = 12 o clock (clockwise).');
+  L.push('- Keep the middle free: everything inside a radius of 28 is cut off, because the keyboard writes the CPU or GPU number there. Anything farther than 57 to the right, left, up or down from the centre is cut off too, so keep every shape inside that square.');
   L.push('- The picture is still (nothing moves with the value) and the screen has only 16 shades per colour, so use a few clear shapes, not fine detail.');
   L.push('- "color" is one of: accent, secondary, rim, text, sub, panel, bg, dim, mid, bright, or a hex colour ('+H+' plus 6 hex digits). dim and mid are darker mixes of panel and accent, bright is accent mixed with text.');
   L.push('Shapes (decimals are allowed; every field is required unless it says optional):');

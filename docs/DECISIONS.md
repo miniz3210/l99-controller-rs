@@ -3,7 +3,7 @@
 <!-- L99-DOC-SYNC-R7 BEGIN -->
 ### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
 
-Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only: this sync changed no Rust source, no installed executable, no skin file and no Git object. This checkpoint supersedes the 2026-12-21 Doc Sync R6 checkpoint where they differ (the Skin tab, Skin Pack v2, the installed plug-in executable and the open items); the rest of R6 stands. Sources: run logs under C:\temp\aula-l99-controller\local_analysis, owner screenshots, source lines that the owner pasted on 2026-12-22, and the read-only scouts L99-DOC-SCOUT-R1 and L99-DOC-SCOUT-R2-20261222-103858-2a9a9b18. Whatever was not checked says "not verified".
+Run L99-WRAP-R18-RELEASE-20261222-111206-01a29d73 (an update of the first Doc Sync R7 of 2026-12-22 10:49, run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f). This update records the commit 1533113 "Skin Pack v2" (pushed 2026-12-22 10:58) and the prompt fix R18. Its documentation part changed no Rust source, no installed executable, no skin file and no Git object. This checkpoint supersedes the 2026-12-21 Doc Sync R6 checkpoint where they differ (the Skin tab, Skin Pack v2, the installed plug-in executable and the open items); the rest of R6 stands. Sources: run logs under C:\temp\aula-l99-controller\local_analysis, owner screenshots, source lines that the owner pasted on 2026-12-22, and the read-only scouts L99-DOC-SCOUT-R1 and L99-DOC-SCOUT-R2-20261222-103858-2a9a9b18. Whatever was not checked says "not verified".
 
 #### Decisions recorded at this checkpoint (owner unless stated)
 - Easy mode keeps layout and style apart: layouts are shapes, the style is typed by the owner in his own words (2026-12-21).
@@ -13,6 +13,8 @@ Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only: this syn
 - A label fit for circle keys is not built; the owner proposed editable Home labels instead (2026-12-22); the decision whether to build it is open.
 - A skin background is wanted by the owner; not started; offline work only, no flash without explicit approval.
 - Doc sync only writes Markdown. Commit and push of C:\temp\l99-controller-rs happen only on explicit request, with named files; C:\temp\aula-l99-controller is never committed.
+- Commit and push: one commit "Skin Pack v2" with 21 named files (1533113) was authorised by the owner on 2026-12-22 10:53 and pushed at 10:58; every further commit or push needs a new authorisation.
+- The prompt says that the visible area of a drawn picture is the square about -57 to 57 (R18); the example picture of the prompt was left as it is.
 - Script rules learnt: do not trust remembered hashes; question a check that reports 0; a measurement that only informs must not block an install.
 <!-- L99-DOC-SYNC-R7 END -->
 

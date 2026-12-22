@@ -30,9 +30,9 @@
 <!-- L99-DOC-SYNC-R6 END -->
 
 <!-- L99-DOC-SYNC-R7 BEGIN -->
-## 2026-12-22 - Doc Sync R7 (Skin Pack v2, Skin tab dialogs, Real-Time Data panels)
+## 2026-12-22 - Doc Sync R7 (updated): commit 1533113 and the prompt fix R18
 
-- Run L99-DOC-SYNC-R7-WRITE-20261222-104944-01a29d5f. Documentation only; no source file was changed by this sync. The plug-in executable installed on the owner's PC is 8EF3C94A6A86540D410750F3F1A0E8FAE6BB5621EE01C48C0D2A13BF066823DC.
-- docs\SKINS.md now documents Skin Pack v2 as implemented (tile, bar, gauge, drawn pictures, readability rules); the old "Planned" section is marked superseded. docs\PLUGIN.md describes the Skin tab dialogs, the delete route and the 30 second skin list cache; docs\ARCHITECTURE.md the new modules; docs\DECISIONS.md the decisions; docs\PROJECT_HANDOVER.md the state, the rounds, findings, open items and the Git state; docs\STAGE2.md and docs\RUST_STAGE0_SPEC.md short notes.
-- The source changes of this work (crates\l99-core\src\skin.rs, crates\l99-render\src\gaugeart.rs, tilestyle.rs, pages.rs, lib.rs, page22.rs, panel.rs, crates\l99-plugin\src\bin\aula_l99_opendeck.rs, f10_trial\mod.rs, assets\skins\Deck*.json) are NOT committed; HEAD is still 8757374. Commit only on explicit request, with named files.
+- Run L99-WRAP-R18-RELEASE-20261222-111206-01a29d73 (an update of the first Doc Sync R7 entry). The documents of this repository were committed in 153311390bb342cc63f4b72c7f3d3ba6e820ceb3 "Skin Pack v2" and pushed on 2026-12-22 10:58, together with the source of the Skin work (skin.rs, gaugeart.rs, tilestyle.rs, pages.rs, lib.rs, page22.rs, panel.rs, aula_l99_opendeck.rs, f10_trial\mod.rs) and the four example skins.
+- R18 (installed executable D30D1DAEDEED7672DF5E70FC022522CD5BA968589A71502AA7A7BA7B2D18044F): the drawing section of the prompt in crates\l99-plugin\src\bin\aula_l99_opendeck.rs says that the visible area of a drawn picture is the square about -57 to 57. This change and the documents of this update are NOT committed yet; commit only on explicit request, with named files.
+- docs\PROJECT_HANDOVER.md has the rounds table, the findings S1 to S11, the open items and the Git state; docs\SKINS.md the format; docs\PLUGIN.md the dialogs, the delete route and the 30 second skin list cache.
 <!-- L99-DOC-SYNC-R7 END -->
