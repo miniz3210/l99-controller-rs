@@ -1,5 +1,94 @@
 # Project handover
 
+<!-- L99-DOC-SYNC-R8 BEGIN -->
+### 2026-12-23: Doc Sync R8 checkpoint (Skin work, rounds R19a to R6)
+
+Written by L99-DOCSYNC-R8 at 2026-12-23 18:43. Where this block and an older block below disagree, this block is the newer one. The figures that come from the machine (the rounds table, the hashes, the git state) were read by the script from the run logs, the installed exe and git; the text around them is the assistant's.
+
+#### Installed plug-in executable
+- Installed: `BCE09BE651F5FA54058814D1CE54F69C7CD70114FB7EA6E17CA8066907075673` (`%APPDATA%\opendeck\plugins\com.aula.l99.sdPlugin\x86_64-pc-windows-msvc\bin\com.aula.l99.exe`). Newest run that installed it: `L99-BAR-R6-RELEASE-20261223-125601-01a2a2f9`.
+- No device I/O, no firmware image and no flash in any of these rounds. Flash 3 stays paused. The Rust repository `C:\temp\l99-controller-rs` is at `4784d32fe85acbe4d9c66e2c225abbb2ce03ecbc` with 16 uncommitted files (below); nothing was committed or pushed by the assistant.
+
+#### Rounds installed since Doc Sync R7 (generated from the run logs in local_analysis)
+| When | Round | Result | Installed exe (first 8) | What it did | Run folder |
+|---|---|---|---|---|---|
+| 2026-12-22 14:05 | GLASS-R19A | PASS_GLASS_R19A | E80D4205 | Old per-brick Glass code removed: Glass is one global setting | L99-GLASS-R19A-RELEASE-20261222-140555-01a29e12 |
+| 2026-12-22 19:00 | GLASS-R19C | PASS_GLASS_R19C | A1A58D06 | Page 22 previews follow the Glass checkbox | L99-GLASS-R19C-RELEASE-20261222-190009-01a29f20 |
+| 2026-12-22 21:22 | PIC-R1 | PASS_PIC_R1 | 7A85CA68 | Skin from a picture, first version (page only) | L99-PIC-R1-RELEASE-20261222-212209-01a29fa2 |
+| 2026-12-22 21:44 | PIC-R1B | PASS_PIC_R1B | 2055EC23 | Skin from a picture: readable drop-down lists | L99-PIC-R1B-RELEASE-20261222-214422-01a29fb6 |
+| 2026-12-22 22:52 | PIC-R2 | PASS_PIC_R2 | 365B4CDF | A skin carries its own picture (picture field, file limit 160 KB) | L99-PIC-R2-RELEASE-20261222-225221-01a29ff4 |
+| 2026-12-23 08:54 | PIC-R2B | PASS_PIC_R2B | AD0436D0 | The skin import accepts a big request (one limit function for both checks) | L99-PIC-R2B-RELEASE-20261223-085453-01a2a21c |
+| 2026-12-23 09:28 | PIC-R3 | PASS_PIC_R3 | DB687D16 | No test picture, unique skin names, preview with the real cell sizes | L99-PIC-R3-RELEASE-20261223-092800-01a2a23a |
+| 2026-12-23 11:28 | TILE-R4B | PASS_TILE_R4B | 2528716F | tile.opacity, the automatic suggestion, glass follows the opacity | L99-TILE-R4B-RELEASE-20261223-112816-01a2a2a8 |
+| 2026-12-23 11:57 | PAGE-R5B | PASS_PAGE_R5B | ADB4679E | One dialog Create a skin: optional picture, key opacity, prompt without a picture; the old dialog is Advanced | L99-PAGE-R5B-RELEASE-20261223-115724-01a2a2c3 |
+| 2026-12-23 12:56 | BAR-R6 | PASS_BAR_R6 | BCE09BE6 | title colour for the header lines and the see-through top status bar | L99-BAR-R6-RELEASE-20261223-125601-01a2a2f9 |
+
+Release attempts that did not install (the script found them in local_analysis; a run that stops before the install changes nothing; runs of the stage only are not listed):
+- 2026-12-22 21:34 PIC-R1: BLOCKED (L99-PIC-R1-RELEASE-20261222-213448-01a29fad)
+
+#### What the Skin tab offers now
+- `Create a skin...` (the first, primary button): one dialog. Step 1 is an optional background picture (file up to about 2 MB, drag and zoom into the 320 x 480 frame, 16 to 64 colours, optional smoothing) with a `No picture` button; steps 3 and 4 show the colours of the picture and the seven colours of the skin (every one can be changed; the readability rules are checked at once); `Title text` (colour of the small header lines, Automatic by default); a preview (a stand-in of the Home page with the real cell sizes); `Key opacity` (Automatic by default); `Top bar opacity` (Automatic by default); step 6 picks one of eight layouts; step 7 names the skin. Make it: A `Create and install the skin` (needs a picture; the skin is installed with its picture), or B copy a prompt for an AI and install the answer (works without a picture: the prompt then makes the AI draw a background).
+- `Advanced: describe every detail with AI...`: the older dialog (per key and per gauge choices, drawn CPU and GPU pictures, Custom mode). It is not removed because Custom mode has no equivalent in the new dialog.
+- `Delete a skin...` (moves the file to skins_trash, restore is possible), `Glass effect (all pages)`, `Background dimming` (0 to 100, saved with the Home layout as bg_dim), `Save global skin`, `Save page settings`, `Back to stock`.
+
+#### Skin Pack v2 in these rounds (full list in docs\SKINS.md)
+- `background` (gradient and up to 100 shapes), `picture` (a 320 x 480 indexed PNG, base64, up to 64 colours, up to 120,000 bytes), `tile.opacity` (10 to 100), `title` (a colour for the header lines), `status_opacity` (10 to 100). The skin file may be up to 160 KB (was 64 KB). The page picture is drawn first (picture, then gradient, then shapes), dimmed towards the page colour by bg_dim, then the status bar plate, the status bar sprites, the header and the tiles.
+- The server accepts a request of up to 400 KB for /api/f10/skin-import and 4096 bytes for every other /api/f10/ route.
+
+#### Facts read from source or measured (not assumptions)
+- The header lines (the line above the title, the code at the top right and its underline) were painted with `secondary`; `title` is a colour of its own for them (`secondary` also paints a short line at the top of the Gaming 3D status bar). The big title uses `text`.
+- The sprites of the status bar (clock, badges, percentage, battery) are drawn by `statusbar.rs` with the ink colour `text` at an alpha of 0.95 and the accent colour; they are the real sprites, not a stand-in. The plate under them covers rows 0 to 25 and takes `status_opacity`.
+- The Play page below `PLAY_VIZ_TOP` is a black box on purpose: it is where the screen draws its music visualiser. A picture there shows in the preview and not on the keyboard (the gregbrunk research file of the owner says the box is drawn by the screen, cannot be moved, and that the interface file has no art for it).
+- The `Effects` of the gregbrunk app are the music analyser and the key lights (direction rising, falling or off; nine colour sets; sensitivity), not styles of the screen bars. They are not part of skins and are not built here.
+- The same research file reports that its own page pictures used 3 to 56 chunks of the 255 that the screen allows. No page of ours with a photograph behind keys has been measured.
+- A screenshot of the owner (2026-12-23 13:27, Page 22 preview) shows the clock darker above and lighter below. The step is at the lower edge of the plate (rows 0 to 25): inside the bar the picture is mixed with the panel colour at status_opacity percent, below the bar it is not. Measured on the screenshot: the mean luminance of the picture left of the clock goes from about 84 to about 98 (of 255) within five image rows at that edge. It is not a colour error.
+
+#### Decisions of the owner (2026-12-23)
+- Key opacity, top bar opacity and title colour: the Automatic value is the default and the owner can change it by hand.
+- Effects: recorded for later, nothing built. Play page black box: nothing to change.
+- Only the Rust repository is committed or pushed, only on request and only with named files (no `git add -A`). The project repository is documentation only and is never committed.
+
+#### Corrections to earlier statements (assistant)
+- The first copy of round R4 expected 5 tests in one suite that has 6; its stage stopped and changed nothing (R4B fixed it). The assistant had said the count was corrected before it was.
+- The first copy of round R5 used one PowerShell variable name twice (names are not case sensitive); its stage stopped after the patch step and changed nothing (R5B fixed it).
+- Round PIC-R2 raised one of the two size checks of /api/f10/ and missed the other (first line of `route` in f10_trial\mod.rs); every skin over 4096 bytes was refused as F10_JSON_REQUIRED until PIC-R2B.
+- The clock, the badges and the battery in the Page 22 preview of the Layout tab were first described as a stand-in; they are the real sprites of statusbar.rs. The black lower half of the Play page was first suspected to be a drawing bug; it is the visualiser box.
+- The first copy of this document script (L99-DOCSYNC-R8) was lost when the assistant's working folder was reset before it could be published; this is the rewritten copy.
+
+#### Open items
+1. Round R7: modify or update an existing skin (a route that reads an installed skin, an option on the import that replaces it with the old file going to skins_trash; the page side after that).
+2. Real-Time Data page: the owner asked earlier for the positions on that page to be redesigned (the assistant's own note calls it S2, moving the numbers). NOT DONE, and it was missing from the first list of open items of this block; the owner asked about it on 2026-12-23 18:38. The wording of the original request is not in the session that wrote this block: ask the owner what to change before starting. What the source shows: the page has four panels (DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU in l99-core pages.rs), the numbers of the preview are samples because the screen's own widgets draw the real values on top, and the bottom edge, the rings, the arcs and the labels of the CPU and GPU panels stay where the widgets expect them (comment in render_data). So only part of the page can be moved; which part has not been checked.
+3. Flash readiness report (S3): a written list of what has to be checked before a skin with a picture is flashed (the number of chunks and the size of every page picture, the Background slot of the Home page, the status bar widgets). NOT DONE.
+4. Effects (music visualiser and key lights): not started; needs device I/O and an explicit authorisation from the owner; the first step would be an offline FFT check on recorded audio, no device.
+5. The lower edge of the see-through status bar shows as a step (owner, 2026-12-23 13:27 and again 18:38 with a bright blue picture: the top strip is dark and the picture is lighter from just below the clock): options are a soft edge (the plate fades out over its last rows), another opacity, or leave it; not decided. The assistant recommends the soft edge.
+6. The status bar ink alpha of 0.95 (statusbar.rs) is the same for every skin; only changed if the owner asks.
+7. A skin with a picture, see-through keys and a see-through bar has never been flashed; whether the screen's own widgets show a see-through bar is unknown (the owner's notes: the Main page bar is solid on the device, the others are outlines; the reason is unconfirmed).
+8. The suggestions of the Automatic values were tested on synthetic pictures only; the owner's photographs (Gundam, ironman) were used in the Designer.
+9. The LT size and the chunk count of pages with a photograph are not measured.
+10. Commit and push of the Rust repository wait for the owner.
+
+#### Uncommitted files of the Rust repository when this block was written
+- `M crates/l99-core/src/layout.rs`
+- `M crates/l99-core/src/pages.rs`
+- `M crates/l99-core/src/skin.rs`
+- `M crates/l99-plugin/src/bin/aula_l99_opendeck.rs`
+- `M crates/l99-plugin/src/bin/designer_smoke.rs`
+- `M crates/l99-plugin/src/bin/f10_trial/mod.rs`
+- `D crates/l99-plugin/src/bin/glass_check.rs`
+- `M crates/l99-plugin/src/fwbuild.rs`
+- `M crates/l99-plugin/src/glass.rs`
+- `M crates/l99-render/src/bin/render_page22.rs`
+- `M crates/l99-render/src/bin/render_pages.rs`
+- `M crates/l99-render/src/gaugeart.rs`
+- `M crates/l99-render/src/page22.rs`
+- `M crates/l99-render/src/pages.rs`
+- `M crates/l99-render/src/skins.rs`
+- `M crates/l99-render/src/tilestyle.rs`
+
+#### Next chat: first task
+Read this block and the newest run folders in local_analysis. Ask the owner which comes first: round R7, the Real-Time Data positions, the status bar edge, or the commit of the Rust repository. Do not start Effects or any device work without an explicit go.
+<!-- L99-DOC-SYNC-R8 END -->
+
 <!-- L99-DOC-SYNC-R7 BEGIN -->
 ### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
 

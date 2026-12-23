@@ -233,7 +233,7 @@ fn bar_sprite(w: usize, h: usize, color: [f32; 3]) -> Vec<u16> {
 /// cell rectangle (l99_fw::units, as the touch records of the device) and new up and pressed art in the icons it already owns; every
 /// other button of 0..17 gets the rectangle 0,0,0,0 and no icons. Codes, target pages, the Home button (record 18) and the record count
 /// stay. Returns the lines for the report and the page picture.
-pub fn page22_width(f: &mut InterfaceFile, spec: &PageSpec, sk: &SkinParams, fonts: &Fonts, glass: bool, assets: Option<&std::path::Path>) -> Res<(Vec<String>, Canvas)> {
+pub fn page22_width(f: &mut InterfaceFile, spec: &PageSpec, sk: &SkinParams, fonts: &Fonts, glass: bool, bg_dim: i32, assets: Option<&std::path::Path>) -> Res<(Vec<String>, Canvas)> {
     let rows = if spec.rows == 0 { 4 } else { spec.rows as usize };
     if rows != 3 && rows != 4 {
         return refuse(format!("Page 22: {} rows; the Width layout has 3 or 4", rows));
@@ -247,6 +247,7 @@ pub fn page22_width(f: &mut InterfaceFile, spec: &PageSpec, sk: &SkinParams, fon
     }
     l99_fw::units::check(rows, &bricks)?;
     let mut ro = RenderOptions::new(glass);
+    ro.bg_dim = bg_dim;
     ro.status_values = false;
     ro.assets_dir = assets.map(|p| p.to_path_buf());
     let (page, tiles) = render_page22_tiles(spec, fonts, sk, &ro).map_err(|e| Failure::Refused(e))?;
@@ -266,6 +267,14 @@ pub fn page22_width(f: &mut InterfaceFile, spec: &PageSpec, sk: &SkinParams, fon
     let refs = decoded_references(f)?;
     let mut used: BTreeSet<usize> = BTreeSet::new();
     let mut plan: Vec<(usize, [usize; 4], usize, usize, Vec<u16>, Vec<u16>, usize, usize)> = Vec::new();
+    // with a background picture the pressed state must show the picture, not the plain page colour, where the tile does not cover it
+    let bg_only: Option<Canvas> = if sk.background.is_some() || sk.picture.is_some() {
+        let mut c = Canvas::new(page.w, page.h, sk.bg);
+        l99_render::pages::draw_page_background(&mut c, sk, bg_dim);
+        Some(c)
+    } else {
+        None
+    };
     for t in tiles.iter() {
         let ub = l99_fw::units::Brick { x: t.brick.x as usize, y: t.brick.y as usize, w: t.brick.w as usize, h: t.brick.h as usize, btn: t.brick.btn as usize };
         let pos = ub.open_deck_position();
@@ -286,6 +295,16 @@ pub fn page22_width(f: &mut InterfaceFile, spec: &PageSpec, sk: &SkinParams, fon
         let mut pr = page.clone();
         let (tx1, ty1) = (t.rect.x1, t.rect.y1);
         pr.fill_rect_incl(tx1, ty1, tx1 + t.tile.w as i32 - 1, ty1 + t.tile.h as i32 - 1, sk.bg);
+        if let Some(bgc) = bg_only.as_ref() {
+            for yy in ty1.max(0)..(ty1 + t.tile.h as i32).min(pr.h as i32) {
+                for xx in tx1.max(0)..(tx1 + t.tile.w as i32).min(pr.w as i32) {
+                    let i = (yy as usize * pr.w + xx as usize) * 3;
+                    pr.px[i] = bgc.px[i];
+                    pr.px[i + 1] = bgc.px[i + 1];
+                    pr.px[i + 2] = bgc.px[i + 2];
+                }
+            }
+        }
         pr.over_layer(tx1, ty1, &l99_render::gaming3d::pressed_state(&t.tile, sk.accent));
         let down = crop565(&pr, x1, y1, x2 - x1, y2 - y1)?;
         plan.push((pos, rect, x2 - x1, y2 - y1, up, down, up_id, dn_id));
@@ -395,13 +414,15 @@ pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: 
 
     let mut opts = PageOptions::new();
     opts.glass = glass;
+    let bg_dim = home.bg_dim.unwrap_or(l99_core::pages::DEFAULT_BG_DIM);
+    opts.bg_dim = bg_dim;
     opts.status_values = false;
     let mut painter = Painter::new(fonts, sk, &opts);
     let hd = home.headers.clone();
 
     // ---- Page 22: drawn from the Width layout (P3b), or the plate (rows 0..79) over the base's own Page 22 picture
     if let Some(spec) = p22 {
-        let (l22, pic) = page22_width(f, spec, sk, fonts, glass, assets)?;
+        let (l22, pic) = page22_width(f, spec, sk, fonts, glass, bg_dim, assets)?;
         lines.extend(l22);
         pictures.push(("page22_opendeck".to_string(), pic));
     } else {
@@ -410,7 +431,12 @@ pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: 
     if d.width != 320 || d.height != 480 || d.pixels.len() != 320 * 480 {
         return refuse("Page 22's background is not a 320x480 picture");
     }
-    let top = painter.page_top("< HOME", hd.p22.title.as_str(), hd.p22.code.as_str());
+    // the rest of this picture is the stock one, so the plate is drawn without the background picture of the skin (no seam at row 80)
+    let mut o22 = PageOptions::new();
+    o22.glass = glass;
+    o22.status_values = false;
+    o22.bg_dim = 100;
+    let top = Painter::new(fonts, sk, &o22).page_top("< HOME", hd.p22.title.as_str(), hd.p22.code.as_str());
     let mut px22 = to565(&top);
     px22.truncate(320 * 80);
     px22.extend_from_slice(&d.pixels[320 * 80..]);
@@ -632,5 +658,59 @@ mod tests {
         for p in 0..PAGE_COUNT {
             assert!(touch_signature(&f, p).is_ok());
         }
+    }
+}
+
+
+#[cfg(test)]
+mod bg_lt_tests {
+    use super::*;
+    use l99_core::skin::{by_name, ArtColour, Background, BgGradient, BgGradientKind, BgShape};
+
+    fn skin(b: Background) -> SkinParams {
+        let mut sk = by_name("Night Circuit").unwrap();
+        let leaked: &'static Background = Box::leak(Box::new(b));
+        sk.background = Some(leaked);
+        sk
+    }
+
+    /// The size and the number of chunks of the LT picture of a page that holds only the background of the skin.
+    fn lt_of(sk: &SkinParams, dim: i32) -> (usize, usize) {
+        let mut cv = Canvas::new(320, 480, sk.bg);
+        l99_render::pages::draw_page_background(&mut cv, sk, dim);
+        let px = to565(&cv);
+        let lt = l99_fw::lt::encode(&px, 320, 480).unwrap();
+        (lt.len(), lt[6] as usize)
+    }
+
+    fn pretty() -> Background {
+        Background {
+            gradient: Some(BgGradient { kind: BgGradientKind::Vertical, from: ArtColour::Hex(11, 15, 20), to: ArtColour::Hex(29, 18, 51), steps: 24 }),
+            shapes: vec![
+                BgShape::Glow { x: 2600, y: 700, r: 100, spread: 900, strength: 450, alpha: 100, c: ArtColour::Accent },
+                BgShape::Dots { x: 0, y: 1200, w: 3200, h: 3600, step: 200, size: 10, alpha: 50, c: ArtColour::Dim },
+                BgShape::Line { x1: 0, y1: 4200, x2: 3200, y2: 3800, w: 15, alpha: 40, c: ArtColour::Rim },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_normal_background_stays_small_in_the_lt_picture_of_a_page() {
+        let sk = skin(pretty());
+        let plain = lt_of(&by_name("Night Circuit").unwrap(), 0);
+        let (size, chunks) = lt_of(&sk, 0);
+        println!("LT of a page: plain colour {} bytes in {} chunk(s); gradient, glow, dots and a line {} bytes in {} chunk(s)", plain.0, plain.1, size, chunks);
+        assert!(chunks <= 40, "{} chunks", chunks);
+        assert!(size < 400_000, "{} bytes", size);
+    }
+
+    #[test]
+    fn a_dimming_of_100_gives_the_same_lt_picture_as_no_background() {
+        let sk = skin(pretty());
+        let plain = lt_of(&by_name("Night Circuit").unwrap(), 0);
+        assert_eq!(lt_of(&sk, 100), plain);
+        let dimmed = lt_of(&sk, 60);
+        println!("LT of a page with the dimming at 60 percent: {} bytes in {} chunk(s)", dimmed.0, dimmed.1);
+        assert!(dimmed.1 <= 40);
     }
 }

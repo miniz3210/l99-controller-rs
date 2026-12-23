@@ -1,5 +1,28 @@
 # Adding skins
 
+<!-- L99-DOC-SYNC-R8 BEGIN -->
+### 2026-12-23: Doc Sync R8, Skin Pack v2 as it is now (rounds R19a to R6)
+
+This block adds to, and where it differs replaces, the text below (the limit of 64 KB, the list of v2 fields).
+
+- Schema `l99-skin-pack-v2` only; a version 1 file may not carry any of these fields. Every field is optional and a skin without it is drawn exactly as before.
+- **File size**: a skin file may be up to 160 KB (was 64 KB); a skin with a picture is about 50 to 95 KB.
+
+| Field | Values | Meaning |
+|---|---|---|
+| `tile` | shape (square, rounded, chamfer, pill), corner 0 to 16, border 1 to 4, inset 0 to 8, aspect (fill, square), fill (flat, gradient), shadow (none, glow), icon_tone 50 to 100, **opacity 10 to 100** | key shape; opacity is how much of the key body covers what is behind it (100 = solid, the default); outline, glow, icons and text stay solid |
+| `gauge` | cpu, gpu: ring, square, ticks, hud; or cpu_art, gpu_art (drawn shapes) | frames of the Real-Time Data gauges |
+| `background` | gradient (kind vertical, horizontal, diagonal, radial; from, to; steps 2 to 64, default 24) and/or shapes (up to 100: rect, line, circle, dots, hatch, glow, polygon; alpha 5 to 100; at most 6 glows) | a still picture under every page, in page coordinates (0,0 is the top left of the 320 x 480 screen) |
+| `picture` | `{"png": "<base64>"}`: 320 x 480 pixels, 8 bit indexed, not interlaced, 1 to 64 palette colours, at most 120,000 bytes after decoding | a picture under every page; drawn first, then the background shapes; a gradient cannot be combined with a picture; a skin whose picture cannot be decoded is refused when it is loaded |
+| `title` | a colour like #ffd24a | colour of the small header lines (the line above the title, the code at the top right and its underline); without it they use `secondary`; contrast against `bg` must be 3 or more |
+| `status_opacity` | 10 to 100, default 100 | how much the top status bar plate (rows 0 to 25) covers the picture behind it |
+
+- **Background dimming** is not a skin field: it is `bg_dim` (0 to 100, default 30) in home_layout.json, one setting for every skin, set with the slider of the Skin tab. 0 shows a picture at full strength, 100 shows the plain page colour; the dimming mixes every pixel towards `bg`. The render tools take `--bg-dim`.
+- **Glass** is one global setting (no per-key Glass). A key with an opacity below 100 gets a glass that is as faint as the key is see-through.
+- **Readability rules are unchanged**: text on panel 7, text, muted text and accent on bg 4.5, accent on panel 3, rim and secondary on bg 3, the status bar's red, amber and green on bg and panel 3; bg and panel very dark. `title` on bg 3. With a picture, the Designer only warns about text over the picture (it cannot know every pixel); the skin rules above are always checked.
+- The Designer builds such a skin from a picture (dialog Create a skin) and installs it through /api/f10/skin-import; the file is one `.json` file, so listing, deleting and restoring are unchanged.
+<!-- L99-DOC-SYNC-R8 END -->
+
 <!-- L99-DOC-SYNC-R7 BEGIN -->
 ### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
 

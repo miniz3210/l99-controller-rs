@@ -54,12 +54,14 @@ pub struct PageOptions {
     /// clock, badges and battery in the top bar (the firmware draws them on the device)
     pub status_values: bool,
     pub data: DataSample,
+    /// Background dimming in percent: 0 shows the background picture of a skin at full strength, 100 hides it (skins without a background are not changed)
+    pub bg_dim: i32,
 }
 
 impl PageOptions {
     /// Glass on and clipped, text on: the defaults of the product.
     pub fn new() -> PageOptions {
-        PageOptions { glass: true, clip_glass: true, text: true, status_values: true, data: DataSample::default() }
+        PageOptions { glass: true, clip_glass: true, text: true, status_values: true, data: DataSample::default(), bg_dim: DEFAULT_BG_DIM }
     }
 }
 
@@ -177,7 +179,17 @@ impl<'a> Painter<'a> {
         if !self.glass_cache.contains_key(&(w, h)) {
             self.glass_cache.insert((w, h), render_glass(w, h));
         }
-        self.glass_cache[&(w, h)].clone()
+        let mut g = self.glass_cache[&(w, h)].clone();
+        // a see-through tile gets a glass that is as faint as the tile is see-through (the cache keeps the full strength glass)
+        if let Some(st) = self.sk.tile.as_ref() {
+            if st.opacity < 100 {
+                let k = crate::tilestyle::opacity_factor(st);
+                for a in g.a.iter_mut() {
+                    *a = (*a * k).round();
+                }
+            }
+        }
+        g
     }
 
     fn icon_layer(&self, name: &str, size: usize) -> Layer {
@@ -277,6 +289,7 @@ impl<'a> Painter<'a> {
 
     fn plate(&self, cv: &mut Canvas) {
         let sk = self.sk;
+        let snap = crate::tilestyle::status_snapshot(cv, sk);
         match sk.mode {
             SkinMode::Gaming3D => {
                 for y in 0..STATUS_H as usize {
@@ -293,13 +306,15 @@ impl<'a> Painter<'a> {
             SkinMode::Flat => cv.fill_rect_incl(0, 0, W, STATUS_H - 1, sk.panel),
             SkinMode::Neon => cv.fill_rect_incl(0, 0, W, STATUS_H - 1, sk.bg),
         }
+        crate::tilestyle::status_mix(cv, &snap, sk);
     }
 
     fn header(&self, cv: &mut Canvas, top: &str, title: &str, code: &str) {
         let sk = self.sk;
+        let tc = sk.title.unwrap_or(sk.secondary);
         cv.fill_rect_incl(12, 44, 14, 75, sk.accent);
         if !top.is_empty() {
-            self.text_cv(cv, top, 22.0, 52.0, 10.0, sk.secondary, Anchor::Left, true);
+            self.text_cv(cv, top, 22.0, 52.0, 10.0, tc, Anchor::Left, true);
         }
         let t = title.to_uppercase();
         if !t.is_empty() {
@@ -309,13 +324,14 @@ impl<'a> Painter<'a> {
         }
         if !code.is_empty() {
             let size = if code.chars().count() <= 19 { 8.0 } else { 7.0 };
-            self.text_cv(cv, code, 196.0, 72.0, size, sk.secondary, Anchor::Left, false);
-            cv.fill_rect_incl(196, 79, 308, 79, sk.secondary);
+            self.text_cv(cv, code, 196.0, 72.0, size, tc, Anchor::Left, false);
+            cv.fill_rect_incl(196, 79, 308, 79, tc);
         }
     }
 
     fn page_base(&self, header: Option<(&str, &str, &str)>) -> Canvas {
         let mut cv = Canvas::new(W as usize, H as usize, self.sk.bg);
+        crate::gaugeart::draw_background(&mut cv, self.sk, self.opts.bg_dim);
         self.plate(&mut cv);
         if self.opts.status_values {
             crate::statusbar::draw_sprites(&mut cv, self.fonts, self.sk, &crate::statusbar::TbState::default());
@@ -957,5 +973,36 @@ mod data_square_tests {
         let art: &'static [GaugeShape] = Box::leak(vec![GaugeShape::Dot { r: 400, angle: 0, size: 10, c: ArtColour::Accent }].into_boxed_slice());
         sk.gauge.gpu_art = Some(art);
         assert!(data_square(&sk), "a drawn picture without a tile style gets them too");
+    }
+}
+
+
+/// The background picture of a skin drawn into a page canvas (see `gaugeart::draw_background`); public so that the firmware builder can draw the same
+/// picture once more, behind the pressed state of a Page 22 button.
+pub fn draw_page_background(cv: &mut Canvas, sk: &SkinParams, dim: i32) {
+    crate::gaugeart::draw_background(cv, sk, dim);
+}
+
+
+#[cfg(test)]
+mod opacity_page_tests {
+    use super::*;
+    use l99_core::skin::TileStyle;
+
+    #[test]
+    fn the_glass_of_a_see_through_tile_is_as_faint_as_the_tile() {
+        let mut sk = l99_core::skin::by_name("Preset 3").unwrap();
+        let mut st = TileStyle::default();
+        st.opacity = 50;
+        sk.tile = Some(st);
+        let full = render_glass(20, 20);
+        let k = crate::tilestyle::opacity_factor(&st);
+        let mut half = full.clone();
+        for a in half.a.iter_mut() {
+            *a = (*a * k).round();
+        }
+        let peak = |l: &Layer| l.a.iter().cloned().fold(0.0f32, f32::max);
+        assert!(peak(&full) > 0.0);
+        assert!((peak(&half) - (peak(&full) * 0.5).round()).abs() <= 1.0);
     }
 }

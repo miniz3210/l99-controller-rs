@@ -23,11 +23,13 @@ pub struct RenderOptions {
     pub assets_dir: Option<PathBuf>,
     /// draw the clock, badges and battery in the status bar (the Designer preview does; the firmware draws them itself)
     pub status_values: bool,
+    /// Background dimming in percent: 0 shows the background picture of a skin at full strength, 100 hides it
+    pub bg_dim: i32,
 }
 
 impl RenderOptions {
     pub fn new(glass: bool) -> RenderOptions {
-        RenderOptions { glass, clip_glass: false, assets_dir: None, status_values: true }
+        RenderOptions { glass, clip_glass: false, assets_dir: None, status_values: true, bg_dim: l99_core::pages::DEFAULT_BG_DIM }
     }
 }
 
@@ -75,6 +77,7 @@ fn draw_text_layer(l: &mut Layer, fonts: &Fonts, txt: &str, x: f32, y_mid: f32, 
 // ---------------------------------------------------------------------------------------------------- status bar and header
 fn status_bar(cv: &mut Canvas, sk: &SkinParams) {
     let w = SCREEN_W as i32;
+    let snap = crate::tilestyle::status_snapshot(cv, sk);
     match sk.mode {
         SkinMode::Gaming3D => {
             for y in 0..26usize {
@@ -133,12 +136,14 @@ fn status_bar(cv: &mut Canvas, sk: &SkinParams) {
             cv.fill_rect_incl(0, 25, w, 25, sk.rim);
         }
     }
+    crate::tilestyle::status_mix(cv, &snap, sk);
 }
 
 fn header(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams, top: &str, title: &str, code: &str) {
+    let tc = sk.title.unwrap_or(sk.secondary);
     cv.fill_rect_incl(12, 44, 14, 75, sk.accent);
     if !top.is_empty() {
-        draw_text_cv(cv, fonts, top, 22.0, 52.0, 10.0, sk.secondary, Anchor::Left, true);
+        draw_text_cv(cv, fonts, top, 22.0, 52.0, 10.0, tc, Anchor::Left, true);
     }
     let t = title.to_uppercase();
     if !t.is_empty() {
@@ -148,8 +153,8 @@ fn header(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams, top: &str, title: &st
     }
     if !code.is_empty() {
         let size = if code.chars().count() <= 19 { 8.0 } else { 7.0 };
-        draw_text_cv(cv, fonts, code, 196.0, 72.0, size, sk.secondary, Anchor::Left, false);
-        cv.fill_rect_incl(196, 79, 308, 79, sk.secondary);
+        draw_text_cv(cv, fonts, code, 196.0, 72.0, size, tc, Anchor::Left, false);
+        cv.fill_rect_incl(196, 79, 308, 79, tc);
     }
 }
 
@@ -304,6 +309,14 @@ fn draw_brick_cell(
         let g = &glass_cache[&(tw, th)];
         if opts.clip_glass || sk.tile.is_some() {
             let mut c = g.clone();
+            if let Some(st) = sk.tile.as_ref() {
+                if st.opacity < 100 {
+                    let k = crate::tilestyle::opacity_factor(st);
+                    for a in c.a.iter_mut() {
+                        *a = (*a * k).round();
+                    }
+                }
+            }
             for i in 0..tw * th {
                 if tile.a[i] <= 0.0 {
                     c.a[i] = 0.0;
@@ -360,6 +373,7 @@ fn draw_brick(
 pub fn render_page22(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &RenderOptions) -> (Canvas, RenderReport) {
     let mut rep = RenderReport::default();
     let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+    crate::gaugeart::draw_background(&mut cv, sk, opts.bg_dim);
     top_plate(&mut cv, sk);
     if opts.status_values {
         crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
@@ -394,6 +408,7 @@ pub struct DrawnTile {
 /// picture, so on the device those lines run through the icons (seen on Page 22 on 2026-12-18). The Designer preview keeps `status_bar`.
 fn status_plate(cv: &mut Canvas, sk: &SkinParams) {
     let w = SCREEN_W as i32;
+    let snap = crate::tilestyle::status_snapshot(cv, sk);
     match sk.mode {
         SkinMode::Gaming3D => {
             for y in 0..26usize {
@@ -410,11 +425,13 @@ fn status_plate(cv: &mut Canvas, sk: &SkinParams) {
         SkinMode::Flat => cv.fill_rect_incl(0, 0, w, 25, sk.panel),
         SkinMode::Neon => cv.fill_rect_incl(0, 0, w, 25, sk.bg),
     }
+    crate::tilestyle::status_mix(cv, &snap, sk);
 }
 
 pub fn render_page22_tiles(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &RenderOptions) -> Result<(Canvas, Vec<DrawnTile>), String> {
     let mut rep = RenderReport::default();
     let mut cv = Canvas::new(SCREEN_W as usize, SCREEN_H as usize, sk.bg);
+    crate::gaugeart::draw_background(&mut cv, sk, opts.bg_dim);
     status_plate(&mut cv, sk);
     if opts.status_values {
         crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
@@ -456,7 +473,6 @@ pub fn sample_page22_4x4() -> PageSpec {
             label: label.to_string(),
             label_enabled: true,
             label_position: "bottom".to_string(),
-            glass_saved: true,
         });
     }
     spec

@@ -1,5 +1,16 @@
 # The OpenDeck plugin and Designer (crate l99-plugin)
 
+<!-- L99-DOC-SYNC-R8 BEGIN -->
+### 2026-12-23: Doc Sync R8, the Designer (rounds R19a to R6)
+
+- The Skin tab starts with `Create a skin...` (one dialog: optional background picture, colours, title text, key opacity, top bar opacity, eight layouts, create and install, or a prompt for an AI and installing its answer). `Advanced: describe every detail with AI...` is the older dialog. The two dialogs share the installed-skin list and the 30 second skin list cache (an install, a delete and a restore empty it).
+- Routes: `POST /api/render` takes `{skin, layout, glass?, bg_dim?}` (the Page 22 preview; `glass` and `bg_dim` are the values of the page and are not saved by it); `POST /api/skin/render-pages` and `/api/home/render` use the posted Home layout, whose `glass` and `bg_dim` are used for the four pages. `POST /api/home` refuses a `bg_dim` that is not a whole number from 0 to 100 (`BG_DIM_INVALID`). `GET /api/glass` and the tool `glass_check` no longer exist (the Glass setting is one checkbox saved with the Home layout).
+- `POST /api/f10/skin-import` accepts up to 400 KB (one function, `f10_body_limit`, is used by both size checks); every other `/api/f10/` route accepts 4096 bytes. Answers: 400 `F10_JSON_REQUIRED` (not a POST or not JSON), 413 `F10_BODY_TOO_LARGE` (over the limit of the route), 403 `F10_ORIGIN_OR_SIZE` (wrong origin, or too large for the outer check). The skin text may be up to 160 KB.
+- The preview of the dialog draws the reduced picture behind a stand-in of the Home page (real cell sizes, the chosen key shape, see-through keys and bar); it is not the real renderer. The real renderer shows in `Render pages with skin` and in the Layout tab (Page 22).
+- The Automatic values: key opacity is the lowest value (not below 25) at which the label text still has a contrast of 4.5 on the twelve keys of Home (the arithmetic of `suggest_opacity` in l99-core); top bar opacity is the lowest value at which the time reads with 4.5 and the battery colours with 3; title text keeps `secondary` when it reads with 3 over the picture behind the two header lines, else takes the best of accent, text and white.
+- Create (A) needs a picture. Without one, only B works. The answer of an AI to a prompt with a picture gets the picture, the seven colours, the key opacity, the title and the top bar opacity from the page; an answer without a picture is installed as it is (a taken name gets a number).
+<!-- L99-DOC-SYNC-R8 END -->
+
 <!-- L99-DOC-SYNC-R7 BEGIN -->
 ### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
 

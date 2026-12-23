@@ -1,6 +1,14 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # l99-controller-rs
 
+<!-- L99-DOC-SYNC-R8 BEGIN -->
+### 2026-12-23: Doc Sync R8 (Skin work)
+
+- `glass_check` was removed (the Glass setting is one checkbox saved with the Home layout). `render_pages` and `render_page22` take `--bg-dim <0 to 100>`.
+- Skins can now carry a background picture, see-through keys, a colour for the header lines and a see-through top status bar; see docs\SKINS.md. The Designer builds such a skin from a picture (Skin tab, `Create a skin...`).
+- Nothing in these rounds touched the keyboard. See docs\PROJECT_HANDOVER.md for the state, the open items and the rules.
+<!-- L99-DOC-SYNC-R8 END -->
+
 <!-- L99-DOC-SYNC-R6 BEGIN -->
 ### 2026-12-21: Doc Sync R6 checkpoint
 

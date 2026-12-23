@@ -460,11 +460,14 @@ ul.fwimgs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px 
   <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="skinAll">Save global skin</button><button type="button" class="hidden" id="skinSave">Legacy</button></div>
   <div id="msgSkin" role="status" aria-live="polite" style="margin-top:10px;font-size:13px"></div>
 <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-  <button type="button" class="btn primary" id="skaOpen" style="width:100%">Create a skin with AI...</button>
-  <p class="sub" style="margin-top:6px">Type the look you want, copy one prompt for any AI, paste the answer back.</p>
+  <button type="button" class="btn" id="skaOpen" style="width:100%;margin-top:8px">Advanced: describe every detail with AI...</button>
+  <p class="sub" style="margin-top:6px">Per key and per gauge: type what you want, copy one prompt for any AI, paste the answer back.</p>
   <button type="button" class="btn" id="skdOpen" style="width:100%;margin-top:8px">Delete a skin...</button>
   <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
   <label class="chk"><input type="checkbox" id="sGlass"> Glass effect (all pages)</label>
+<div style="margin-top:10px"><label for="sBgDim" style="display:block">Background dimming: <b id="sBgVal">30</b>%</label>
+<input type="range" id="sBgDim" min="0" max="100" step="1" value="30" style="width:100%">
+<p class="sub" style="margin-top:2px">0 shows the background picture of the skin at full strength, 100 hides it. Skins without a background picture are not changed.</p></div>
   <div class="row" style="margin-top:12px"><button type="button" class="btn primary" id="sSave">Save page settings</button><button type="button" class="btn" id="stockReset">Back to stock</button></div>
   <div class="dirty" id="sDirty" aria-live="polite"></div>
   <button type="button" id="skinRender" class="hidden" tabindex="-1" aria-hidden="true"></button><img id="skinImg" class="hidden" alt="">
@@ -635,7 +638,7 @@ function place(bricks,rows,btn,x,y,w,h){
   var nv=Object.assign(clone(v),{x:s.x,y:s.y});cellsOf(nv).forEach(function(c){occ.set(c,nv.btn);});keep.push(nv);moved.push(nv.btn);}
  keep.push(target);return{ok:true,bricks:sortBricks(keep),moved:moved};
 }
-function newBrick(btn,x,y,label){return{btn:btn,x:x,y:y,w:3,h:1,label:label||'',labelSrc:label?'opendeck':'auto',labelOn:true,labelPos:'bottom',glass:true,icon:'icon_'+pad2(btn)};}
+function newBrick(btn,x,y,label){return{btn:btn,x:x,y:y,w:3,h:1,label:label||'',labelSrc:label?'opendeck':'auto',labelOn:true,labelPos:'bottom',icon:'icon_'+pad2(btn)};}
 function addBrick(bricks,rows,at){
  var used={};bricks.forEach(function(b){used[b.btn]=1;});var btn=0;while(used[btn])btn++;
  if(btn>=rows*4)return{ok:false,msg:'All Btn IDs for 4x'+rows+' are in use'};
@@ -657,7 +660,7 @@ function fromLayout(v){
  var l=v&&(v.layout||v);if(!l||!l.grid||!Array.isArray(l.bricks))return null;
  var rows=l.grid.rows===4?4:3;
  return{rows:rows,bricks:sortBricks(l.bricks.map(function(b){return{btn:Number.isInteger(b.btn_id)?b.btn_id:b.open_deck_position,x:b.unit_x??b.grid_x*3,y:b.grid_y,w:b.unit_w??b.grid_width*3,h:b.grid_height,
-  label:b.static_label||'',labelSrc:(b.label_source==='opendeck'||b.label_source==='custom')?b.label_source:'auto',labelOn:b.label_enabled!==false,labelPos:b.label_position==='center'?'center':'bottom',glass:b.glass_enabled!==false,icon:b.static_icon||''};}))};
+  label:b.static_label||'',labelSrc:(b.label_source==='opendeck'||b.label_source==='custom')?b.label_source:'auto',labelOn:b.label_enabled!==false,labelPos:b.label_position==='center'?'center':'bottom',icon:b.static_icon||''};}))};
 }
 function toLayout(rows,bricks){
  var route={};bricks.forEach(function(b){route[b.y*4+Math.floor(b.x/3)]=b.btn;});bricks.forEach(function(b){for(var y=b.y;y<b.y+b.h;y++)for(var c=0;c<4;c++){var k=y*4+c;if(route[k]===undefined&&b.x*2<=c*6+3&&c*6+3<(b.x+b.w)*2)route[k]=b.btn;}});
@@ -665,7 +668,7 @@ function toLayout(rows,bricks){
   grid:{profile:'4x'+rows,columns:4,units:12,rows:rows,positions:rows*4,touch_route:route},
   reserved:{home_record_index:18,status_bar_bottom:80},
   bricks:bricks.map(function(b){return{brick_id:'b'+pad2(b.btn),brick_type:b.w+'x'+b.h+'_button',unit_x:b.x,unit_w:b.w,grid_x:Math.floor(b.x/3),grid_y:b.y,grid_width:Math.ceil((b.x+b.w)/3)-Math.floor(b.x/3),grid_height:b.h,
-   open_deck_position:b.y*4+Math.floor(b.x/3),btn_id:b.btn,static_icon:b.icon,static_label:b.label,label_source:b.labelSrc==='custom'?'custom':'opendeck',label_enabled:b.labelOn,label_position:b.labelPos,glass_enabled:!!(HS.lay&&HS.lay.glass)};})}};
+   open_deck_position:b.y*4+Math.floor(b.x/3),btn_id:b.btn,static_icon:b.icon,static_label:b.label,label_source:b.labelSrc==='custom'?'custom':'opendeck',label_enabled:b.labelOn,label_position:b.labelPos};})}};
 }
 /*LOGIC-END*/
 var SKIN_ICONS=['email','chrome','teams','calendar','word','excel','powerpoint','onedrive','explorer','calc','notepad','screenshot','copy','paste','lock','settings','mute','play','prev','next','camera','mic','chat','share','apps','game'];
@@ -722,7 +725,7 @@ function renderList(){var ul=q('list');ul.textContent='';S.bricks.forEach(functi
 function field(label,input){var id='f'+Math.random().toString(36).slice(2);input.id=id;return[el('label',{class:'f',for:id,text:label}),input];}
 function renderProps(){
  var p=q('props');p.textContent='';var b=sel();
- if(!b){p.appendChild(el('h2',{text:'Brick'}));p.appendChild(el('p',{class:'sub',text:'Select a brick to edit its label, icon, size and Glass.'}));return;}
+ if(!b){p.appendChild(el('h2',{text:'Brick'}));p.appendChild(el('p',{class:'sub',text:'Select a brick to edit its label, icon and size.'}));return;}
  var k=keys()[b.btn];
  p.appendChild(el('h2',{text:'Btn '+b.btn}));
  p.appendChild(el('div',{class:'bind',text:'OpenDeck position '+b.btn+': '+(k?(k.action+(k.title?' \u2014 "'+k.title+'"':'')):'no action')}));
@@ -846,7 +849,7 @@ q('saveSet').addEventListener('click',function(){var p=parseInt(q('port').value,
 function tab(which){[['layout','tabLayout','pLayout'],['home','tabHome','pHome'],['skin','tabSkin','pSkin'],['settings','tabSettings','pSettings'],['firmware','tabFirmware','pFirmware'],['live','tabLive','pLive']].forEach(function(t){
  q(t[1]).setAttribute('aria-selected',String(t[0]===which));q(t[2]).classList.toggle('hidden',t[0]!==which);});}
 q('tabLayout').addEventListener('click',function(){tab('layout');});q('tabHome').addEventListener('click',function(){tab('home');homeLoad(false);});q('tabSkin').addEventListener('click',function(){tab('skin');homeLoad(false);sRender();});q('tabSettings').addEventListener('click',function(){tab('settings');});
-function doRender(skin,done,fail){api('POST','/api/render',JSON.stringify({skin:skin,layout:toLayout(S.rows,S.bricks)})).then(function(j){done(j.full+'?t='+j.id);}).catch(function(e){fail(e.message);});}
+function doRender(skin,done,fail){api('POST','/api/render',JSON.stringify({skin:skin,layout:toLayout(S.rows,S.bricks),glass:(HS.lay?HS.lay.glass!==false:undefined),bg_dim:(HS.lay?HS.lay.bg_dim:undefined)})).then(function(j){done(j.full+'?t='+j.id);}).catch(function(e){fail(e.message);});}
 q('renderBtn').addEventListener('click',function(){var skin=(S.server&&S.server.skin)?S.server.skin.page22:'Factory';var b=q('renderBtn');b.disabled=true;say('Rendering with "'+skin+'" (uses the current, unsaved layout)...');
  doRender(skin,function(u){b.disabled=false;S.shot=u;renderScreen();say('Rendered with "'+skin+'". This is the artwork the next flash would use.','ok');},function(m){b.disabled=false;say('Render failed: '+m,'err');});});
 q('editBtn').addEventListener('click',function(){S.shot=null;renderScreen();say('');});
@@ -863,7 +866,7 @@ q('skinRender').addEventListener('click',function(){var m=q('msgSkin');var img=q
 /* ---- L99-DESIGNER-HOME-R2: Home tab (4x3 / 4x4) + Skin page settings ---- */
 var HAPPS={play:'PLAY',data:'REAL-TIME DATA',settings:'SETTINGS',screen:'SCREEN',colour:'COLOUR',gifs:'GIFS',numpad:'NUMPAD',opendeck:'OPENDECK',photos:'PHOTOS',touchpad:'TOUCHPAD'};
 var HCOLS=12,HGX=12,HGY=90,HGW=296,HGH=282,HGAP=8;
-var HDEF={cols:12,rows:3,glass:true,bricks:[{app:'play',x:0,y:0,w:6,h:1},{app:'data',x:6,y:0,w:6,h:1},{app:'settings',x:0,y:1,w:3,h:1},{app:'screen',x:3,y:1,w:3,h:1},{app:'colour',x:6,y:1,w:3,h:1},{app:'gifs',x:9,y:1,w:3,h:1},{app:'numpad',x:0,y:2,w:3,h:1},{app:'opendeck',x:3,y:2,w:3,h:1}],
+var HDEF={cols:12,rows:3,glass:true,bg_dim:30,bricks:[{app:'play',x:0,y:0,w:6,h:1},{app:'data',x:6,y:0,w:6,h:1},{app:'settings',x:0,y:1,w:3,h:1},{app:'screen',x:3,y:1,w:3,h:1},{app:'colour',x:6,y:1,w:3,h:1},{app:'gifs',x:9,y:1,w:3,h:1},{app:'numpad',x:0,y:2,w:3,h:1},{app:'opendeck',x:3,y:2,w:3,h:1}],
  headers:{'1':{top:'SYS//ONLINE',title:'L99',code:'//SYS.01 HOME'},'18':{title:'PLAY',code:'//SYS.18 MEDIA_CTRL'},'19':{title:'REAL-TIME DATA',code:'//SYS.19 TELEMETRY'},'21':{title:'NUMPAD',code:'//SYS.21 NUMPAD'},'22':{title:'OPENDECK',code:'//SYS.22 OPENDECK'}}};
 var HLIM={top:20,title:16,code:22};
 var HS={lay:null,sel:null,dirty:false,loaded:false,ready:false,skin:''};
@@ -948,7 +951,7 @@ function hRender(){var L=HS.lay;if(!L)return;
   p.appendChild(el('div',{class:'row',style:'margin-top:12px'},[el('button',{type:'button',class:'btn danger',text:'Hide app',onclick:function(){hShow(s.app,false);}})]));}
  q('hHeaders').classList.add('hidden');
  q('hReady').textContent=HS.ready?('Render uses the Home skin "'+HS.skin+'". The screen changes only after the next flash.'):'Render is not ready: the fonts could not be prepared. Check that the L99Live folder in your user profile can be written to.';}
-function sRender(){var L=HS.lay;if(!L)return;q('sGlass').checked=L.glass!==false;
+function sRender(){var L=HS.lay;if(!L)return;q('sGlass').checked=L.glass!==false;var bd0=(typeof L.bg_dim==='number')?L.bg_dim:30;q('sBgDim').value=String(bd0);q('sBgVal').textContent=String(bd0);
  var g=q('sShots');g.textContent='';
  SPAGES.forEach(function(pg){var shot=SS.shots&&SS.shots[pg[0]];
   var fig=el('figure',{class:'sfig',tabindex:'0',role:'button','aria-pressed':String(SS.page===pg[0]),'aria-label':pg[1]+' page settings',onclick:function(){SS.page=pg[0];sRender();}},
@@ -962,7 +965,7 @@ function homeLoad(force){if(HS.loaded&&!force){sRender();return;}
  api('GET','/api/home').then(function(st){HS.loaded=true;HS.ready=!!st.render_ready;HS.skin=st.skin||'';
   var L=st.layout?st.layout:hClone(HDEF);var note='';
   if(L.cols!==12){var mul=L.cols===4?3:2;L.bricks.forEach(function(b){b.x*=mul;b.w*=mul;});L.cols=12;note=' Legacy layout converted; save to keep it.';}
-  if(L.rows!==3&&L.rows!==4)L.rows=3;if(!Array.isArray(L.bricks))L.bricks=[];L.headers=L.headers||{};if(typeof L.glass!=='boolean')L.glass=true;
+  if(L.rows!==3&&L.rows!==4)L.rows=3;if(!Array.isArray(L.bricks))L.bricks=[];L.headers=L.headers||{};if(typeof L.glass!=='boolean')L.glass=true;if(typeof L.bg_dim!=='number'||L.bg_dim<0||L.bg_dim>100)L.bg_dim=30;
   Object.keys(HDEF.headers).forEach(function(k){L.headers[k]=Object.assign({},HDEF.headers[k],L.headers[k]||{});});
   HS.lay=L;HS.sel=null;hDirty(!!note);hSay((st.layout?'Home layout loaded.':'No saved Home layout yet: showing the 4 x 3 default.')+note,(st.layout&&!note)?'ok':'warn');hRender();sRender();renderScreen();})
  .catch(function(e){hSay('Cannot load the Home layout: '+e.message,'err');});}
@@ -972,6 +975,7 @@ q('hr3').addEventListener('click',function(){hRows(3);});q('hr4').addEventListen
 q('hSave').addEventListener('click',function(){hSaveAll(hSay);});
 q('stockReset').addEventListener('click',function(){if(!HS.lay||!window.confirm('Reset skin, Glass and headers? Layout and device firmware are not changed.'))return;api('POST','/api/skin',JSON.stringify({skin:'Factory',all:true})).then(function(st){S.skinTouched=false;adopt(st,false);HS.lay.glass=false;HS.lay.headers=hClone(HDEF.headers);hDirty(true);hRender();sRender();renderScreen();sSay('Factory skin saved. Save page settings to keep reset headers and Glass. No flash.','ok');}).catch(function(e){sSay(e.message,'err');});});
 q('sSave').addEventListener('click',function(){hSaveAll(sSay);});
+q('sBgDim').addEventListener('input',function(){var v=parseInt(q('sBgDim').value,10);if(isNaN(v))return;q('sBgVal').textContent=String(v);if(!HS.lay)return;HS.lay.bg_dim=v;hDirty(true);sSay('Background dimming '+v+' percent for all pages (not saved yet). Press Render pages with skin to see it.','ok');});
 q('sGlass').addEventListener('change',function(){if(!HS.lay)return;HS.lay.glass=q('sGlass').checked;hDirty(true);hRender();renderScreen();sSay('Glass '+(HS.lay.glass?'on':'off')+' for all pages (not saved yet).','ok');});
 q('hRevert').addEventListener('click',function(){if(HS.dirty&&!window.confirm('Discard unsaved changes?'))return;homeLoad(true);});
 q('hDefault').addEventListener('click',function(){if(!window.confirm('Reset Home to the 4 x 3 default (apps and Home header)? Not saved until you click Save Home.'))return;
@@ -981,7 +985,7 @@ function uiRender(path,btn,say,done){var b=q(btn);b.disabled=true;say('Rendering
  api('POST',path,JSON.stringify(path==='/api/skin/render-pages'?Object.assign({},HS.lay,{skin:q('skinSel').value}):HS.lay)).then(function(j){b.disabled=false;var m=/CHECK=(\S+)/.exec(j.log||'');done(j);say('Rendered. Check vs flashed image: '+(m?m[1]:'?')+'.','ok');})
  .catch(function(e){b.disabled=false;say('Render failed: '+e.message,'err');});}
 q('hRenderBtn').addEventListener('click',function(){uiRender('/api/home/render','hRenderBtn',hSay,function(j){var pg=(j.pages||[])[0];var im=q('hShot');if(pg){im.src=pg.url+'?t='+j.id;im.classList.remove('hidden');}});});
-q('sRender').addEventListener('click',function(){uiRender('/api/skin/render-pages','sRender',sSay,function(j){SS.shots={};SS.id=j.id;(j.pages||[]).forEach(function(pg){if(pg.page!=='22')SS.shots[pg.page]=pg.url;});sRender();var l=toLayout(S.rows,S.bricks);l.layout.headers={'22':HS.lay.headers['22']};(l.layout.bricks||[]).forEach(function(b){b.glass_enabled=HS.lay.glass!==false;});api('POST','/api/render',JSON.stringify({skin:q('skinSel').value,layout:l})).then(function(r){SS.shots['22']=r.full;sRender();sPreviewNote();}).catch(function(e){sSay('OpenDeck preview failed: '+e.message,'err');});});});
+q('sRender').addEventListener('click',function(){uiRender('/api/skin/render-pages','sRender',sSay,function(j){SS.shots={};SS.id=j.id;(j.pages||[]).forEach(function(pg){if(pg.page!=='22')SS.shots[pg.page]=pg.url;});sRender();var l=toLayout(S.rows,S.bricks);l.layout.headers={'22':HS.lay.headers['22']};api('POST','/api/render',JSON.stringify({skin:q('skinSel').value,layout:l,glass:HS.lay.glass!==false,bg_dim:HS.lay.bg_dim})).then(function(r){SS.shots['22']=r.full;sRender();sPreviewNote();}).catch(function(e){sSay('OpenDeck preview failed: '+e.message,'err');});});});
 window.addEventListener('beforeunload',function(e){if(HS.dirty){e.preventDefault();e.returnValue='';}});
 window.addEventListener('beforeunload',function(e){if(S.dirty){e.preventDefault();e.returnValue='';}});
 load();homeLoad(false);
@@ -1260,7 +1264,7 @@ var LAYOUTS=[
   cpu:'One thin full ring and four short tick marks at the compass points, nothing else.',
   gpu:'One thin full ring and one bold arc that covers a quarter of it, nothing else.'}
 ];
-var layout=null,drawArt=true;
+var layout=null,drawArt=true,drawBg=true;
 
 var inStyle=mk('textarea',{id:'skaStyle',rows:'3','class':'ska-i',placeholder:'Describe the look in your own words, or click an example below'});
 var inCol=mk('input',{id:'skaColours',type:'text','class':'ska-i',placeholder:'Which colours? Or click an example below'});
@@ -1310,8 +1314,9 @@ function val(id){var e=document.getElementById(id);return e?(e.value||'').trim()
 function example(){return JSON.stringify({schema:'l99-skin-pack-v2',name:'Deck Dark',mode:'flat',bar:'soft',bg:H+'0b0f14',panel:H+'1a2029',rim:H+'7b8aa0',accent:H+'3ddc97',secondary:H+'7cc4ff',text:H+'f2f5f9',sub:H+'9aa7b8',tile:{shape:'rounded',corner:12,border:2,aspect:'square',fill:'gradient',shadow:'none',inset:2},gauge:{cpu:'hud',gpu:'square'}});}
 function artExample(){return JSON.stringify({gauge:{cpu_art:ART_EX,gpu:'ring'}});}
 function anyArt(){var r=false;FIELDS.forEach(function(f){if(f.gauge&&sel[f.id]===CUSTOM&&(desc[f.id]||'').trim())r=true;});return r;}
+function bgExample(){return JSON.stringify({background:{gradient:{kind:'vertical',from:H+'0b0f14',to:H+'1d1233',steps:24},shapes:[{shape:'glow',x:260,y:70,r:10,spread:90,strength:45,color:'accent'},{shape:'dots',x:0,y:120,w:320,h:360,step:20,size:1,color:'dim',alpha:50},{shape:'line',x1:0,y1:420,x2:320,y2:380,w:1.5,color:'rim',alpha:40}]}});}
 function prompt(){
- var L=[],name=val('skaName'),style=val('skaStyle'),col=val('skaColours'),notes=val('skaNotes');
+ var L=[],name=val('skaName'),style=val('skaStyle'),col=val('skaColours'),notes=val('skaNotes'),bgIdea=val('skaBgIdea');
  L.push('Create ONE skin file for the 320x480 touch screen of a keyboard (AULA L99).');
  L.push('HOW TO ANSWER: put the JSON object inside ONE code block (open it with '+FENCE+'json on its own line, close it with '+FENCE+' on its own line) and write nothing else: no text before or after the block, no explanation, no preview, no second block. The JSON must be valid: double quotes, no comments, no trailing commas.');
  L.push('');
@@ -1329,6 +1334,7 @@ function prompt(){
   }else if(v){f.opts.forEach(function(o){if(o[0]===v)t=o[1]+'  ->  '+f.key+' = '+(isNaN(Number(v))?'"'+v+'"':v);});}
   L.push('- '+f.label+': '+t);});
  if(notes)L.push('- Extra notes: '+notes);
+  L.push('- Background picture: '+(drawBg?(bgIdea?('I describe it myself: '+bgIdea+'  ->  draw it with the background field (see DRAWING A BACKGROUND below)'):'your choice: draw a background picture that fits the style, with the background field (see DRAWING A BACKGROUND below)'):'none: a plain colour, do not write a background field'));
  L.push('');
  L.push('WHAT THE PARTS ARE (the screen is 320x480):');
  L.push('- Keys: the square buttons of the Home page, the Numpad page and the OpenDeck page (a 4x4 grid of app icons). The tile settings style them, and also the panels of the Real-Time Data page. The icons inside the keys are fixed and cannot be redrawn.');
@@ -1338,7 +1344,7 @@ function prompt(){
  L.push('- Status bar: the strip at the very top with the clock, the keyboard state icons and the battery. bar chooses the shape of its small icons.');
  L.push('- Colours: bg page background, panel key body, rim key outline, accent icons and header bar, secondary header labels, text labels and titles, sub muted text.');
  L.push('');
- L.push('FORMAT (schema l99-skin-pack-v2). Required fields: schema, name, mode, bg, panel, rim, accent, secondary, text, sub. Optional fields: bar, tile, gauge. No other fields are allowed.');
+ L.push('FORMAT (schema l99-skin-pack-v2). Required fields: schema, name, mode, bg, panel, rim, accent, secondary, text, sub. Optional fields: bar, tile, gauge'+(drawBg?', background':'')+'. No other fields are allowed.');
  L.push('- schema must be exactly l99-skin-pack-v2.');
  L.push('- name: 1 to 16 characters, only letters, digits, space and - _ . ( ). No space at the start or end. It must NOT be Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D or All.');
  L.push('- mode: "flat" or "neon". bar (optional): "soft", "neon" or "chamfer".');
@@ -1350,7 +1356,7 @@ function prompt(){
   L.push('DRAWING A GAUGE PICTURE: where I describe a CPU or GPU picture myself, write gauge.cpu_art and/or gauge.gpu_art instead of cpu or gpu: a list of 1 to 150 shapes, drawn in order, later shapes on top.');
   L.push('- The picture is drawn in a square panel of 124x124 pixels. Positions are in pixels from the CENTRE of the panel: x to the right, y down; the visible area is the square from about -57 to 57 in both directions (anything outside this square is cut off). Angles are in degrees: 0 = 3 o clock, 90 = 6 o clock, 180 = 9 o clock, 270 = 12 o clock (clockwise).');
   L.push('- Keep the middle free: everything inside a radius of 28 is cut off, because the keyboard writes the CPU or GPU number there. Anything farther than 57 to the right, left, up or down from the centre is cut off too, so keep every shape inside that square.');
-  L.push('- The picture is still (nothing moves with the value) and the screen has only 16 shades per colour, so use a few clear shapes, not fine detail.');
+  L.push('- The picture is still (nothing moves with the value). Use a few clear shapes, not fine detail.');
   L.push('- "color" is one of: accent, secondary, rim, text, sub, panel, bg, dim, mid, bright, or a hex colour ('+H+' plus 6 hex digits). dim and mid are darker mixes of panel and accent, bright is accent mixed with text.');
   L.push('Shapes (decimals are allowed; every field is required unless it says optional):');
   L.push('- ring: {"shape":"ring","r":52,"w":5,"color":"accent","from":12,"to":78}  a circle line or an arc. r radius 1 to 62, w thickness 0.5 to 30. from and to (optional, give both or neither) are the start and end angle, drawn clockwise; leave them out for a full circle.');
@@ -1365,7 +1371,23 @@ function prompt(){
   L.push(artExample());
  }
  L.push('');
- L.push('READABILITY RULES (WCAG contrast ratios that must hold):');
+ if(drawBg){
+   L.push('DRAWING A BACKGROUND: write a background object (next to tile and gauge). It is a still picture under every page (Home, Play, Real-Time Data, Numpad, OpenDeck); the keys, panels and text of each page are drawn on top of it. '+(bgIdea?('My idea: '+bgIdea+'.'):'Choose a picture that fits the style.')+' The owner dims it afterwards with a slider from 0 to 100 percent, so make it a quiet pattern or glow, not fine detail, and keep the middle of the page calm because text sits there.');
+   L.push('- background: {"gradient":{...},"shapes":[...]}  give a gradient, a list of shapes, or both. No other fields.');
+   L.push('- gradient (optional): {"kind":"vertical","from":"'+H+'0b0f14","to":"'+H+'1d1233","steps":24}  kind is vertical | horizontal | diagonal | radial (radial runs from the middle of the page to the corners); from and to are colours (a colour name or a hex colour); steps (optional) is the number of visible bands, a whole number from 2 to 64, default 24; fewer bands keep the picture small.');
+   L.push('- shapes (optional): 1 to 100 shapes, drawn in order on top of the gradient. Positions are pixels of the whole 320x480 screen: x from 0 (left) to 320, y from 0 (top) to 480, decimals allowed. The top 26 rows are the status bar and are always drawn plain. Every shape may have alpha, a whole number from 5 to 100 (percent opacity, default 100), and has a color (a colour name or a hex colour). At most 6 glow shapes.');
+   L.push('- rect: {"shape":"rect","x":0,"y":120,"w":320,"h":2,"radius":0,"fill":true,"line":1,"color":"rim","alpha":40}  x and y are the top-left corner; w 1 to 400; h 1 to 520; radius (optional) 0 to 100 rounds the corners; fill (optional, default true); line (optional) is the outline thickness 0.5 to 40 when fill is false.');
+   L.push('- line: {"shape":"line","x1":0,"y1":300,"x2":320,"y2":250,"w":1.5,"color":"accent","alpha":50}  w 0.5 to 40.');
+   L.push('- circle: {"shape":"circle","x":160,"y":240,"r":120,"fill":false,"line":2,"color":"rim","alpha":30}  r 0.5 to 400; fill (optional, default true) makes a disc; line (optional) is the thickness of the ring 0.5 to 40.');
+   L.push('- dots: {"shape":"dots","x":0,"y":0,"w":320,"h":480,"step":16,"size":1,"color":"dim","alpha":60}  a regular grid of dots inside a box; step 4 to 200 is the distance between dot centres; size 0.5 to 20 is the dot radius.');
+   L.push('- hatch: {"shape":"hatch","x":0,"y":0,"w":320,"h":480,"step":14,"angle":45,"line":1,"color":"dim","alpha":40}  parallel stripes inside a box; step 3 to 200 is the distance between stripes; angle (optional) 0 to 180 degrees (0 is horizontal, 90 is vertical); line (optional) 0.5 to 40 is the stripe thickness.');
+   L.push('- glow: {"shape":"glow","x":260,"y":60,"r":10,"spread":90,"strength":45,"color":"accent"}  a soft round light; r (optional) 0 to 200 is the solid core; spread 1 to 300 is how far it fades out; strength (optional) 5 to 100.');
+   L.push('- polygon: {"shape":"polygon","points":[[10,300],[310,260],[310,480],[10,480]],"fill":true,"color":"panel","alpha":50}  3 to 12 points [x, y]; fill (optional, default true) and line (optional) as for rect.');
+   L.push('Example of a background (shown only as the background object; the other fields are as in the example skin below):');
+   L.push(bgExample());
+   L.push('');
+  }
+  L.push('READABILITY RULES (WCAG contrast ratios that must hold):');
  L.push('- text on panel at least 7; text on bg at least 4.5; sub on bg at least 4.5; accent on bg at least 4.5; accent on panel at least 3; rim on bg at least 3; secondary on bg at least 3.');
  L.push('- bg and panel must be very dark (relative luminance below 0.05), because the red, amber and green battery colours of the status bar must stay visible on them (contrast at least 3 against both). A bright or white background is therefore not possible: express a light mood with bright accents on a dark base.');
  L.push('- Light text on dark backgrounds is the easiest way to pass. Calculate the contrast numbers yourself before you answer. If a rule cannot be met, change a colour, never the rule.');
@@ -1423,10 +1445,15 @@ function updateSummary(){
  ul.appendChild(mk('li',{text:'Layout "'+layout.name+'": '+layout.shape+(layout.aspect==='fill'?' tall keys that fill their cell':' keys')+', fixed by you'}));
  ul.appendChild(mk('li',{text:'Style: your own words decide the colours, the mood and the decorations'}));
  ul.appendChild(mk('li',{text:drawArt?'CPU and GPU pictures: the AI draws them on the structure of the layout, in your style':'CPU and GPU pictures: a built-in picture style chosen by the AI'}));
- ul.appendChild(mk('li',{text:'The icons inside the keys keep their built-in look'}));
+ ul.appendChild(mk('li',{text:drawBg?'Background: the AI draws a still picture under all pages (dim it with the Skin tab slider)':'Background: a plain colour'}));
+  ul.appendChild(mk('li',{text:'The icons inside the keys keep their built-in look'}));
  sumBox.appendChild(ul);}
 var cbDraw=mk('input',{type:'checkbox',id:'skaDraw'});cbDraw.checked=true;
 cbDraw.addEventListener('change',function(){drawArt=cbDraw.checked;if(layout)applyLayout(layout);});
+var cbBg=mk('input',{type:'checkbox',id:'skaBg'});cbBg.checked=true;
+var inBg=mk('textarea',{id:'skaBgIdea',rows:'2','class':'ska-i',placeholder:'Optional: what should the background show? For example a starry sky, a faint circuit grid, a purple glow in a corner'});
+cbBg.addEventListener('change',function(){drawBg=cbBg.checked;refresh();});
+var bgBlock=mk('div',{},[mk('label',{'class':'ska-ck'},[cbBg,mk('span',{text:'Let the AI also draw a background picture under all pages (a still picture of simple shapes, in your style). Its strength is set afterwards with the Background dimming slider of the Skin tab. Untick for a plain colour background.'})]),mk('label',{'class':'ska-l','for':'skaBgIdea',text:'Background idea (optional)'}),inBg]);
 var layoutsGrid=mk('div',{'class':'ska-themes',role:'radiogroup','aria-label':'Layouts'},[]);
 LAYOUTS.forEach(function(l){layoutsGrid.appendChild(layoutCard(l));});
 var nameBlock=mk('div',{},[mk('label',{'class':'ska-l','for':'skaName',text:'Skin name'}),inName]);
@@ -1479,11 +1506,12 @@ function placeShared(){
   easyTouches.appendChild(nameBlock);
   var lab=mk('label',{'class':'ska-ck'},[cbDraw,mk('span',{text:'Let the AI draw the CPU and GPU pictures on the structure of the layout, in your style (a still picture made of simple shapes). Untick to let the AI use a built-in picture style instead.'})]);
   easyTouches.appendChild(lab);
+   easyTouches.appendChild(bgBlock);
   easyTouches.appendChild(notesBlock);
   easyTouches.appendChild(sumBox);
   easyTouches.appendChild(mk('div',{'class':'ska-row'},[bCustomize]));
  }else{
-  describeCard.appendChild(styleBlock);describeCard.appendChild(nameBlock);describeCard.appendChild(notesBlock);
+  describeCard.appendChild(styleBlock);describeCard.appendChild(nameBlock);describeCard.appendChild(bgBlock);describeCard.appendChild(notesBlock);
  }}
 function setMode(m,focus){
  mode=m;
@@ -1502,11 +1530,11 @@ function copyText(t,done){
  function fb(){var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('style','position:fixed;opacity:0');document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);done(ok);}
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true);},fb);}else{fb();}}
 function say(el,t,kind){el.textContent=t;el.className='ska-msg'+(kind==='ok'?' ska-ok':(kind==='err'?' ska-er':''));}
-[inStyle,inCol,inName,inNotes].forEach(function(e){e.addEventListener('input',refresh);});
+[inStyle,inCol,inName,inNotes,inBg].forEach(function(e){e.addEventListener('input',refresh);});
 bCopy.addEventListener('click',function(){
  if(mode==='easy'&&(!layout||!val('skaStyle'))){say(cMsg,!layout?'Pick a layout first (step 1), or switch to Custom mode.':'Type your style first (step 2).','err');return;}
  refresh();copyText(out.value,function(ok){if(!ok){var d=ov.querySelector('details.ska-d');if(d)d.open=true;out.focus();out.select();}say(cMsg,ok?'Copied. Paste it into the AI chat.':'Could not copy automatically: the prompt is shown and selected, press Ctrl+C.',ok?'ok':'err');});});
-bReset.addEventListener('click',function(){inStyle.value='';inCol.value='';inName.value='';inNotes.value='';layout=null;FIELDS.forEach(function(f){sel[f.id]='';desc[f.id]='';var t=document.getElementById('skaD_'+f.id);if(t)t.value='';});paintLayouts();paint();refresh();say(cMsg,'',''); });
+bReset.addEventListener('click',function(){inStyle.value='';inCol.value='';inName.value='';inNotes.value='';inBg.value='';layout=null;FIELDS.forEach(function(f){sel[f.id]='';desc[f.id]='';var t=document.getElementById('skaD_'+f.id);if(t)t.value='';});paintLayouts();paint();refresh();say(cMsg,'',''); });
 var lastProblems=[];
 function showProblems(list){lastProblems=list||[];iList.textContent='';lastProblems.forEach(function(p){iList.appendChild(mk('li',{text:p}));});if(lastProblems.length){bFix.classList.remove('ska-hide');}else{bFix.classList.add('ska-hide');}}
 bFix.addEventListener('click',function(){var t='The skin file was refused by the checker. Fix every problem below and reply with the corrected JSON object inside ONE code block and nothing else (no explanation, no preview):'+NL+lastProblems.map(function(p){return '- '+p;}).join(NL);copyText(t,function(ok){say(iMsg,ok?'Fix request copied. Paste it into the same AI chat, then paste the new answer above.':'Could not copy automatically.',ok?'ok':'err');});});
@@ -1995,33 +2023,647 @@ q('fwFlash').addEventListener('click',function(){
 function sPreviewNote(){
  var sk=q('skinSel').value,saved=(S.server&&S.server.skin&&S.server.skin.active)?S.server.skin.active:'?';
  var m=q('sMsg');if(m){m.textContent='Previewing "'+sk+'" on all five pages (not saved). Saved global skin: "'+saved+'".'+(sk!==saved?' Press Save global skin to keep "'+sk+'".':'');m.style.color='var(--ok)';}}
-// ---- Global Glass: one setting for every page (the Skin tab checkbox is the only control) ----
-var GG={note:null};
-function ggNote(){
- if(!GG.note){var host=q('sGlass');var lab=host&&host.parentNode;if(!lab||!lab.parentNode)return null;
-  GG.note=el('p',{class:'sub',id:'glassNote','aria-live':'polite',style:'margin-top:4px'});lab.parentNode.insertBefore(GG.note,lab.nextSibling);}
- return GG.note;}
-function ggShow(st){var n=ggNote();if(!n)return;n.textContent=(st&&st.message)?st.message:'';n.style.color=(st&&st.consistent)?'':'var(--warn)';
- if(GG.btn){GG.btn.disabled=!!(st&&st.consistent&&st.effective===true&&st.global===true);}}
-function ggApply(){if(!window.confirm('Turn Glass ON for every page now? This saves Glass ON in the Home settings and sets every Page 22 brick to ON (backups of the changed files are kept).'))return;
- fetch('/api/glass/apply',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({glass:true,confirm:true})})
- .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error||('HTTP '+r.status))+(j.detail?(': '+j.detail):''));return j;});})
- .then(function(j){ggShow(j.state);var m=q('msgSkin');if(m){m.textContent='Glass is ON for all pages. Reloading...';m.style.color='var(--ok)';}setTimeout(function(){window.location.reload();},900);})
- .catch(function(e){var m=q('msgSkin');if(m){m.textContent='Not applied: '+e.message;m.style.color='var(--err)';}});}
-function ggLoad(){fetch('/api/glass',{cache:'no-store'}).then(function(r){return r.json();}).then(ggShow).catch(function(){});}
-function ggSync(){fetch('/api/glass/sync',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'})
- .then(function(r){return r.json();}).then(function(j){if(j&&j.state)ggShow(j.state);else ggLoad();}).catch(function(){});}
-(function(){var origFetch=window.fetch;window.fetch=function(u,o){var p=origFetch.apply(this,arguments);
- try{var m=((o&&o.method)||'GET').toUpperCase();var path=(typeof u==='string')?u:'';
-  if(m==='POST'&&(path==='/api/home'||path==='/api/layout')){p.then(function(r){if(r&&r.ok){ggSync();}}).catch(function(){});}}catch(e){}
- return p;};})();
-function ggLock(){var p=q('pLayout');if(!p)return;var ls=p.querySelectorAll('label');
- for(var i=0;i<ls.length;i++){var l=ls[i];var c=l.querySelector('input[type=checkbox]');
-  if(c&&/glass/i.test(l.textContent||'')&&!l.getAttribute('data-gg')){l.setAttribute('data-gg','1');c.disabled=true;l.title='Glass is one setting for all pages (Skin tab).';l.style.opacity='.55';l.appendChild(el('span',{class:'sub',text:' (global: Skin tab)'}));}}}
-if(window.MutationObserver&&q('pLayout')){new MutationObserver(function(){ggLock();}).observe(q('pLayout'),{childList:true,subtree:true});}
-ggLock();
-q('tabSkin').addEventListener('click',function(){ggLoad();});
-ggLoad();
+/* L99-SKIN-PIC-R2 CORE BEGIN */
+/* L99 picture-to-skin core: crop and scale a picture into the 320 x 480 screen, reduce its colours, pick the colours of a skin.
+   Pure functions, no DOM: the page and the tests use the same code. The screen picture is RGB565 and an LT chunk holds at most 256 colours, so the picture is reduced to a small palette (16 to 64 colours). */
+var L99P=(function(){
+var W=320,H=480;
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+/* the frame: the largest part of the picture with the shape of the screen, then the owner's zoom (1 to 4) and the centre of the part (cx, cy in picture pixels) */
+function frameRect(pw,ph,zoom,cx,cy){
+ var base=Math.min(pw/W,ph/H);           /* picture pixels of one screen pixel when the frame fills the picture */
+ var s=base/clamp(zoom,1,4);              /* picture pixels per screen pixel */
+ var fw=W*s,fh=H*s;
+ var x0=clamp(cx-fw/2,0,pw-fw),y0=clamp(cy-fh/2,0,ph-fh);
+ return {x0:x0,y0:y0,w:fw,h:fh,scale:s};
+}
+/* box filter: every screen pixel is the average of the picture pixels under it (good for a big picture, no moire) */
+function cropScale(rgba,pw,ph,fr){
+ var out=new Float64Array(W*H*3);
+ for(var y=0;y<H;y++){
+  var ya=fr.y0+y*fr.scale,yb=ya+fr.scale;
+  for(var x=0;x<W;x++){
+   var xa=fr.x0+x*fr.scale,xb=xa+fr.scale;
+   var r=0,g=0,b=0,wt=0;
+   for(var py=Math.floor(ya);py<Math.ceil(yb)&&py<ph;py++){
+    var wy=Math.min(py+1,yb)-Math.max(py,ya); if(wy<=0)continue;
+    for(var px=Math.floor(xa);px<Math.ceil(xb)&&px<pw;px++){
+     var wx=Math.min(px+1,xb)-Math.max(px,xa); if(wx<=0)continue;
+     var w=wx*wy,i=(py*pw+px)*4;
+     r+=rgba[i]*w;g+=rgba[i+1]*w;b+=rgba[i+2]*w;wt+=w;
+    }
+   }
+   var o=(y*W+x)*3; if(wt>0){out[o]=r/wt;out[o+1]=g/wt;out[o+2]=b/wt;}
+  }
+ }
+ return out;
+}
+/* median cut: splits the colour boxes until there are n colours; the box with the most pixels is split along its widest channel at the median */
+function pixelWeight(r,g,b){var mx=Math.max(r,g,b),mn=Math.min(r,g,b);var s=mx>0?(mx-mn)/mx:0;return 1+6*s*(mx/255)*(mx/255);}
+function medianCut(px,n){
+ var cnt=px.length/3,idx=new Uint32Array(cnt);for(var i=0;i<cnt;i++)idx[i]=i;
+ var wt=new Float64Array(cnt);for(var i=0;i<cnt;i++)wt[i]=pixelWeight(px[i*3],px[i*3+1],px[i*3+2]);
+ var boxes=[{lo:0,hi:cnt}];
+ function range(b){var mn=[255,255,255],mx=[0,0,0];for(var k=b.lo;k<b.hi;k++){var o=idx[k]*3;for(var c=0;c<3;c++){var v=px[o+c];if(v<mn[c])mn[c]=v;if(v>mx[c])mx[c]=v;}}return {mn:mn,mx:mx};}
+ while(boxes.length<n){
+  var best=-1,bs=-1;
+  for(var i=0;i<boxes.length;i++){var b=boxes[i];if(b.hi-b.lo<2)continue;var r=range(b);var span=Math.max(r.mx[0]-r.mn[0],r.mx[1]-r.mn[1],r.mx[2]-r.mn[2]);var wsum=0;for(var k=b.lo;k<b.hi;k++)wsum+=wt[idx[k]];var sc=wsum*(span>0?1:0)*(1+span/255);if(sc>bs){bs=sc;best=i;}}
+  if(best<0)break;
+  var b=boxes[best],r=range(b),ch=0,sp=r.mx[0]-r.mn[0];
+  if(r.mx[1]-r.mn[1]>sp){ch=1;sp=r.mx[1]-r.mn[1];} if(r.mx[2]-r.mn[2]>sp){ch=2;sp=r.mx[2]-r.mn[2];}
+  if(sp<=0){boxes[best].hi=boxes[best].lo+1;continue;}
+  var sub=Array.prototype.slice.call(idx,b.lo,b.hi).sort(function(a,c){return px[a*3+ch]-px[c*3+ch]||a-c;});
+  for(var k=0;k<sub.length;k++)idx[b.lo+k]=sub[k];
+  var half=0,tw=0;for(var k=b.lo;k<b.hi;k++)tw+=wt[idx[k]];var mid=b.lo+1,acc=0;for(var k=b.lo;k<b.hi-1;k++){acc+=wt[idx[k]];mid=k+1;if(acc>=tw/2)break;}
+  boxes.splice(best,1,{lo:b.lo,hi:mid},{lo:mid,hi:b.hi});
+ }
+ var pal=[];
+ for(var i=0;i<boxes.length;i++){var b=boxes[i],s=[0,0,0],c=0;if(b.hi-b.lo<=0)continue;for(var k=b.lo;k<b.hi;k++){var o=idx[k]*3,w=wt[idx[k]];s[0]+=px[o]*w;s[1]+=px[o+1]*w;s[2]+=px[o+2]*w;c+=w;}pal.push([Math.round(s[0]/c),Math.round(s[1]/c),Math.round(s[2]/c)]);}
+ return pal;
+}
+/* the screen has 5, 6 and 5 bits: snap a colour to what the screen can show */
+function snap565(c){var r=Math.round(Math.round(c[0]/255*31)/31*255),g=Math.round(Math.round(c[1]/255*63)/63*255),b=Math.round(Math.round(c[2]/255*31)/31*255);return [r,g,b];}
+function nearest(pal,r,g,b){var bi=0,bd=1e18;for(var i=0;i<pal.length;i++){var dr=pal[i][0]-r,dg=pal[i][1]-g,db=pal[i][2]-b;var d=dr*dr*2+dg*dg*4+db*db*3;if(d<bd){bd=d;bi=i;}}return bi;}
+/* reduce: returns {pal:[[r,g,b]...], index:Uint8Array(W*H)}; dither 0 = none (smallest file), 1 = ordered 4 x 4 (hides banding in smooth skies, costs a few more runs) */
+function reduce(px,n,dither){
+ var pal=medianCut(px,n).map(snap565);
+ /* snapping can merge two entries: keep distinct colours only */
+ var seen={},p2=[];for(var i=0;i<pal.length;i++){var k=pal[i].join(',');if(!seen[k]){seen[k]=1;p2.push(pal[i]);}}pal=p2;
+ var BAY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+ var idx=new Uint8Array(W*H);
+ for(var y=0;y<H;y++)for(var x=0;x<W;x++){
+  var o=(y*W+x)*3,r=px[o],g=px[o+1],b=px[o+2];
+  if(dither){var t=(BAY[(y&3)*4+(x&3)]-7.5)*1.4;r+=t;g+=t;b+=t;}
+  idx[y*W+x]=nearest(pal,r,g,b);
+ }
+ return {pal:pal,index:idx};
+}
+/* run length pairs of one picture, as the LT container writes them: a rough size of the screen picture */
+function runCount(index){var runs=0,k=0,n=index.length;while(k<n){var r=1;while(k+r<n&&r<256&&index[k+r]===index[k])r++;runs++;k+=r;}return runs;}
+/* ---- colours ---- */
+function lin(v){var c=v/255;return c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4);}
+function lum(c){return 0.2126*lin(c[0])+0.7152*lin(c[1])+0.0722*lin(c[2]);}
+function contrast(a,b){var la=lum(a),lb=lum(b),hi=Math.max(la,lb),lo=Math.min(la,lb);return (hi+0.05)/(lo+0.05);}
+function hsl(c){var r=c[0]/255,g=c[1]/255,b=c[2]/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,h=0,s=0,d=mx-mn;if(d>0){s=l>0.5?d/(2-mx-mn):d/(mx+mn);if(mx===r)h=((g-b)/d+(g<b?6:0));else if(mx===g)h=(b-r)/d+2;else h=(r-g)/d+4;h*=60;}return [h,s,l];}
+function fromHsl(h,s,l){h=((h%360)+360)%360;var c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2,r=0,g=0,b=0;
+ if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}
+ return [Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];}
+function hex(c){return '#'+c.map(function(v){var s=Math.max(0,Math.min(255,v)).toString(16);return s.length<2?'0'+s:s;}).join('');}
+/* lighten (towards white) or darken (towards black) a colour in steps of lightness until a ratio against `against` holds */
+function toContrast(c,against,ratio,lighten){
+ var h=hsl(c),l=h[2],cur=c;
+ for(var i=0;i<200;i++){cur=fromHsl(h[0],h[1],l);if(contrast(cur,against)>=ratio)return cur;l=lighten?Math.min(1,l+0.01):Math.max(0,l-0.01);if(l<=0||l>=1){cur=fromHsl(h[0],h[1],l);break;}}
+ return cur;
+}
+/* very dark means a relative luminance below 0.05 (the rule of the Skin Pack): move the lightness down until it holds */
+function toVeryDark(c,lim){lim=lim||0.045;var h=hsl(c),l=h[2],cur=c;for(var i=0;i<100;i++){cur=fromHsl(h[0],h[1],l);if(lum(cur)<lim)return cur;l=Math.max(0,l-0.01);}return cur;}
+/* the seven colours of a skin from the reduced picture */
+function pickColours(px){
+ /* work on a coarse grid of the picture (8 x 8 pixels): 40 x 60 cells, each the mean colour of its pixels */
+ var cells=[];for(var cy=0;cy<H;cy+=8)for(var cx=0;cx<W;cx+=8){var cr=[],cg=[],cb=[];for(var y=0;y<8;y++)for(var x=0;x<8;x++){var o=((cy+y)*W+cx+x)*3;cr.push(px[o]);cg.push(px[o+1]);cb.push(px[o+2]);}var md=function(a){a.sort(function(p,q){return p-q;});return Math.round((a[31]+a[32])/2);};cells.push([md(cr),md(cg),md(cb)]);}
+ var ent=cells.map(function(c){var h=hsl(c);return {c:c,h:h[0],s:h[1],l:h[2],lum:lum(c)};});
+ /* bg: the mean of the darkest 60 percent of the cells (by luminance), made very dark */
+ var byLum=ent.slice().sort(function(a,b){return a.lum-b.lum;});var dk=byLum.slice(0,Math.max(1,Math.round(byLum.length*0.3)));
+ var sw=[0,0,0];dk.forEach(function(e){sw[0]+=e.c[0];sw[1]+=e.c[1];sw[2]+=e.c[2];});
+ var bgc=toVeryDark([Math.round(sw[0]/dk.length),Math.round(sw[1]/dk.length),Math.round(sw[2]/dk.length)],0.02);
+ var bh=hsl(bgc),panel=toVeryDark(fromHsl(bh[0],Math.min(0.6,bh[1]*1.1+0.05),Math.min(0.2,bh[2]+0.06)),0.035);
+ /* accent: hue buckets of 10 degrees over the colourful, not too dark cells; a bucket scores the sum of (saturation x brightness) of its cells, so a small bright area can beat a big dull one */
+ var buckets=[];for(var i=0;i<36;i++)buckets.push({score:0,n:0,sum:[0,0,0],best:null,bs:-1});
+ ent.forEach(function(e){if(e.s<0.3||e.l<0.18||e.l>0.92)return;var k=Math.floor(e.h/10)%36,w=e.s*e.l*(0.5+e.l);var b=buckets[k];b.score+=w;b.n++;if(w>b.bs){b.bs=w;b.best=e.c;}});
+ var order=[];for(var i=0;i<36;i++)if(buckets[i].best)order.push(i);
+ /* smooth over the neighbouring buckets so that one colour that straddles two buckets is not split */
+ var sm=function(i){return buckets[i].score+0.5*buckets[(i+35)%36].score+0.5*buckets[(i+1)%36].score;};
+ order.sort(function(a,b){return sm(b)-sm(a);});
+ var accent,sec;
+ if(order.length){accent=buckets[order[0]].best;var ah=order[0]*10;
+  for(var j=1;j<order.length;j++){var d=Math.abs(order[j]*10-ah);d=Math.min(d,360-d);if(d>=50){sec=buckets[order[j]].best;break;}}
+  if(!sec){var s0=hsl(accent);sec=fromHsl(s0[0]+150,Math.max(0.5,s0[1]),0.62);}
+ }else{var br=ent.slice().sort(function(a,b){return b.lum-a.lum;})[0].c;accent=br;var s1=hsl(accent);sec=fromHsl(s1[0]+150,0.6,0.62);}
+ /* the Skin Pack rules (docs\SKINS.md): text on panel 7, text on bg 4.5, sub on bg 4.5, accent on bg 4.5, accent on panel 3, rim on bg 3, secondary on bg 3 */
+ var text=toContrast([240,244,250],panel,7,true);text=contrast(text,bgc)>=7?text:toContrast(text,bgc,7,true);
+ var sub=toContrast(fromHsl(hsl(accent)[0],0.2,0.62),bgc,4.5,true);
+ var acc=toContrast(accent,bgc,4.5,true);acc=contrast(acc,panel)>=3?acc:toContrast(acc,panel,3,true);
+ var rim=toContrast(acc,bgc,3,true);
+ var sc=toContrast(sec,bgc,3,true);
+ return {bg:bgc,panel:panel,rim:rim,accent:acc,secondary:sc,text:text,sub:sub};
+}
+function checkRules(c){
+ var r=[['text on panel',contrast(c.text,c.panel),7],['text on bg',contrast(c.text,c.bg),4.5],['sub on bg',contrast(c.sub,c.bg),4.5],['accent on bg',contrast(c.accent,c.bg),4.5],['accent on panel',contrast(c.accent,c.panel),3],['rim on bg',contrast(c.rim,c.bg),3],['secondary on bg',contrast(c.secondary,c.bg),3]];
+ var bad=[];r.forEach(function(x){if(x[1]<x[2])bad.push(x[0]+' '+x[1].toFixed(2)+' < '+x[2]);});
+ if(lum(c.bg)>=0.05)bad.push('bg is not very dark');if(lum(c.panel)>=0.05)bad.push('panel is not very dark');
+ return {rows:r,bad:bad};
+}
+/* ---- the file of the picture: an indexed PNG (palette, 8 bit indices) written by hand: signature, IHDR, PLTE, IDAT (stored deflate blocks are too big, so a small LZ77 is not needed: the browser compresses through CompressionStream when it can; here a stored fallback) ---- */
+return {W:W,H:H,frameRect:frameRect,cropScale:cropScale,medianCut:medianCut,snap565:snap565,reduce:reduce,runCount:runCount,lum:lum,contrast:contrast,hsl:hsl,fromHsl:fromHsl,hex:hex,pickColours:pickColours,checkRules:checkRules,toContrast:toContrast,toVeryDark:toVeryDark};
+})();
+/* L99-SKIN-PIC-R2 CORE END */
+/* L99-SKIN-PIC-R2 BEGIN: Skin tab, "Skin from a picture": pick a picture, place it, reduce its colours, take the colours of a skin from it, pick a layout, and CREATE the skin
+   (installed at once, with its picture) or copy a prompt for an AI and install the answer together with the picture. Update R3: no test picture; the name is made unique by itself;
+   after an install the page says so and nothing else; the preview uses the real cells of the Home page, so tall layouts are tall. */
+(function(){
+var P=L99P;
+var CSS=[
+'.skp-ov{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9100;display:none;align-items:center;justify-content:center;background:rgba(4,5,14,.8)}',
+'.skp-ov.on{display:flex}',
+'.skp-dlg{width:min(1180px,97vw);max-height:95vh;display:flex;flex-direction:column;background:rgb(15,19,36);border:1px solid rgba(160,180,255,.3);border-radius:14px;box-shadow:0 18px 60px rgba(0,0,0,.65);color:rgb(232,236,255);font:14px system-ui,Segoe UI,sans-serif}',
+'.skp-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid rgba(160,180,255,.18)}',
+'.skp-hd h2{margin:0;font-size:18px;font-weight:600}',
+'.skp-x{background:transparent;color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:8px;width:34px;height:34px;font-size:18px;cursor:pointer}',
+'.skp-bd{display:flex;gap:18px;padding:16px 18px;overflow:auto;flex-wrap:wrap;align-items:flex-start}',
+'.skp-col{flex:1 1 290px;min-width:270px}',
+'.skp-wide{flex:1 1 100%;border-top:1px solid rgba(160,180,255,.18);padding-top:12px}',
+'.skp-col h3,.skp-wide h3{margin:0 0 8px;font-size:14px;font-weight:600}',
+'.skp-frame{position:relative;width:240px;height:360px;border:2px solid rgb(70,215,230);border-radius:8px;overflow:hidden;background:#000;touch-action:none;cursor:grab}',
+'.skp-frame canvas{display:block;width:100%;height:100%}',
+'.skp-hint{font-size:12px;opacity:.75;margin:6px 0}',
+'.skp-row{display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap}',
+'.skp-row label{min-width:96px}',
+'.skp-btn{background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}',
+'.skp-btn.pri{background:rgb(70,215,230);color:rgb(8,12,24);border-color:rgb(70,215,230);font-weight:600}',
+'.skp-btn:disabled{opacity:.6;cursor:default}',
+'.skp-in{background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(160,180,255,.3);border-radius:8px;padding:6px 8px;font:inherit;color-scheme:dark}',
+'.skp-in option{background:rgb(24,29,52);color:rgb(232,236,255)}',
+'.skp-in option:checked{background:rgb(70,215,230);color:rgb(8,12,24)}',
+'.skp-dlg input[type=color],.skp-dlg input[type=range],.skp-dlg input[type=file]{color-scheme:dark}',
+'textarea.skp-in{width:100%;box-sizing:border-box;resize:vertical}',
+'.skp-sw{display:flex;align-items:center;gap:8px;margin:4px 0}',
+'.skp-sw input[type=color]{width:38px;height:28px;border:1px solid rgba(160,180,255,.4);border-radius:6px;padding:0;background:none;cursor:pointer}',
+'.skp-sw span.n{min-width:92px}',
+'.skp-sw span.v{font-family:ui-monospace,Consolas,monospace;font-size:12px;opacity:.85}',
+'.skp-ok{color:rgb(110,225,150)}.skp-bad{color:rgb(255,150,120)}',
+'.skp-chips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}',
+'.skp-chip{width:30px;height:30px;border-radius:6px;border:1px solid rgba(255,255,255,.4);cursor:pointer;padding:0}',
+'.skp-prev{width:240px;height:360px;border:2px solid rgba(160,180,255,.35);border-radius:8px;display:block}',
+'.skp-note{font-size:12px;opacity:.85;line-height:1.45}',
+'.skp-lays{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}',
+'.skp-lay{display:flex;flex-direction:column;gap:4px;text-align:left;padding:8px;border:1px solid rgba(160,180,255,.28);border-radius:12px;background:rgba(255,255,255,.03);color:inherit;cursor:pointer;font:inherit}',
+'.skp-lay:hover{border-color:rgba(160,180,255,.6)}',
+'.skp-lay[aria-checked=true]{border-color:rgb(70,215,230);background:rgba(70,215,230,.14);box-shadow:inset 0 0 0 1px rgb(70,215,230)}',
+'.skp-lay canvas{width:100%;height:auto;border-radius:8px;display:block}',
+'.skp-lay b{font-weight:600;font-size:13px}.skp-lay span{font-size:11.5px;opacity:.8;line-height:1.35}',
+'.skp-mk{display:flex;gap:18px;flex-wrap:wrap}.skp-mk>div{flex:1 1 360px;min-width:300px;border:1px solid rgba(160,180,255,.22);border-radius:10px;padding:10px 12px}',
+'.skp-mk h4{margin:0 0 6px;font-size:13.5px;font-weight:600}',
+'.skp-pl{margin:6px 0 0;padding-left:18px;font-size:12px}'
+].join('\n');
+var st=document.createElement('style');st.textContent=CSS;document.head.appendChild(st);
+function mk(tag,attrs,kids){var e=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){if(k==='text')e.textContent=attrs[k];else e.setAttribute(k,attrs[k]);});(kids||[]).forEach(function(c){e.appendChild(c);});return e;}
+/* the same eight layouts as the dialog "Create a skin with AI" (shape of the keys); a layout fixes the key shape, not the colours */
+var LAYOUTS=[
+ {id:'tallc',name:'Tall cut-corner (Gaming 3D shape)',blurb:'Tall keys that fill the whole cell, with cut corners.',shape:'chamfer',corner:10,border:2,aspect:'fill',fill:'gradient',bar:'chamfer'},
+ {id:'tallr',name:'Tall rounded',blurb:'Tall keys that fill the whole cell, with round corners.',shape:'rounded',corner:12,border:2,aspect:'fill',fill:'flat',bar:'soft'},
+ {id:'rsq',name:'Rounded squares',blurb:'Tidy rounded square keys with a thin outline. The Stream Deck look.',shape:'rounded',corner:12,border:2,aspect:'square',fill:'gradient',bar:'soft'},
+ {id:'cut',name:'Cut-corner panels',blurb:'Square keys with cut corners, technical and sharp.',shape:'chamfer',corner:12,border:2,aspect:'square',fill:'flat',bar:'chamfer'},
+ {id:'soft',name:'Soft and round',blurb:'Very round, friendly keys with a thick outline.',shape:'rounded',corner:16,border:3,aspect:'square',fill:'gradient',bar:'soft'},
+ {id:'blk',name:'Sharp and blocky',blurb:'Square corners and thick outlines, chunky.',shape:'square',border:3,aspect:'square',fill:'flat',bar:'soft'},
+ {id:'cap',name:'Capsule',blurb:'Very round keys; the long keys are capsules.',shape:'rounded',corner:16,border:2,aspect:'square',fill:'flat',bar:'soft'},
+ {id:'min',name:'Minimal',blurb:'Small corners, hairline outlines, nothing extra.',shape:'rounded',corner:6,border:1,aspect:'square',fill:'flat',bar:'soft'}
+];
+var DEFAULT_LAYOUT='tallc';
+var PS={pw:0,ph:0,rgba:null,zoom:1,cx:0,cy:0,name:'',scaled:null,red:null,cols:null,nColours:32,dither:0,dim:30,drag:null,layout:DEFAULT_LAYOUT,png:null,pngSize:0,pngBusy:0,busy:false,doneName:'',opAuto:true,opacity:100,sugg:100,opRed:null,opHist:null,title:null,titleAuto:true,titleVal:null,tRed:null,tHist:null,stOp:100,stAuto:true,stSugg:100,stRed:null,stHist:null};
+var NOPIC='Create needs a picture. Without one, use B: copy the prompt (the AI draws a background too) and install its answer.';
+var ov=mk('div',{'class':'skp-ov',id:'skpOv',role:'dialog','aria-modal':'true','aria-labelledby':'skpTitle'});
+var dlg=mk('div',{'class':'skp-dlg'});ov.appendChild(dlg);
+var hd=mk('div',{'class':'skp-hd'},[mk('h2',{id:'skpTitle',text:'Create a skin'})]);var xb=mk('button',{type:'button','class':'skp-x','aria-label':'Close',text:'x'});hd.appendChild(xb);dlg.appendChild(hd);
+var bd=mk('div',{'class':'skp-bd'});dlg.appendChild(bd);
+/* column 1: the picture and the frame */
+var c1=mk('div',{'class':'skp-col'});bd.appendChild(c1);
+c1.appendChild(mk('h3',{text:'1. Background picture (optional)'}));
+var file=mk('input',{type:'file',accept:'image/png,image/jpeg,image/webp,image/gif','class':'skp-in',id:'skpFile'});c1.appendChild(file);
+var bnopic=mk('button',{type:'button','class':'skp-btn',id:'skpNoPic',text:'No picture',style:'margin-top:6px'});c1.appendChild(bnopic);
+c1.appendChild(mk('p',{'class':'skp-hint',id:'skpInfo',text:'Optional. Choose a picture to use it as the background (any picture up to about 2 MB; one with another shape than the screen is cut: drag it inside the frame). Without a picture, pick a layout below and copy a prompt: the AI draws a background too.'}));
+c1.appendChild(mk('h3',{text:'2. Place it',style:'margin-top:12px'}));
+var frame=mk('div',{'class':'skp-frame',id:'skpFrame',tabindex:'0','aria-label':'The picture inside the screen frame. Drag or use the arrow keys to move it.'});var fcv=mk('canvas',{width:'240',height:'360'});frame.appendChild(fcv);c1.appendChild(frame);
+c1.appendChild(mk('p',{'class':'skp-hint',text:'Drag the picture, or click the frame and use the arrow keys.'}));
+var zr=mk('div',{'class':'skp-row'});var zl=mk('label',{'for':'skpZoom',text:'Zoom'});var zoom=mk('input',{type:'range',id:'skpZoom',min:'100',max:'400',step:'5',value:'100'});var zv=mk('span',{text:'1.0x'});zr.appendChild(zl);zr.appendChild(zoom);zr.appendChild(zv);c1.appendChild(zr);
+var fit=mk('div',{'class':'skp-row'});var bfit=mk('button',{type:'button','class':'skp-btn',text:'Centre and fit'});fit.appendChild(bfit);c1.appendChild(fit);
+/* column 2: colours */
+var c2=mk('div',{'class':'skp-col'});bd.appendChild(c2);
+c2.appendChild(mk('h3',{text:'3. Colours of the picture'}));
+var r1=mk('div',{'class':'skp-row'});var nl=mk('label',{'for':'skpN',text:'Colours'});var nsel=mk('select',{id:'skpN','class':'skp-in'});[16,24,32,48,64].forEach(function(n){var o=mk('option',{value:String(n),text:String(n)});if(n===32)o.selected=true;nsel.appendChild(o);});r1.appendChild(nl);r1.appendChild(nsel);c2.appendChild(r1);
+var r2=mk('div',{'class':'skp-row'});var dl=mk('label',{'for':'skpD',text:'Smooth steps'});var dsel=mk('select',{id:'skpD','class':'skp-in'});[['0','Off (smallest file)'],['1','On (less banding, bigger file)']].forEach(function(o){dsel.appendChild(mk('option',{value:o[0],text:o[1]}));});r2.appendChild(dl);r2.appendChild(dsel);c2.appendChild(r2);
+c2.appendChild(mk('p',{'class':'skp-note',id:'skpStat',text:''}));
+c2.appendChild(mk('h3',{text:'4. Colours of the skin',style:'margin-top:12px'}));
+c2.appendChild(mk('p',{'class':'skp-hint',text:'Taken from the picture so that the text stays readable. Click a colour to change it; the rules are checked at once. Quick choices from the picture for the accent:'}));
+var chips=mk('div',{'class':'skp-chips',id:'skpChips'});c2.appendChild(chips);
+var sws=mk('div',{id:'skpSw'});c2.appendChild(sws);
+var trow=mk('div',{'class':'skp-sw'});var tc=mk('input',{type:'color',value:'#888888','aria-label':'Title text colour',id:'skpTitleCol'});var tl=mk('span',{'class':'n',text:'Title text'});var tHex=mk('span',{'class':'v',id:'skpTitleHex',text:''});trow.appendChild(tc);trow.appendChild(tl);trow.appendChild(tHex);c2.appendChild(trow);
+var trow2=mk('div',{'class':'skp-row'});var tA=mk('input',{type:'checkbox',id:'skpTitleAuto'});tA.checked=true;var tal=mk('label',{'for':'skpTitleAuto',text:'Automatic: readable over the picture'});trow2.appendChild(tA);trow2.appendChild(tal);c2.appendChild(trow2);
+c2.appendChild(mk('p',{'class':'skp-hint',text:'Title text paints the small lines SYS//ONLINE and //SYS.01 HOME with its underline at the top of every page, not the big title.'}));
+var tMsg=mk('p',{'class':'skp-note',id:'skpTitleMsg','aria-live':'polite'});c2.appendChild(tMsg);
+var rules=mk('p',{'class':'skp-note',id:'skpRules'});c2.appendChild(rules);
+/* column 3: preview */
+var c3=mk('div',{'class':'skp-col'});bd.appendChild(c3);
+c3.appendChild(mk('h3',{text:'5. Preview behind the Home page'}));
+var prev=mk('canvas',{'class':'skp-prev',width:'320',height:'480',id:'skpPrev'});c3.appendChild(prev);
+var dr=mk('div',{'class':'skp-row'});var dml=mk('label',{'for':'skpDim',text:'Dimming'});var dim=mk('input',{type:'range',id:'skpDim',min:'0',max:'100',step:'1',value:'30'});var dv=mk('span',{text:'30%'});dr.appendChild(dml);dr.appendChild(dim);dr.appendChild(dv);c3.appendChild(dr);
+c3.appendChild(mk('p',{'class':'skp-hint',text:'A stand-in of the Home page with the cells and the key shape of your layout (not the real renderer). 0 shows the picture at full strength, 100 hides it. On the keyboard the dimming is the Background dimming slider of the Skin tab, one setting for every skin.'}));
+var orow=mk('div',{'class':'skp-row',id:'skpOpRow'});var oml=mk('label',{'for':'skpOp',text:'Key opacity'});var opr=mk('input',{type:'range',id:'skpOp',min:'10',max:'100',step:'1',value:'100'});var opv=mk('span',{id:'skpOpVal',text:'100%'});orow.appendChild(oml);orow.appendChild(opr);orow.appendChild(opv);c3.appendChild(orow);
+var orow2=mk('div',{'class':'skp-row'});var opa=mk('input',{type:'checkbox',id:'skpOpAuto'});opa.checked=true;var opal=mk('label',{'for':'skpOpAuto',text:'Automatic: as see-through as the labels allow'});orow2.appendChild(opa);orow2.appendChild(opal);c3.appendChild(orow2);
+var opmsg=mk('p',{'class':'skp-note',id:'skpOpMsg','aria-live':'polite'});c3.appendChild(opmsg);
+var srow=mk('div',{'class':'skp-row'});var stl=mk('label',{'for':'skpSt',text:'Top bar opacity'});var stR=mk('input',{type:'range',id:'skpSt',min:'10',max:'100',step:'1',value:'100'});var stV=mk('span',{id:'skpStVal',text:'100%'});srow.appendChild(stl);srow.appendChild(stR);srow.appendChild(stV);c3.appendChild(srow);
+var srow2=mk('div',{'class':'skp-row'});var stA=mk('input',{type:'checkbox',id:'skpStAuto'});stA.checked=true;var stal=mk('label',{'for':'skpStAuto',text:'Automatic: as see-through as the time and the battery allow'});srow2.appendChild(stA);srow2.appendChild(stal);c3.appendChild(srow2);
+var stMsg=mk('p',{'class':'skp-note',id:'skpStMsg','aria-live':'polite'});c3.appendChild(stMsg);
+c3.appendChild(mk('p',{'class':'skp-hint',text:'The preview is a stand-in. On the keyboard the clock, the badges and the battery are drawn by the screen itself, so what it shows through the bar is known only after a flash.'}));
+/* wide: layouts */
+var wl=mk('div',{'class':'skp-wide'});bd.appendChild(wl);
+wl.appendChild(mk('h3',{text:'6. Pick a layout (the shape of the keys)'}));
+var lays=mk('div',{'class':'skp-lays',role:'radiogroup','aria-label':'Layouts'});wl.appendChild(lays);
+var layBtn={};
+/* wide: make the skin */
+var wm=mk('div',{'class':'skp-wide'});bd.appendChild(wm);
+wm.appendChild(mk('h3',{text:'7. Make the skin'}));
+var nr=mk('div',{'class':'skp-row'});var nml=mk('label',{'for':'skpName',text:'Skin name'});var nm=mk('input',{type:'text',id:'skpName',maxlength:'16',value:'','class':'skp-in',placeholder:'1 to 16 characters'});nr.appendChild(nml);nr.appendChild(nm);wm.appendChild(nr);
+var nmsg=mk('p',{'class':'skp-note',id:'skpNameMsg'});wm.appendChild(nmsg);
+var mkw=mk('div',{'class':'skp-mk'});wm.appendChild(mkw);
+var boxA=mk('div',{});mkw.appendChild(boxA);
+boxA.appendChild(mk('h4',{text:'A. Create it now'}));
+boxA.appendChild(mk('p',{'class':'skp-note',text:'Makes the skin from the picture, the colours and the layout above and installs it, with its picture. The CPU and GPU gauge frames of the Real-Time Data page stay the plain rings; for a more personal look use B.'}));
+var bcreate=mk('button',{type:'button','class':'skp-btn pri',id:'skpCreate',text:'Create and install the skin'});boxA.appendChild(bcreate);
+var cmsg=mk('p',{'class':'skp-note',id:'skpCreateMsg','aria-live':'polite'});boxA.appendChild(cmsg);
+var cpl=mk('ul',{'class':'skp-pl'});boxA.appendChild(cpl);
+var bprev=mk('button',{type:'button','class':'skp-btn skp-hidden',id:'skpPreviewIt',text:'Close and preview it on all five pages',style:'display:none;margin-top:6px'});boxA.appendChild(bprev);
+var boxB=mk('div',{});mkw.appendChild(boxB);
+boxB.appendChild(mk('h4',{text:'B. Ask an AI for the look'}));
+boxB.appendChild(mk('p',{'class':'skp-note',text:'Copies a prompt for any AI chat (attach your picture to the chat too). The AI chooses the look of the keys; the colours stay the ones above. Paste its answer below: the Designer adds your picture and installs it.'}));
+var sty=mk('textarea',{id:'skpStyle',rows:'2','class':'skp-in',placeholder:'Optional: the look you want, in your own words (for example: Gundam, cold steel, red accents)'});boxB.appendChild(sty);
+var bcopy=mk('button',{type:'button','class':'skp-btn',id:'skpCopy',text:'Copy the prompt for an AI',style:'margin-top:6px'});boxB.appendChild(bcopy);
+var pmsg=mk('p',{'class':'skp-note',id:'skpCopyMsg','aria-live':'polite'});boxB.appendChild(pmsg);
+var ans=mk('textarea',{id:'skpAnswer',rows:'4','class':'skp-in',placeholder:'Paste the answer of the AI here. Text around the JSON and code fences are ignored.'});boxB.appendChild(ans);
+var binst=mk('button',{type:'button','class':'skp-btn pri',id:'skpInstall',text:'Check and install the answer',style:'margin-top:6px'});boxB.appendChild(binst);
+var imsg=mk('p',{'class':'skp-note',id:'skpInstallMsg','aria-live':'polite'});boxB.appendChild(imsg);
+var ipl=mk('ul',{'class':'skp-pl'});boxB.appendChild(ipl);
+document.body.appendChild(ov);
+function $(id){return document.getElementById(id);}
+function layoutOf(id){for(var i=0;i<LAYOUTS.length;i++)if(LAYOUTS[i].id===id)return LAYOUTS[i];return LAYOUTS[0];}
+/* ---------- names ---------- */
+function nameOk(v){return /^[A-Za-z0-9 ._()-]{1,16}$/.test(v)&&!/^ | $/.test(v);}
+function normName(s){return s.trim().toLowerCase().replace(/_/g,' ').replace(/-/g,' ');}
+function nameTaken(v){var n=normName(v);if(n==='all')return true;var ss=document.getElementById('skinSel');if(ss){for(var i=0;i<ss.options.length;i++){if(normName(ss.options[i].value)===n)return true;}}return false;}
+/* a name that is free: the wish itself, else the wish with a number (a number that is already at its end is replaced) */
+function uniqueName(v){var base=String(v||'').replace(/ +[0-9]+$/,'').trim();if(!base)base='My skin';base=base.slice(0,16).trim();if(!nameTaken(base))return base;for(var n=2;n<100;n++){var suf=' '+n;var cand=base.slice(0,16-suf.length).trim()+suf;if(!nameTaken(cand))return cand;}return base;}
+function nameProblem(){var v=nm.value;if(!v)return PS.rgba?'Give the skin a name (1 to 16 letters, digits, space and - _ . ( )).':'';if(!nameOk(v))return '1 to 16 letters, digits, space and - _ . ( ); no space at the start or the end.';if(PS.doneName&&normName(v)===PS.doneName)return '';if(nameTaken(v))return 'A skin with this name exists already (or the name is reserved). Choose another name.';return '';}
+/* something that makes a different skin changed: after an install the name that was just installed is replaced by a free one, so that the next Create works at once */
+function afterChange(){if(PS.doneName){var was=PS.doneName;PS.doneName='';if(normName(nm.value)===was){nm.value=uniqueName(nm.value);}}checkAll();}
+/* ---------- the picture ---------- */
+function setPixels(w,h,data,label){PS.pw=w;PS.ph=h;PS.rgba=data;PS.zoom=1;PS.cx=w/2;PS.cy=h/2;zoom.value='100';zv.textContent='1.0x';$('skpInfo').textContent=label+': '+w+' x '+h+' pixels'+((w*480===h*320)?' (the shape of the screen: nothing to drag)':(Math.abs(w/h-320/480)<0.02?' (close to the shape of the screen)':' (another shape: drag it into the frame)'));recompute();}
+function loadFile(f){
+ if(!f)return;if(f.size>2*1024*1024){$('skpInfo').textContent='This picture is '+Math.round(f.size/1024)+' KB; the limit is about 2048 KB. Please use a smaller one.';return;}
+ var url=URL.createObjectURL(f);var im=new Image();
+ im.onload=function(){var c=document.createElement('canvas');var w=im.naturalWidth,h=im.naturalHeight,k=1;var mx=Math.max(w,h);if(mx>2400)k=2400/mx;c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));var g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);
+  var d=g.getImageData(0,0,c.width,c.height).data;PS.name=f.name;PS.doneName='';var base=f.name.replace(/[.][^.]*$/,'').replace(/[^A-Za-z0-9 ._()-]/g,' ').replace(/ +/g,' ').trim().slice(0,16).trim();nm.value=uniqueName(base||'My skin');setPixels(c.width,c.height,d,f.name);};
+ im.onerror=function(){URL.revokeObjectURL(url);$('skpInfo').textContent='This file could not be read as a picture.';};im.src=url;}
+file.addEventListener('change',function(){loadFile(file.files&&file.files[0]);});
+/* ---------- the frame ---------- */
+function frameNow(){return P.frameRect(PS.pw,PS.ph,PS.zoom,PS.cx,PS.cy);}
+function drawFrame(){
+ var g=fcv.getContext('2d');g.clearRect(0,0,240,360);
+ if(!PS.rgba){g.fillStyle='#0b1020';g.fillRect(0,0,240,360);g.fillStyle='rgba(232,236,255,.6)';g.font='13px system-ui';g.textAlign='center';g.fillText('No picture yet',120,176);g.fillText('Choose a picture (step 1)',120,196);g.textAlign='left';return;}
+ var fr=frameNow();
+ if(!PS.srcCanvas||PS.srcCanvas.width!==PS.pw||PS.srcCanvas.height!==PS.ph||PS.srcKey!==PS.rgba){var tmp=document.createElement('canvas');tmp.width=PS.pw;tmp.height=PS.ph;tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(PS.rgba),PS.pw,PS.ph),0,0);PS.srcCanvas=tmp;PS.srcKey=PS.rgba;}
+ g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(PS.srcCanvas,fr.x0,fr.y0,fr.w,fr.h,0,0,240,360);}
+function clampCentre(){var fr=P.frameRect(PS.pw,PS.ph,PS.zoom,PS.cx,PS.cy);PS.cx=fr.x0+fr.w/2;PS.cy=fr.y0+fr.h/2;}
+var pend=0;function later(){clearTimeout(pend);pend=setTimeout(recompute,160);}
+frame.addEventListener('pointerdown',function(e){if(!PS.rgba)return;frame.setPointerCapture(e.pointerId);PS.drag={x:e.clientX,y:e.clientY,cx:PS.cx,cy:PS.cy};frame.style.cursor='grabbing';});
+frame.addEventListener('pointermove',function(e){if(!PS.drag)return;var fr=frameNow(),k=fr.scale*(320/240);PS.cx=PS.drag.cx-(e.clientX-PS.drag.x)*k;PS.cy=PS.drag.cy-(e.clientY-PS.drag.y)*k;clampCentre();drawFrame();later();});
+frame.addEventListener('pointerup',function(e){PS.drag=null;frame.style.cursor='grab';});
+frame.addEventListener('keydown',function(e){if(!PS.rgba)return;var fr=frameNow(),step=fr.scale*8,hit=true;if(e.key==='ArrowLeft')PS.cx-=step;else if(e.key==='ArrowRight')PS.cx+=step;else if(e.key==='ArrowUp')PS.cy-=step;else if(e.key==='ArrowDown')PS.cy+=step;else hit=false;if(hit){e.preventDefault();clampCentre();drawFrame();later();}});
+zoom.addEventListener('input',function(){PS.zoom=parseInt(zoom.value,10)/100;zv.textContent=PS.zoom.toFixed(1)+'x';if(!PS.rgba)return;clampCentre();drawFrame();later();});
+bfit.addEventListener('click',function(){if(!PS.rgba)return;PS.zoom=1;zoom.value='100';zv.textContent='1.0x';PS.cx=PS.pw/2;PS.cy=PS.ph/2;recompute();});
+nsel.addEventListener('change',function(){PS.nColours=parseInt(nsel.value,10);recompute(true);});
+dsel.addEventListener('change',function(){PS.dither=parseInt(dsel.value,10);recompute(true);});
+dim.addEventListener('input',function(){PS.dim=parseInt(dim.value,10);dv.textContent=PS.dim+'%';drawPreview();});
+/* ---------- compute ---------- */
+function recompute(onlyReduce){
+ drawFrame();if(!PS.rgba){drawPreview();checkAll();return;}
+ PS.scaled=P.cropScale(PS.rgba,PS.pw,PS.ph,frameNow());
+ PS.red=P.reduce(PS.scaled,PS.nColours,PS.dither);
+ PS.runs=P.runCount(PS.red.index);
+ if(!PS.cols||!onlyReduce||PS.colsFromPic!==PS.rgba){PS.cols=P.pickColours(PS.scaled);PS.colsFromPic=PS.rgba;}
+ if(cmsg.textContent===NOPIC){cmsg.textContent='';cmsg.className='skp-note';}
+ drawSwatches();drawChips();drawPreview();buildPngLater();afterChange();}
+var ROLES=[['bg','Page'],['panel','Panel'],['rim','Rim'],['accent','Accent'],['secondary','Secondary'],['text','Text'],['sub','Muted text']];
+function hexTo(h){return [parseInt(h.substr(1,2),16),parseInt(h.substr(3,2),16),parseInt(h.substr(5,2),16)];}
+function drawSwatches(){
+ sws.textContent='';if(!PS.cols)return;ROLES.forEach(function(r){var row=mk('div',{'class':'skp-sw'});var inp=mk('input',{type:'color',value:P.hex(PS.cols[r[0]]),'aria-label':r[1]});inp.addEventListener('input',function(){PS.cols[r[0]]=hexTo(inp.value);hv.textContent=inp.value;afterChange();drawPreview();});var nme=mk('span',{'class':'n',text:r[1]});var hv=mk('span',{'class':'v',text:P.hex(PS.cols[r[0]])});row.appendChild(inp);row.appendChild(nme);row.appendChild(hv);sws.appendChild(row);});}
+function F10ok(){return (typeof F10!=='undefined')&&F10;}
+var PNGMAX=117000;
+function checkAll(){
+ if(!PS.cols){rules.className='skp-note';rules.textContent='No picture: the AI will choose the colours and draw a background (use B).';var np0=nameProblem();nmsg.className='skp-note '+(np0?'skp-bad':'');nmsg.textContent=np0;if(!PS.doneName){cmsg.className='skp-note';cmsg.textContent=NOPIC;}bcreate.disabled=true;binst.disabled=!F10ok();bcopy.disabled=false;opr.disabled=true;opa.disabled=true;stR.disabled=true;stA.disabled=true;tc.disabled=true;tA.disabled=true;return;}
+ opr.disabled=false;opa.disabled=false;stR.disabled=false;stA.disabled=false;tc.disabled=false;tA.disabled=false;
+ var c=P.checkRules(PS.cols);var tn0=titleNow();if(tn0&&P.contrast(tn0,PS.cols.bg)<3)c.bad.push('title on bg '+P.contrast(tn0,PS.cols.bg).toFixed(2)+' < 3');rules.textContent='';
+ if(!c.bad.length){rules.className='skp-note skp-ok';rules.textContent='All readability rules hold ('+c.rows.map(function(x){return x[0]+' '+x[1].toFixed(1);}).join(', ')+').';}
+ else{rules.className='skp-note skp-bad';rules.textContent='The skin would be refused: '+c.bad.join('; ')+'.';}
+ var np=nameProblem();nmsg.className='skp-note '+(np?'skp-bad':'');nmsg.textContent=np;
+ var done=!!PS.doneName&&normName(nm.value)===PS.doneName;
+ var pngOk=!!PS.png&&PS.pngSize<=PNGMAX;
+ if(PS.png&&PS.pngSize>PNGMAX){cmsg.className='skp-note skp-bad';cmsg.textContent='The picture file is '+Math.round(PS.pngSize/1024)+' KB, a skin may carry '+Math.round(PNGMAX/1024)+' KB: use fewer colours or turn Smooth steps off.';}
+ if(!F10ok()){cmsg.className='skp-note skp-bad';cmsg.textContent='Installing needs the installed Designer.';}
+ var ok=!c.bad.length&&!np&&pngOk&&F10ok()&&!done;
+ bcreate.disabled=!ok;binst.disabled=!(!c.bad.length&&pngOk&&F10ok());bcopy.disabled=false;}
+nm.addEventListener('input',function(){PS.doneName='';checkAll();});
+function drawChips(){chips.textContent='';if(!PS.red)return;var cnt=new Array(PS.red.pal.length);for(var i=0;i<cnt.length;i++)cnt[i]=0;for(var i=0;i<PS.red.index.length;i++)cnt[PS.red.index[i]]++;
+ var ent=PS.red.pal.map(function(c,i){var h=P.hsl(c);return {c:c,n:cnt[i],s:h[1],l:h[2]};}).filter(function(e){return e.s>0.3&&e.l>0.25&&e.l<0.92;}).sort(function(a,b){return (b.s*b.l)-(a.s*a.l);}).slice(0,6);
+ ent.forEach(function(e){var b=mk('button',{type:'button','class':'skp-chip',title:'Use '+P.hex(e.c)+' as the accent colour','aria-label':'Use '+P.hex(e.c)+' as the accent colour'});b.style.background=P.hex(e.c);b.addEventListener('click',function(){var a=P.toContrast(e.c,PS.cols.bg,4.5,true);a=P.contrast(a,PS.cols.panel)>=3?a:P.toContrast(a,PS.cols.panel,3,true);PS.cols.accent=a;PS.cols.rim=P.toContrast(a,PS.cols.bg,3,true);drawSwatches();afterChange();drawPreview();});chips.appendChild(b);});}
+/* ---------- see-through keys: the automatic suggestion (the same arithmetic as suggest_opacity of l99-core: round R4) ---------- */
+/* the twelve cells of the Home page that carry a label, measured on the pictures of the real renderer: x, y, width, height */
+function homeLabelCells(){var cols=12,rows=3,cw=(296-(cols-1)*8)/cols,rh=(281.5-(rows-1)*8)/rows;var br=[[0,0,6,1],[6,0,6,1],[0,1,3,1],[3,1,3,1],[6,1,3,1],[9,1,3,1],[0,2,3,1],[3,2,3,1]],out=[];br.forEach(function(b){out.push([Math.floor(12+b[0]*(cw+8)),Math.floor(90+b[1]*(rh+8)),Math.floor(b[2]*cw+(b[2]-1)*8),Math.floor(b[3]*rh+(b[3]-1)*8)]);});for(var q=0;q<4;q++)out.push([12+74*q+3,376,68,88]);return out;}
+/* for every cell: how many pixels of each palette colour lie in the lower third of the cell (where the label sits) */
+function opacityHist(red){var cells=homeLabelCells(),out=[],np=red.pal.length;cells.forEach(function(c){var x=c[0],y=c[1],w=c[2],h=c[3],by=y+Math.floor(h*0.62),bh=Math.max(1,Math.floor(h*0.33)),cnt=[],n=0,i;for(i=0;i<np;i++)cnt.push(0);for(var yy=by;yy<Math.min(by+bh,480);yy++){for(var xx=x;xx<Math.min(x+w,320);xx++){cnt[red.index[yy*320+xx]]++;n++;}}out.push({cnt:cnt,n:n});});return out;}
+/* the lowest contrast of the label text over the twelve cells when the keys have the opacity f (0.1 to 1): the picture is dimmed towards the page colour, the key body (panel colour) covers it by f; light text is hardest to read on the brightest part behind it, so the 95th percentile of the cell is used */
+function worstAt(hist,red,bg,panel,text,dim,f){var k=dim/100,np=red.pal.length,lum=[],i;for(i=0;i<np;i++){var p=red.pal[i],sh=[p[0]*(1-k)+bg[0]*k,p[1]*(1-k)+bg[1]*k,p[2]*(1-k)+bg[2]*k];lum.push(P.lum([sh[0]*(1-f)+panel[0]*f,sh[1]*(1-f)+panel[1]*f,sh[2]*(1-f)+panel[2]*f]));}
+ var lt=P.lum(text),worst=1e9;
+ hist.forEach(function(h){if(!h.n)return;var ord=[],j;for(j=0;j<np;j++){if(h.cnt[j])ord.push(j);}ord.sort(function(a,b){return lum[a]-lum[b];});
+  var pos=0.95*(h.n-1),i0=Math.floor(pos),fr=pos-i0,v0=null,v1=null,acc=0;
+  for(j=0;j<ord.length;j++){var c=h.cnt[ord[j]];if(v0===null&&acc+c>i0)v0=lum[ord[j]];if(v1===null&&acc+c>i0+1)v1=lum[ord[j]];acc+=c;if(v0!==null&&v1!==null)break;}
+  if(v1===null)v1=v0;var l95=v0+(v1-v0)*fr,hi=Math.max(lt,l95),lo=Math.min(lt,l95),cc=(hi+0.05)/(lo+0.05);if(cc<worst)worst=cc;});
+ return worst;}
+/* the lowest opacity (not below lo) at which the text still reads with the contrast target; the more see-through, the more of the picture shows */
+function suggestOpacity(red,bg,panel,text,dim,target,lo){var hist=opacityHist(red),best=100;for(var op=100;op>=lo;op--){if(worstAt(hist,red,bg,panel,text,dim,op/100)>=target)best=op;else break;}return best;}
+function opacityNow(){return (PS.rgba&&PS.red)?PS.opacity/100:1;}
+/* sets the suggestion, follows it while Automatic is ticked, and tells the owner what the chosen opacity means for the text */
+function applyOpacity(){
+ if(!PS.red||!PS.cols){PS.opacity=100;opr.value='100';opv.textContent='100%';opmsg.textContent='';return;}
+ if(PS.opRed!==PS.red){PS.opHist=opacityHist(PS.red);PS.opRed=PS.red;}
+ var best=100,op;for(op=100;op>=25;op--){if(worstAt(PS.opHist,PS.red,PS.cols.bg,PS.cols.panel,PS.cols.text,PS.dim,op/100)>=4.5)best=op;else break;}
+ PS.sugg=best;if(PS.opAuto)PS.opacity=best;
+ opr.value=String(PS.opacity);opa.checked=PS.opAuto;opv.textContent=PS.opacity+'%'+(PS.opAuto?' (automatic)':'');
+ var w=worstAt(PS.opHist,PS.red,PS.cols.bg,PS.cols.panel,PS.cols.text,PS.dim,PS.opacity/100);
+ opmsg.className='skp-note '+(w<4.5?'skp-bad':'skp-ok');
+ opmsg.textContent='Lowest label contrast on the keys at this setting: '+w.toFixed(1)+' (4.5 or more is comfortable; the suggestion is '+best+'%).'+(w<4.5?' Bright parts of the picture may make a label hard to read: raise the opacity.':'');}
+/* ---------- the title colour and the see-through top bar (round R6) ---------- */
+/* the status bar's red, amber and green (the battery): STATUS_RED, STATUS_AMBER and STATUS_GREEN of l99-core */
+var STC=[[255,77,94],[255,184,40],[65,226,160]];
+/* how many pixels of each palette colour lie in a box of the picture */
+function boxHist(red,x,y,w,h){var np=red.pal.length,cnt=[],n=0,i;for(i=0;i<np;i++)cnt.push(0);for(var yy=y;yy<Math.min(y+h,480);yy++){for(var xx=x;xx<Math.min(x+w,320);xx++){cnt[red.index[yy*320+xx]]++;n++;}}return {cnt:cnt,n:n};}
+function sumHist(a,b){var c=[],i;for(i=0;i<a.cnt.length;i++)c.push(a.cnt[i]+b.cnt[i]);return {cnt:c,n:a.n+b.n};}
+/* the luminance of every palette colour as the screen shows it: dimmed towards the page colour, then covered by col with the opacity f (f 0 is the picture alone) */
+function lumsOf(red,bg,dim,col,f){var k=dim/100,out=[],i;for(i=0;i<red.pal.length;i++){var p=red.pal[i];out.push(P.lum([(p[0]*(1-k)+bg[0]*k)*(1-f)+col[0]*f,(p[1]*(1-k)+bg[1]*k)*(1-f)+col[1]*f,(p[2]*(1-k)+bg[2]*k)*(1-f)+col[2]*f]));}return out;}
+/* the p-th percentile (0 to 1, linear interpolation like numpy) of the luminance over the pixels counted by a histogram */
+function pctl(h,lum,p){var ord=[],j;for(j=0;j<h.cnt.length;j++){if(h.cnt[j])ord.push(j);}ord.sort(function(a,b){return lum[a]-lum[b];});var pos=p*(h.n-1),i0=Math.floor(pos),fr=pos-i0,v0=null,v1=null,acc=0;for(j=0;j<ord.length;j++){var c=h.cnt[ord[j]];if(v0===null&&acc+c>i0)v0=lum[ord[j]];if(v1===null&&acc+c>i0+1)v1=lum[ord[j]];acc+=c;if(v0!==null&&v1!==null)break;}if(v0===null)return 0;if(v1===null)v1=v0;return v0+(v1-v0)*fr;}
+function cr(a,b){var hi=Math.max(a,b),lo=Math.min(a,b);return (hi+0.05)/(lo+0.05);}
+/* the lowest contrast that a colour of luminance lc can have against a background whose luminance is anywhere between lo and hi */
+function worstOver(lc,lo,hi){if(lc>=lo&&lc<=hi)return 1;return Math.min(cr(lc,lo),cr(lc,hi));}
+/* the three parts of the top bar: the clock, the badges, the percentage and the battery (x, y, width, height) */
+function statusBoxes(){return [[8,4,92,18],[100,4,150,18],[250,4,70,18]];}
+function statusHist(red){return statusBoxes().map(function(b){return boxHist(red,b[0],b[1],b[2],b[3]);});}
+/* the worst readability of the top bar when it covers the picture by f: the light text against the brightest part behind it (4.5 is comfortable), and the red, amber and green of the battery against anything from the darkest to the brightest part of its end of the bar (3 is wanted) */
+function statusWorst(hs,red,bg,panel,text,dim,f){var lum=lumsOf(red,bg,dim,panel,f),lt=P.lum(text),wt=1e9,wm=1e9;hs.forEach(function(h){if(h.n)wt=Math.min(wt,cr(lt,pctl(h,lum,0.95)));});var r=hs[2];if(r.n){var lo=pctl(r,lum,0.05),hi=pctl(r,lum,0.95);STC.forEach(function(c){wm=Math.min(wm,worstOver(P.lum(c),lo,hi));});}return {text:wt,meaning:wm};}
+function statusOk(w){return w.text>=4.5&&w.meaning>=3;}
+function suggestStatus(hs,red,bg,panel,text,dim){var best=100;for(var op=100;op>=25;op--){if(statusOk(statusWorst(hs,red,bg,panel,text,dim,op/100)))best=op;else break;}return best;}
+function statusNow(){return (PS.rgba&&PS.red)?PS.stOp/100:1;}
+function applyStatus(){
+ if(!PS.red||!PS.cols){PS.stOp=100;stR.value='100';stV.textContent='100%';stMsg.textContent='';return;}
+ if(PS.stRed!==PS.red){PS.stHist=statusHist(PS.red);PS.stRed=PS.red;}
+ var best=suggestStatus(PS.stHist,PS.red,PS.cols.bg,PS.cols.panel,PS.cols.text,PS.dim);PS.stSugg=best;if(PS.stAuto)PS.stOp=best;
+ stR.value=String(PS.stOp);stA.checked=PS.stAuto;stV.textContent=PS.stOp+'%'+(PS.stAuto?' (automatic)':'');
+ var w=statusWorst(PS.stHist,PS.red,PS.cols.bg,PS.cols.panel,PS.cols.text,PS.dim,PS.stOp/100),ok=statusOk(w);
+ stMsg.className='skp-note '+(ok?'skp-ok':'skp-bad');
+ stMsg.textContent='Top bar: the time reads with a contrast of '+w.text.toFixed(1)+' (4.5 or more is comfortable) and the battery colours with '+w.meaning.toFixed(1)+' (3 or more); the suggestion is '+best+'%.'+(ok?'':' The picture behind the bar is bright: raise the opacity.');}
+/* the two header lines that the title colour paints: SYS//ONLINE at the top left and the code (//SYS.01 HOME) with its underline at the right: x, y, width, height */
+function titleBoxes(){return [[22,46,96,12],[196,66,112,14]];}
+function titleNow(){return PS.cols?(PS.titleAuto?PS.titleVal:(PS.title||PS.titleVal)):null;}
+function applyTitle(){
+ if(!PS.red||!PS.cols){PS.titleVal=null;tA.checked=true;tHex.textContent='';tMsg.textContent='';return;}
+ if(PS.tRed!==PS.red){var bs=titleBoxes();PS.tHist=sumHist(boxHist(PS.red,bs[0][0],bs[0][1],bs[0][2],bs[0][3]),boxHist(PS.red,bs[1][0],bs[1][1],bs[1][2],bs[1][3]));PS.tRed=PS.red;}
+ var c=PS.cols,lum=lumsOf(PS.red,c.bg,PS.dim,c.bg,0),lo=pctl(PS.tHist,lum,0.05),hi=pctl(PS.tHist,lum,0.95);
+ /* automatic: keep the secondary colour when it reads over the picture (3 or more, the contrast that the skin rules ask of it), else take the best of the accent, the text colour and white; the skin rule (3 against the page colour) must hold */
+ var cand=[c.secondary,c.accent,c.text,[255,255,255]],best=null,bw=-1,i;
+ for(i=0;i<cand.length;i++){if(P.contrast(cand[i],c.bg)<3)continue;var w=worstOver(P.lum(cand[i]),lo,hi);if(i===0&&w>=3){best=cand[0];bw=w;break;}if(w>bw+1e-9){bw=w;best=cand[i];}}
+ if(!best)best=c.text;PS.titleVal=best;
+ var cur=titleNow(),wc=worstOver(P.lum(cur),lo,hi);
+ tc.value=P.hex(cur);tHex.textContent=P.hex(cur)+(PS.titleAuto?' (automatic)':'');tA.checked=PS.titleAuto;
+ tMsg.className='skp-note '+(wc<3?'skp-bad':'skp-ok');
+ tMsg.textContent='Against the picture behind the two header lines the contrast is '+wc.toFixed(1)+' at worst (3 or more reads, 4.5 or more is comfortable).'+(wc<3?' Part of the picture there is as bright as this colour: pick another colour or raise the Background dimming.':'');}
+/* adds the title colour and the top bar opacity to a skin object (the title only when it differs from secondary) */
+function addBarFields(o){var c=PS.cols,tn=titleNow();if(c&&tn&&P.hex(tn)!==P.hex(c.secondary))o.title=P.hex(tn);else delete o.title;if(PS.stOp<100)o.status_opacity=PS.stOp;else delete o.status_opacity;return o;}
+/* ---------- layouts ---------- */
+function colStr(a){return 'rgb('+a[0]+','+a[1]+','+a[2]+')';}
+function keyPath(g,x,y,w,h,lay){
+ var r=lay.shape==='square'?0:Math.min(lay.corner||0,w/2,h/2);
+ g.beginPath();
+ if(lay.shape==='chamfer'){g.moveTo(x+r,y);g.lineTo(x+w-r,y);g.lineTo(x+w,y+r);g.lineTo(x+w,y+h-r);g.lineTo(x+w-r,y+h);g.lineTo(x+r,y+h);g.lineTo(x,y+h-r);g.lineTo(x,y+r);g.closePath();}
+ else if(r<=0){g.rect(x,y,w,h);}
+ else{g.moveTo(x+r,y);g.lineTo(x+w-r,y);g.quadraticCurveTo(x+w,y,x+w,y+r);g.lineTo(x+w,y+h-r);g.quadraticCurveTo(x+w,y+h,x+w-r,y+h);g.lineTo(x+r,y+h);g.quadraticCurveTo(x,y+h,x,y+h-r);g.lineTo(x,y+r);g.quadraticCurveTo(x,y,x+r,y);g.closePath();}}
+/* the tile that a layout puts in a cell of the page: "square" keys are as high as a single key is wide (68 pixels, never more than the cell) and as wide as the cell, centred in it; "fill" keys are the whole cell */
+function tileRect(x,y,w,h,lay){if(lay.aspect==='square'){var th=Math.min(h,68,w);return {x:x,y:y+(h-th)/2,w:w,h:th};}return {x:x,y:y,w:w,h:h};}
+function fitText(g,t,maxw,size){var s=size;g.font='bold '+s+'px system-ui';while(s>6&&g.measureText(t).width>maxw){s-=0.5;g.font='bold '+s+'px system-ui';}}
+function drawKey(g,x,y,w,h,lay,c,label){
+ var t=tileRect(x,y,w,h,lay);x=t.x;y=t.y;w=t.w;h=t.h;
+ keyPath(g,x+1,y+1,w-2,h-2,lay);
+ if(lay.fill==='gradient'){var gr=g.createLinearGradient(0,y,0,y+h);var top=[Math.min(255,c.panel[0]+28),Math.min(255,c.panel[1]+28),Math.min(255,c.panel[2]+28)];gr.addColorStop(0,colStr(top));gr.addColorStop(0.6,colStr(c.panel));g.fillStyle=gr;}else{g.fillStyle=colStr(c.panel);}
+ g.globalAlpha=opacityNow();g.fill();g.globalAlpha=1;g.strokeStyle=colStr(c.rim);g.lineWidth=lay.border;g.stroke();
+ g.fillStyle=colStr(c.accent);g.beginPath();g.arc(x+w/2,y+h*0.4,Math.min(w,h)*0.16,0,6.283);g.fill();
+ if(label){g.fillStyle=colStr(c.text);fitText(g,label,w-8,Math.max(8,Math.min(10,w/8)));g.textAlign='center';g.fillText(label,x+w/2,y+h-Math.max(6,h*0.12));g.textAlign='left';}}
+function paintLayoutCards(){
+ var c=PS.cols||{panel:[26,32,41],rim:[123,138,160],accent:[61,220,151],text:[242,245,249]};
+ LAYOUTS.forEach(function(l){var b=layBtn[l.id];if(!b)return;var g=b.firstChild.getContext('2d');g.clearRect(0,0,150,80);g.fillStyle=PS.cols?colStr(PS.cols.bg):'#0b1020';g.fillRect(0,0,150,80);
+  if(l.aspect==='fill'){drawKey(g,22,6,40,68,l,c,'');drawKey(g,70,6,58,68,l,c,'');}else{drawKey(g,16,12,56,56,l,c,'');drawKey(g,82,12,56,56,l,c,'');}
+  b.setAttribute('aria-checked',PS.layout===l.id?'true':'false');});}
+LAYOUTS.forEach(function(l){var cv=mk('canvas',{width:'150',height:'80'});var b=mk('button',{type:'button','class':'skp-lay',role:'radio','aria-checked':'false','data-layout':l.id},[cv,mk('b',{text:l.name}),mk('span',{text:l.blurb})]);
+ function pick(id){PS.layout=id;paintLayoutCards();afterChange();drawPreview();}
+ b.addEventListener('click',function(){pick(l.id);});b.addEventListener('keydown',function(e){var i=LAYOUTS.indexOf(l),n=-1;if(e.key==='ArrowRight'||e.key==='ArrowDown')n=(i+1)%LAYOUTS.length;else if(e.key==='ArrowLeft'||e.key==='ArrowUp')n=(i+LAYOUTS.length-1)%LAYOUTS.length;if(n>=0){e.preventDefault();pick(LAYOUTS[n].id);layBtn[LAYOUTS[n].id].focus();}});
+ layBtn[l.id]=b;lays.appendChild(b);});
+/* ---------- preview: the reduced picture behind a stand-in of the Home page: the cells of the real page (measured on the pictures of the real renderer: a 296 pixel wide grid starting at x 12 with 8 pixel gaps, rows from y 90 with 88.5 pixel cells, the key bar below) in the colours and the key shape of the skin ---------- */
+var APPN={play:'PLAY',data:'REAL-TIME DATA',settings:'SETTINGS',screen:'SCREEN',colour:'COLOUR',gifs:'GIFS',numpad:'NUMPAD',opendeck:'OPENDECK'};
+var DEFB=[{app:'play',x:0,y:0,w:6,h:1},{app:'data',x:6,y:0,w:6,h:1},{app:'settings',x:0,y:1,w:3,h:1},{app:'screen',x:3,y:1,w:3,h:1},{app:'colour',x:6,y:1,w:3,h:1},{app:'gifs',x:9,y:1,w:3,h:1},{app:'numpad',x:0,y:2,w:3,h:1},{app:'opendeck',x:3,y:2,w:3,h:1}];
+function homeCells(){
+ var L=null;try{if(typeof HS!=='undefined'&&HS&&HS.lay&&Array.isArray(HS.lay.bricks)&&HS.lay.bricks.length)L=HS.lay;}catch(e){}
+ var cols=(L&&L.cols>0)?L.cols:12,rows=(L&&(L.rows===3||L.rows===4))?L.rows:3,br=L?L.bricks:DEFB;
+ var cw=(296-(cols-1)*8)/cols,rh=(281.5-(rows-1)*8)/rows,out=[];
+ br.forEach(function(b){if(!b||typeof b.x!=='number'||typeof b.y!=='number'||typeof b.w!=='number'||typeof b.h!=='number')return;out.push({x:12+b.x*(cw+8),y:90+b.y*(rh+8),w:b.w*cw+(b.w-1)*8,h:b.h*rh+(b.h-1)*8,label:APPN[b.app]||String(b.app||'').toUpperCase()});});
+ return out;}
+function drawPreview(){
+ var g=prev.getContext('2d');g.clearRect(0,0,320,480);if(!PS.red||!PS.cols){g.fillStyle='#0b1020';g.fillRect(0,0,320,480);g.fillStyle='rgba(232,236,255,.6)';g.font='13px system-ui';g.textAlign='center';g.fillText('No picture: the layout cards show the key shapes',160,240);g.textAlign='left';return;}
+ applyOpacity();applyStatus();applyTitle();var im=g.createImageData(320,480),pal=PS.red.pal,ix=PS.red.index,bg=PS.cols.bg,k=PS.dim/100;
+ for(var i=0;i<ix.length;i++){var c=pal[ix[i]];im.data[i*4]=Math.round(c[0]+(bg[0]-c[0])*k);im.data[i*4+1]=Math.round(c[1]+(bg[1]-c[1])*k);im.data[i*4+2]=Math.round(c[2]+(bg[2]-c[2])*k);im.data[i*4+3]=255;}
+ g.putImageData(im,0,0);
+ var c=PS.cols,lay=layoutOf(PS.layout);
+ g.globalAlpha=statusNow();g.fillStyle=colStr(c.panel);g.fillRect(0,0,320,26);g.globalAlpha=1;g.fillStyle=colStr(c.text);g.font='bold 11px system-ui';g.fillText('12:45',10,17);g.fillText('82 %',270,17);
+ g.fillStyle=colStr(c.accent);g.fillRect(12,44,3,32);var tcol=titleNow()||c.secondary;g.fillStyle=colStr(tcol);g.font='bold 10px system-ui';g.fillText('SYS//ONLINE',22,52);g.fillStyle=colStr(c.text);g.font='bold 22px system-ui';g.fillText('L99',22,72);g.fillStyle=colStr(tcol);g.font='8px system-ui';g.fillText('//SYS.01 HOME',196,76);g.fillRect(196,79,112,1);
+ homeCells().forEach(function(cl){drawKey(g,cl.x,cl.y,cl.w,cl.h,lay,c,cl.label);});
+ /* the key bar: four square keys when the layout has square keys, one panel with four buttons when it has tall keys */
+ var BN=['VOL -','MUTE','VOL +','ALARM'];
+ if(lay.aspect==='square'){for(var q=0;q<4;q++){drawKey(g,12+74*q+3,376,68,88,lay,c,BN[q]);}}
+ else{keyPath(g,12,376,296,88,lay);g.fillStyle=colStr(c.panel);g.globalAlpha=opacityNow();g.fill();g.globalAlpha=1;g.strokeStyle=colStr(c.rim);g.lineWidth=lay.border;g.stroke();for(var q2=0;q2<4;q2++){var bx=12+74*(q2+0.5);g.fillStyle=colStr(c.accent);g.beginPath();g.arc(bx,408,6,0,6.283);g.fill();g.fillStyle=colStr(c.text);g.font='bold 9px system-ui';g.textAlign='center';g.fillText(BN[q2],bx,445);g.textAlign='left';}}
+ paintLayoutCards();}
+/* ---------- the file of the picture: an indexed PNG (colour type 3, 8 bits), compressed by the browser ---------- */
+function crc32(buf){var t=crc32.t;if(!t){t=crc32.t=new Uint32Array(256);for(var n=0;n<256;n++){var c=n;for(var k=0;k<8;k++)c=c&1?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}}var c=0xFFFFFFFF;for(var i=0;i<buf.length;i++)c=t[(c^buf[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function adler(buf){var a=1,b=0;for(var i=0;i<buf.length;i++){a=(a+buf[i])%65521;b=(b+a)%65521;}return ((b<<16)|a)>>>0;}
+function be32(v){return [(v>>>24)&255,(v>>>16)&255,(v>>>8)&255,v&255];}
+function chunk(type,data){var t=[type.charCodeAt(0),type.charCodeAt(1),type.charCodeAt(2),type.charCodeAt(3)];var body=new Uint8Array(4+data.length);body.set(t,0);body.set(data,4);var out=new Uint8Array(12+data.length);out.set(be32(data.length),0);out.set(body,4);out.set(be32(crc32(body)),8+data.length);return out;}
+function pngBytes(pal,index,deflated){
+ var w=320,h=480,raw=new Uint8Array(h*(w+1));for(var y=0;y<h;y++){raw[y*(w+1)]=0;raw.set(index.subarray(y*w,y*w+w),y*(w+1)+1);}
+ var z=deflated;if(!z){var blocks=[],n=raw.length,p=0;while(p<n){var len=Math.min(65535,n-p),last=(p+len>=n)?1:0;var hdr=new Uint8Array([last,len&255,len>>8,(~len)&255,((~len)>>8)&255]);blocks.push(hdr);blocks.push(raw.subarray(p,p+len));p+=len;}var tot=2+blocks.reduce(function(s,b){return s+b.length;},0)+4;z=new Uint8Array(tot);z[0]=0x78;z[1]=0x01;var o=2;blocks.forEach(function(b){z.set(b,o);o+=b.length;});z.set(be32(adler(raw)),o);}
+ var ihdr=new Uint8Array(13);ihdr.set(be32(w),0);ihdr.set(be32(h),4);ihdr[8]=8;ihdr[9]=3;var plte=new Uint8Array(pal.length*3);pal.forEach(function(c,i){plte[i*3]=c[0];plte[i*3+1]=c[1];plte[i*3+2]=c[2];});
+ var sig=new Uint8Array([137,80,78,71,13,10,26,10]);var parts=[sig,chunk('IHDR',ihdr),chunk('PLTE',plte),chunk('IDAT',z),chunk('IEND',new Uint8Array(0))];var len=parts.reduce(function(s,b){return s+b.length;},0),out=new Uint8Array(len),o2=0;parts.forEach(function(b){out.set(b,o2);o2+=b.length;});return out;}
+function deflate(raw){if(typeof CompressionStream==='undefined')return Promise.resolve(null);var cs=new CompressionStream('deflate');var wr=cs.writable.getWriter();wr.write(raw);wr.close();return new Response(cs.readable).arrayBuffer().then(function(b){return new Uint8Array(b);}).catch(function(){return null;});}
+function buildPng(red){var w=320,h=480,raw=new Uint8Array(h*(w+1));for(var y=0;y<h;y++){raw[y*(w+1)]=0;raw.set(red.index.subarray(y*w,y*w+w),y*(w+1)+1);}return deflate(raw).then(function(z){return pngBytes(red.pal,red.index,z);});}
+var pngTimer=0;
+function buildPngLater(){PS.png=null;PS.pngSize=0;clearTimeout(pngTimer);var red=PS.red,tok=++PS.pngBusy;pngTimer=setTimeout(function(){buildPng(red).then(function(b){if(tok!==PS.pngBusy)return;PS.png=b;PS.pngSize=b.length;$('skpStat').textContent='Reduced to '+red.pal.length+' colours; the picture file is '+Math.round(b.length/1024)+' KB (a skin may carry up to '+Math.round(PNGMAX/1024)+' KB).';checkAll();});},120);checkAll();}
+function b64(bytes){var s='',i;for(i=0;i<bytes.length;i+=8192){s+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));}return btoa(s);}
+/* ---------- the skin ---------- */
+function skinObject(){
+ var c=PS.cols,lay=layoutOf(PS.layout),h=function(a){return P.hex(a);};
+ var tile=layoutTile(lay);if(PS.opacity<100)tile.opacity=PS.opacity;
+ return addBarFields({schema:'l99-skin-pack-v2',name:nm.value,mode:'flat',bar:lay.bar,bg:h(c.bg),panel:h(c.panel),rim:h(c.rim),accent:h(c.accent),secondary:h(c.secondary),text:h(c.text),sub:h(c.sub),tile:tile,gauge:{cpu:'ring',gpu:'ring'}});}
+function withPicture(obj){obj.picture={png:b64(PS.png)};return JSON.stringify(obj);}
+function post(text){
+ return fetch('/api/f10/skin-import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:F10_TOKEN,json:text})}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}if(!j){throw new Error('The Designer answered '+r.status+' without a readable reply');}return j;});});}
+function showList(ul,list){ul.textContent='';(list||[]).forEach(function(p){ul.appendChild(mk('li',{text:p}));});}
+function say(el,t,kind){el.textContent=t;el.className='skp-note'+(kind==='ok'?' skp-ok':(kind==='err'?' skp-bad':''));}
+/* after an install: the same steps as the dialog "Create a skin with AI": the skin appears in the list and is selected, the server is asked whether it knows it */
+function afterInstall(j,msgEl,note){
+ var ss=document.getElementById('skinSel'),has=false,i;
+ PS.doneName=normName(j.name);
+ if(ss){for(i=0;i<ss.options.length;i++){if(ss.options[i].value===j.name)has=true;}if(!has){ss.appendChild(mk('option',{value:j.name,text:j.name}));}ss.value=j.name;try{ss.dispatchEvent(new Event('change',{bubbles:true}));}catch(e){}}
+ if(typeof S!=='undefined'&&S){S.skinTouched=true;}
+ if(typeof api==='function'&&typeof adopt==='function'){api('GET','/api/state').then(function(st){
+  var names=(st&&st.skin&&st.skin.skins)||[],known=names.indexOf(j.name)>=0;
+  try{adopt(st,false);}catch(e1){}
+  var s2=document.getElementById('skinSel');
+  if(s2){var has2=false,k2;for(k2=0;k2<s2.options.length;k2++){if(s2.options[k2].value===j.name)has2=true;}if(!has2){s2.appendChild(mk('option',{value:j.name,text:j.name}));}s2.value=j.name;try{s2.dispatchEvent(new Event('change',{bubbles:true}));}catch(e2){}}
+  msgEl.textContent+=known?' Check: the Designer server lists this skin now ('+names.length+' skins known).':' WARNING: the Designer server does not list this skin yet ('+names.length+' skins known). Wait 30 seconds and press Render pages with skin again.';
+ }).catch(function(e3){});}
+ say(msgEl,(j.message||'Installed')+(note||'')+'. It is selected in the Skin list. To make another skin, change the picture, the layout, a colour or the name.','ok');
+ bprev.style.display='inline-block';checkAll();}
+bcreate.addEventListener('click',function(){
+ if(!PS.png||!PS.red||!PS.cols){say(cmsg,PS.cols?'The picture file is not ready yet; wait a moment.':NOPIC,'err');return;}
+ var text;try{text=withPicture(skinObject());}catch(e){say(cmsg,'Could not build the skin: '+e.message,'err');return;}
+ if(text.length>160*1024-1024){say(cmsg,'The skin file would be '+Math.round(text.length/1024)+' KB; the limit is 160 KB. Use fewer colours.','err');return;}
+ bcreate.disabled=true;say(cmsg,'Installing...','');showList(cpl,[]);
+ post(text).then(function(j){checkAll();if(j.error){say(cmsg,j.error.replace(/[.]$/,'')+(j.problems&&j.problems.length?':':'.'),'err');showList(cpl,j.problems||[]);return;}afterInstall(j,cmsg,'');}).catch(function(e){checkAll();say(cmsg,'Could not install: '+e.message,'err');});});
+bprev.addEventListener('click',function(){close();var b=document.getElementById('sRender');if(b)b.click();});
+/* ---------- B: the prompt for an AI, and its answer ---------- */
+function colourName(c){var h=P.hsl(c),hu=h[0],s=h[1],l=h[2];var tone=l<0.2?'dark ':(l>0.75?'light ':'');
+ if(s<0.12){return l<0.1?'black':(l<0.3?'dark grey':(l<0.65?'grey':(l<0.9?'light grey':'white')));}
+ var n=hu<15||hu>=345?'red':(hu<45?'orange':(hu<70?'yellow':(hu<165?'green':(hu<200?'teal':(hu<255?'blue':(hu<290?'purple':'pink'))))));return tone+n;}
+function describePicture(){
+ if(!PS.red)return 'no picture yet';
+ var cnt=new Array(PS.red.pal.length);for(var i=0;i<cnt.length;i++)cnt[i]=0;for(var i=0;i<PS.red.index.length;i++)cnt[PS.red.index[i]]++;
+ var tot=PS.red.index.length,ent=PS.red.pal.map(function(c,i){return {c:c,n:cnt[i]/tot};}).sort(function(a,b){return b.n-a.n;});
+ var meanLum=0;ent.forEach(function(e){meanLum+=P.lum(e.c)*e.n;});
+ var mood=meanLum<0.03?'very dark overall':(meanLum<0.12?'mostly dark':(meanLum<0.3?'medium brightness':'bright overall'));
+ var names=[],seen={};ent.forEach(function(e){var n=colourName(e.c);if(!seen[n]&&names.length<5&&e.n>0.01){seen[n]=1;names.push(n+' ('+P.hex(e.c)+', '+Math.round(e.n*100)+'%)');}});
+ return mood+'; the colours that cover most of it: '+names.join(', ');}
+var H=String.fromCharCode(35);
+function exampleSkin(){return JSON.stringify({schema:'l99-skin-pack-v2',name:'Deck Dark',mode:'flat',bar:'soft',bg:H+'0b0f14',panel:H+'1a2029',rim:H+'7b8aa0',accent:H+'3ddc97',secondary:H+'7cc4ff',text:H+'f2f5f9',sub:H+'9aa7b8',tile:{shape:'rounded',corner:12,border:2,aspect:'square',fill:'gradient',shadow:'none',inset:2},gauge:{cpu:'hud',gpu:'square'}});}
+function bgExample(){return JSON.stringify({background:{gradient:{kind:'vertical',from:H+'0b0f14',to:H+'1d1233',steps:24},shapes:[{shape:'glow',x:260,y:70,r:10,spread:90,strength:45,color:'accent'},{shape:'dots',x:0,y:120,w:320,h:360,step:20,size:1,color:'dim',alpha:50},{shape:'line',x1:0,y1:420,x2:320,y2:380,w:1.5,color:'rim',alpha:40}]}});}
+function bgSection(L,bgIdea){
+   L.push('DRAWING A BACKGROUND: write a background object (next to tile and gauge). It is a still picture under every page (Home, Play, Real-Time Data, Numpad, OpenDeck); the keys, panels and text of each page are drawn on top of it. '+(bgIdea?('My idea: '+bgIdea+'.'):'Choose a picture that fits the style.')+' The owner dims it afterwards with a slider from 0 to 100 percent, so make it a quiet pattern or glow, not fine detail, and keep the middle of the page calm because text sits there.');
+   L.push('- background: {"gradient":{...},"shapes":[...]}  give a gradient, a list of shapes, or both. No other fields.');
+   L.push('- gradient (optional): {"kind":"vertical","from":"'+H+'0b0f14","to":"'+H+'1d1233","steps":24}  kind is vertical | horizontal | diagonal | radial (radial runs from the middle of the page to the corners); from and to are colours (a colour name or a hex colour); steps (optional) is the number of visible bands, a whole number from 2 to 64, default 24; fewer bands keep the picture small.');
+   L.push('- shapes (optional): 1 to 100 shapes, drawn in order on top of the gradient. Positions are pixels of the whole 320x480 screen: x from 0 (left) to 320, y from 0 (top) to 480, decimals allowed. The top 26 rows are the status bar and are always drawn plain. Every shape may have alpha, a whole number from 5 to 100 (percent opacity, default 100), and has a color (a colour name or a hex colour). At most 6 glow shapes.');
+   L.push('- rect: {"shape":"rect","x":0,"y":120,"w":320,"h":2,"radius":0,"fill":true,"line":1,"color":"rim","alpha":40}  x and y are the top-left corner; w 1 to 400; h 1 to 520; radius (optional) 0 to 100 rounds the corners; fill (optional, default true); line (optional) is the outline thickness 0.5 to 40 when fill is false.');
+   L.push('- line: {"shape":"line","x1":0,"y1":300,"x2":320,"y2":250,"w":1.5,"color":"accent","alpha":50}  w 0.5 to 40.');
+   L.push('- circle: {"shape":"circle","x":160,"y":240,"r":120,"fill":false,"line":2,"color":"rim","alpha":30}  r 0.5 to 400; fill (optional, default true) makes a disc; line (optional) is the thickness of the ring 0.5 to 40.');
+   L.push('- dots: {"shape":"dots","x":0,"y":0,"w":320,"h":480,"step":16,"size":1,"color":"dim","alpha":60}  a regular grid of dots inside a box; step 4 to 200 is the distance between dot centres; size 0.5 to 20 is the dot radius.');
+   L.push('- hatch: {"shape":"hatch","x":0,"y":0,"w":320,"h":480,"step":14,"angle":45,"line":1,"color":"dim","alpha":40}  parallel stripes inside a box; step 3 to 200 is the distance between stripes; angle (optional) 0 to 180 degrees (0 is horizontal, 90 is vertical); line (optional) 0.5 to 40 is the stripe thickness.');
+   L.push('- glow: {"shape":"glow","x":260,"y":60,"r":10,"spread":90,"strength":45,"color":"accent"}  a soft round light; r (optional) 0 to 200 is the solid core; spread 1 to 300 is how far it fades out; strength (optional) 5 to 100.');
+   L.push('- polygon: {"shape":"polygon","points":[[10,300],[310,260],[310,480],[10,480]],"fill":true,"color":"panel","alpha":50}  3 to 12 points [x, y]; fill (optional, default true) and line (optional) as for rect.');
+   L.push('Example of a background (shown only as the background object; the other fields are as in the example skin below):');
+   L.push(bgExample());
+   L.push('');
+}
+function readability(L){
+  L.push('READABILITY RULES (WCAG contrast ratios that must hold):');
+ L.push('- text on panel at least 7; text on bg at least 4.5; sub on bg at least 4.5; accent on bg at least 4.5; accent on panel at least 3; rim on bg at least 3; secondary on bg at least 3.');
+ L.push('- bg and panel must be very dark (relative luminance below 0.05), because the red, amber and green battery colours of the status bar must stay visible on them (contrast at least 3 against both). A bright or white background is therefore not possible: express a light mood with bright accents on a dark base.');
+ L.push('- Light text on dark backgrounds is the easiest way to pass. Calculate the contrast numbers yourself before you answer. If a rule cannot be met, change a colour, never the rule.');
+}
+function layoutTile(lay){var tile={shape:lay.shape};if(typeof lay.corner==='number')tile.corner=lay.corner;tile.border=lay.border;tile.aspect=lay.aspect;tile.fill=lay.fill;tile.shadow='none';return tile;}
+function buildPrompt(){
+ var lay=layoutOf(PS.layout),NL=String.fromCharCode(10),h=function(a){return P.hex(a);},style=(sty.value||'').trim(),L=[],tile=layoutTile(lay);
+ L.push('I need a skin for the 320 x 480 screen of my AULA L99 keyboard. Reply with ONE JSON object inside ONE code block and nothing else: no explanation and no preview.');
+ L.push('');
+ if(PS.cols){
+  var c=PS.cols;if(PS.opacity<100)tile.opacity=PS.opacity;
+  var ex={schema:'l99-skin-pack-v2',name:(nm.value||'My skin'),mode:'flat',bar:lay.bar,bg:h(c.bg),panel:h(c.panel),rim:h(c.rim),accent:h(c.accent),secondary:h(c.secondary),text:h(c.text),sub:h(c.sub),tile:tile,gauge:{cpu:'ring',gpu:'ring'}};
+  addBarFields(ex);
+  L.push('THE PICTURE: I have chosen a picture for the background of every page. My program adds it to your answer itself: do NOT write a field called picture and do NOT write a background field. (If you can see the picture I attached to this chat, use it to choose the look.)');
+  L.push('- what I measured: '+describePicture()+'.');
+  L.push('');
+  L.push('THE LOOK I WANT: '+(style?style:'no special wish: choose the look that fits the picture best.'));
+  L.push('');
+  L.push('THE KEY SHAPE (my choice, keep it unless it clearly clashes with the picture): '+lay.name+'. '+lay.blurb);
+  L.push('');
+  L.push('THE SEVEN COLOURS (taken from the picture, already checked for readability: copy them exactly): bg '+h(c.bg)+', panel '+h(c.panel)+', rim '+h(c.rim)+', accent '+h(c.accent)+', secondary '+h(c.secondary)+', text '+h(c.text)+', sub '+h(c.sub)+'.');
+  L.push('');
+  L.push('THE KEYS SEE THROUGH: tile.opacity is '+PS.opacity+' ('+(PS.opAuto?'chosen automatically so that the labels stay readable over the picture':'set by me')+'): '+(PS.opacity<100?'write it in the tile object exactly like that.':'leave it out (the keys are solid).'));
+  L.push('');
+  L.push('THE TITLE AND THE TOP BAR: title '+(ex.title?('is '+ex.title+' (the colour of the small header lines SYS//ONLINE and //SYS.01 HOME with its underline at the top of every page): write it as it is'):'is not needed: leave it out')+'; status_opacity '+(ex.status_opacity?('is '+ex.status_opacity+' (how much the top status bar covers the picture, 10 to 100): write it as it is'):'is not needed: leave it out')+'.');
+  L.push('');
+  L.push('WHAT YOU MAY CHOOSE (the look of the keys):');
+  L.push('- name: 1 to 16 characters, only letters, digits, space and - _ . ( ). Keep "'+(nm.value||'My skin')+'" unless you have a better one.');
+  L.push('- mode: "flat" or "neon" (neon makes the status bar and the keys look lit).');
+  L.push('- bar: "soft", "neon" or "chamfer" (the shape of the status bar icons).');
+  L.push('- tile.shape: "square", "rounded", "chamfer" or "pill".  tile.corner: a whole number 0 to 16 (leave it out for square).  tile.border: 1 to 4.');
+  L.push('- tile.aspect: "square" (every key a square) or "fill" (tall keys that fill their cell).  tile.fill: "flat" or "gradient".  tile.shadow: "none" or "glow".');
+  L.push('- gauge: {"cpu": ..., "gpu": ...} where each is "ring", "square", "ticks" or "hud" (the frame of the CPU and GPU readings).');
+  L.push('No other fields are allowed.');
+  L.push('');
+  L.push('EXAMPLE OF THE FORMAT (change only what the look needs):');
+  L.push(JSON.stringify(ex));
+ }else{
+  L.push('THE LOOK I WANT: '+(style?style:'no special wish: choose a look that is nice and easy to read.'));
+  L.push('');
+  L.push('THE KEY SHAPE (my choice, keep it unless it clearly clashes with the look): '+lay.name+'. '+lay.blurb+' In the skin file this is: tile '+JSON.stringify(tile)+'.');
+  L.push('');
+  L.push('THE BACKGROUND: I have NOT chosen a picture. DRAW A BACKGROUND yourself that fits the look, with the background field (see DRAWING A BACKGROUND below). A quiet picture: the keys and the text sit on top of it.');
+  L.push('THE KEYS SEE THROUGH: tile.opacity (a whole number 10 to 100, default 100) says how much of each key body covers the background; 100 is solid. With a background picture a value of 60 to 85 lets it show through, but the labels must stay easy to read, so use a higher value where the background is bright.');
+  L.push('THE COLOURS: your choice: seven colours that fit the look and obey the rules below.');
+  L.push('');
+  L.push('WHAT YOU MAY CHOOSE: name (1 to 16 characters, only letters, digits, space and - _ . ( ), never Factory, Night Circuit, Preset 2, Preset 3, Gaming 3D, All or Deck Dark), mode "flat" or "neon", bar "soft", "neon" or "chamfer", the seven colours, tile (shape, corner 0 to 16, border 1 to 4, aspect "square" or "fill", fill "flat" or "gradient", shadow "none" or "glow", opacity 10 to 100), gauge (cpu and gpu, each "ring", "square", "ticks" or "hud"), title (a colour, 7 characters like '+H+'ffd24a: the small header lines SYS//ONLINE and //SYS.01 HOME with its underline at the top of every page; leave it out to use secondary; its contrast against bg must be 3 or more), status_opacity (10 to 100, default 100: how much the top status bar covers the background picture) and background. Every colour is exactly 7 characters: '+H+' followed by 6 hex digits. Required fields: schema (exactly l99-skin-pack-v2), name, mode, bg, panel, rim, accent, secondary, text, sub. No other fields are allowed; do NOT write a field called picture.');
+  L.push('');
+  bgSection(L,'');
+  readability(L);
+  L.push('');
+  L.push('EXAMPLE OF A VALID FILE (it shows the format only: do not copy its look. Its name Deck Dark is taken):');
+  L.push(exampleSkin());
+ }
+ return L.join(NL);}
+function copyText(t,done){
+ function fb(){var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('style','position:fixed;opacity:0');document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);done(ok);}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true);},fb);}else{fb();}}
+bcopy.addEventListener('click',function(){var t=buildPrompt();PS.lastPrompt=t;copyText(t,function(ok){say(pmsg,ok?(PS.cols?'Copied. Paste it into the AI chat and attach your picture.':'Copied. Paste it into the AI chat; it will draw the background too.'):'Could not copy automatically; the prompt is in window.L99_PIC.state.lastPrompt.',ok?'ok':'err');});});
+binst.addEventListener('click',function(){
+ var raw=ans.value,a=raw.indexOf('{'),b=raw.lastIndexOf('}');showList(ipl,[]);
+ if(a<0||b<a){say(imsg,'No JSON object found. Paste the AI answer: it starts with { and ends with }.','err');return;}
+ var obj=null,txt=raw.slice(a,b+1);try{obj=JSON.parse(txt);}catch(e0){var BS=String.fromCharCode(92),t2=txt.replace(new RegExp(BS+'s*['+BS+'r'+BS+'n]+'+BS+'s*','g'),'');try{obj=JSON.parse(t2);}catch(e){say(imsg,'That is not valid JSON: '+e0.message,'err');return;}}
+ if(!obj||typeof obj!=='object'||Array.isArray(obj)){say(imsg,'The answer is not one JSON object.','err');return;}
+ var hasPic=!!PS.cols,h=function(a){return P.hex(a);};
+ if(hasPic&&!PS.png){say(imsg,'The picture file is not ready yet; wait a moment.','err');return;}
+ delete obj.picture;obj.schema='l99-skin-pack-v2';
+ if(!obj.name||typeof obj.name!=='string'||!nameOk(obj.name)||nameTaken(obj.name))obj.name=uniqueName(nm.value||(typeof obj.name==='string'&&obj.name)||'My skin');
+ var how=' (the answer is installed as it is)';
+ if(hasPic){
+  var c=PS.cols;obj.bg=h(c.bg);obj.panel=h(c.panel);obj.rim=h(c.rim);obj.accent=h(c.accent);obj.secondary=h(c.secondary);obj.text=h(c.text);obj.sub=h(c.sub);
+  if(!obj.tile||typeof obj.tile!=='object'||Array.isArray(obj.tile))obj.tile=layoutTile(layoutOf(PS.layout));
+  if(PS.opacity<100)obj.tile.opacity=PS.opacity;else delete obj.tile.opacity;addBarFields(obj);
+  how=' (your picture, the seven colours and the key opacity were added to the answer)';
+ }
+ var text;try{text=hasPic?withPicture(obj):JSON.stringify(obj);}catch(e){say(imsg,'Could not build the skin: '+e.message,'err');return;}
+ if(text.length>160*1024-1024){say(imsg,'The skin file would be '+Math.round(text.length/1024)+' KB; the limit is 160 KB.','err');return;}
+ binst.disabled=true;say(imsg,'Checking...','');
+ post(text).then(function(j){checkAll();if(j.error){say(imsg,j.error.replace(/[.]$/,'')+(j.problems&&j.problems.length?':':'.'),'err');showList(ipl,j.problems||[]);return;}ans.value='';afterInstall(j,imsg,how);}).catch(function(e){checkAll();say(imsg,'Could not install: '+e.message,'err');});});
+/* ---------- open and close ---------- */
+var opener=mk('button',{type:'button','class':'btn primary',id:'skpOpen',text:'Create a skin...',style:'width:100%'});
+var host=document.getElementById('skaOpen');if(host&&host.parentNode)host.parentNode.insertBefore(opener,host);
+function open(){ov.classList.add('on');bprev.style.display='none';drawFrame();if(PS.rgba)recompute();else{drawPreview();checkAll();}paintLayoutCards();file.focus();}
+function close(){ov.classList.remove('on');opener.focus();}
+function clearPicture(){PS.rgba=null;PS.red=null;PS.cols=null;PS.png=null;PS.pngSize=0;PS.scaled=null;PS.srcCanvas=null;PS.opRed=null;PS.opHist=null;PS.doneName='';PS.opacity=100;PS.opAuto=true;PS.title=null;PS.titleAuto=true;PS.titleVal=null;PS.tRed=null;PS.tHist=null;PS.stOp=100;PS.stAuto=true;PS.stRed=null;PS.stHist=null;file.value='';$('skpInfo').textContent='No picture. Pick a layout below and copy a prompt: the AI draws a background too.';$('skpStat').textContent='';sws.textContent='';chips.textContent='';drawFrame();drawPreview();applyOpacity();applyStatus();applyTitle();checkAll();}
+bnopic.addEventListener('click',clearPicture);
+opr.addEventListener('input',function(){if(!PS.red)return;PS.opAuto=false;PS.opacity=parseInt(opr.value,10);drawPreview();afterChange();});
+opa.addEventListener('change',function(){PS.opAuto=opa.checked;drawPreview();afterChange();});
+stR.addEventListener('input',function(){if(!PS.red)return;PS.stAuto=false;PS.stOp=parseInt(stR.value,10);drawPreview();afterChange();});
+stA.addEventListener('change',function(){PS.stAuto=stA.checked;drawPreview();afterChange();});
+tc.addEventListener('input',function(){if(!PS.red)return;PS.title=hexTo(tc.value);PS.titleAuto=false;drawPreview();afterChange();});
+tA.addEventListener('change',function(){PS.titleAuto=tA.checked;if(!PS.titleAuto&&!PS.title)PS.title=PS.titleVal;drawPreview();afterChange();});
+opener.addEventListener('click',open);xb.addEventListener('click',close);ov.addEventListener('click',function(e){if(e.target===ov)close();});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&ov.classList.contains('on'))close();});
+window.L99_PIC={statusSuggest:suggestStatus,statusHist:statusHist,statusWorst:statusWorst,titleNow:titleNow,suggest:suggestOpacity,worstAt:worstAt,opacityHist:opacityHist,homeLabelCells:homeLabelCells,clear:clearPicture,state:PS,open:open,recompute:recompute,skinObject:skinObject,buildPrompt:buildPrompt,pngBytes:pngBytes,homeCells:homeCells};
+})();
+/* L99-SKIN-PIC-R2 END */
+// ---- Glass: ONE global setting (the Skin tab checkbox); there is no per-brick Glass any more ----
 if(!F10){
  q('fwFlash').textContent='Flash custom firmware (simulation)';
  q('fwModalTitle').textContent='Flash custom firmware (simulation)';
@@ -2448,13 +3090,18 @@ fn designer_render_name_ok(name: &str) -> bool {
 }
 
 /// Page 22 preview: the Rust tool render_page22 (no Python). Artwork only.
-fn designer_run_render(ctx: &DesignerCtx, id: &str, layout: &serde_json::Value, skin: &str) -> Result<String, String> {
+fn designer_run_render(ctx: &DesignerCtx, id: &str, layout: &serde_json::Value, skin: &str, glass: Option<bool>, bg_dim: Option<i64>) -> Result<String, String> {
     let base = ctx.dir.join("render").join(id);
     let layout_file = base.join("layout.json");
-    designer_write(&layout_file, serde_json::to_vec_pretty(layout).unwrap_or_default().as_slice())
+    let mut lay22 = layout.clone();
+    if let Some(o) = lay22.as_object_mut() {
+        let dim = bg_dim.unwrap_or_else(|| l99_plugin::glass::bg_dim_or_default(&ctx.dir) as i64);
+        o.insert("bg_dim".to_string(), serde_json::json!(dim));
+    }
+    designer_write(&layout_file, serde_json::to_vec_pretty(&lay22).unwrap_or_default().as_slice())
         .map_err(|e| format!("WRITE_FAILED {}", e))?;
     let out_dir = base.join("out");
-    l99_plugin::designer_render::render_page22(&ctx.tools, &ctx.fonts, &ctx.assets, &layout_file, &out_dir, skin, l99_plugin::glass::effective_page22(&ctx.dir, layout))
+    l99_plugin::designer_render::render_page22(&ctx.tools, &ctx.fonts, &ctx.assets, &layout_file, &out_dir, skin, glass.unwrap_or_else(|| l99_plugin::glass::global_or_default(&ctx.dir)))
 }
 
 /// Keep the newest 10 render folders under L99Live\render (numeric names only).
@@ -2510,6 +3157,12 @@ fn designer_home_validate(v: &serde_json::Value) -> Result<(), String> {
     if let Some(g) = v.get("glass") {
         if !g.is_boolean() {
             return Err("GLASS_NOT_BOOL".to_string());
+        }
+    }
+    if let Some(d) = v.get("bg_dim") {
+        match d.as_i64() {
+            Some(n) if (0..=100).contains(&n) => {}
+            _ => return Err("BG_DIM_INVALID".to_string()),
         }
     }
     let arr = v.get("bricks").and_then(|b| b.as_array()).ok_or("BRICKS_MISSING")?;
@@ -2789,7 +3442,7 @@ fn designer_route(
                 .map(|d| d.as_millis().to_string())
                 .unwrap_or_else(|_| "0".to_string());
             designer_prune_renders(&ctx.dir);
-            match designer_run_render(ctx, &id, &layout, &skin) {
+            match designer_run_render(ctx, &id, &layout, &skin, v.get("glass").and_then(|g| g.as_bool()), v.get("bg_dim").and_then(|d| d.as_i64())) {
                 Ok(log) => designer_json(
                     "200 OK",
                     &serde_json::json!({ "id": id, "skin": skin, "full": format!("/render/{}/PAGE22_FULL_320x480.png", id), "log": log }),
@@ -2877,12 +3530,6 @@ fn designer_route(
                 None => designer_error("404 Not Found", "NOT_FOUND"),
             }
         }
-        (m, p) if p.starts_with("/api/glass") => {
-            match l99_plugin::glass::route(m, p, is_json, body, &ctx.dir) {
-                Some((status, v)) => designer_json(status, &v),
-                None => designer_error("404 Not Found", "NOT_FOUND"),
-            }
-        }
         (m, p) if p.starts_with("/api/firmware") || p.starts_with("/api/live") => {
             let x = l99_plugin::designer_extra::Extra { dir: &ctx.dir, fonts: &ctx.fonts };
             match l99_plugin::designer_extra::route(m, p, is_json, body, &x) {
@@ -2944,7 +3591,7 @@ fn designer_handle_stream(mut stream: std::net::TcpStream, port: u16) {
             }
         }
     }
-    if path.starts_with("/api/f10/") && (origin != Some(format!("http://127.0.0.1:{port}").as_str()) || clen > 4096) {
+    if path.starts_with("/api/f10/") && (origin != Some(format!("http://127.0.0.1:{port}").as_str()) || clen > f10_trial::f10_body_limit(&path)) {
         designer_send(&mut stream, &designer_error("403 Forbidden", "F10_ORIGIN_OR_SIZE"));
         return;
     }

@@ -261,7 +261,8 @@ fn confirmation_matches(v:&Value,status:&Value,candidate:&Candidate,exe:&str)->b
 pub(super) fn route(method: &str, path: &str, is_json: bool, body: &[u8], dir: &std::path::Path, fonts: &std::path::Path, repo: &std::path::Path, assets: &std::path::Path) -> DesignerResponse {
     let inp=Inputs{dir,assets,repo};
     let Some(c)=SESSION.get() else { return designer_error("404 Not Found","F10_DISABLED"); };
-    if method!="POST" || !is_json || body.len()>4096 { return designer_error("400 Bad Request","F10_JSON_REQUIRED"); }
+    if method!="POST" || !is_json { return designer_error("400 Bad Request","F10_JSON_REQUIRED"); }
+    if body.len()>f10_body_limit(path) { return designer_error("413 Payload Too Large","F10_BODY_TOO_LARGE"); }
     let v: Value=match serde_json::from_slice(body) {Ok(v)=>v,Err(_)=>return designer_error("400 Bad Request","BAD_JSON")};
     if v["token"].as_str()!=Some(c.token.as_str()) { return designer_error("403 Forbidden","BAD_SESSION"); }
     let mut s=c.state.lock().unwrap();
@@ -758,7 +759,7 @@ fn skin_import_checks(dir: &std::path::Path) -> Result<(), String> {
     if !refused(&call("")?, "empty") {
         return Err("Empty text was not refused".to_string());
     }
-    if !refused(&call(&"x".repeat(70_000))?, "larger than") {
+    if !refused(&call(&"x".repeat(170_000))?, "larger than") {
         return Err("Oversize text was not refused".to_string());
     }
     if call("hello")?.get("error").is_none() {
@@ -791,6 +792,23 @@ pub(super) fn skin_import_smoke() -> Result<(), String> {
     }
     if raw("skin-import", json!({"token": "bad", "json": SKIN_IMPORT_GOOD})).status != "403 Forbidden" {
         return Err("The skin import route does not check the session token".to_string());
+    }
+    // a skin text longer than 4096 bytes must reach the skin import (the route used to refuse it as F10_JSON_REQUIRED); the text is not a skin, so nothing is written
+    let big = raw("skin-import", json!({"token": c.token.clone(), "json": "x".repeat(6000)}));
+    if big.status != "200 OK" {
+        return Err(format!("A skin text of 6000 characters did not reach the skin import: {} {}", big.status, String::from_utf8_lossy(&big.body)));
+    }
+    let big_reply: Value = serde_json::from_slice(&big.body).map_err(|e| e.to_string())?;
+    if big_reply["error"].as_str().map_or(true, |e| e.starts_with("F10_")) {
+        return Err(format!("A skin text of 6000 characters was refused by the route and not by the skin check: {}", big_reply));
+    }
+    let huge = raw("skin-import", json!({"token": c.token.clone(), "json": "x".repeat(450_000)}));
+    if huge.status != "413 Payload Too Large" {
+        return Err(format!("A skin text of 450000 characters was not refused as too large: {}", huge.status));
+    }
+    let other = raw("status", json!({"token": c.token.clone(), "pad": "x".repeat(6000)}));
+    if other.status != "413 Payload Too Large" {
+        return Err(format!("Another f10 route accepted a body of 6000 characters: {}", other.status));
     }
     println!("SKIN_IMPORT_SMOKE=PASS (one valid skin installed into a temporary folder; duplicate, built-in name, bad value, old schema with new fields, low contrast, empty, oversize and not-JSON refused; the Designer route answers and checks the token; nothing written outside the temporary folder)");
     Ok(())
@@ -1096,7 +1114,7 @@ mod skin_delete_tests {
         let (base, skins) = fixture("list");
         std::fs::write(skins.join("broken.json"), "{ nope").unwrap();
         std::fs::write(skins.join("notes.txt"), "x").unwrap();
-        std::fs::write(skins.join("big.json"), "x".repeat(70_000)).unwrap();
+        std::fs::write(skins.join("big.json"), "x".repeat(170_000)).unwrap();
         std::fs::write(skins.join("Factory.json"), SKIN_IMPORT_GOOD.replace("Smoke Deck", "Factory")).unwrap();
         let l = user_skin_files(&skins);
         assert_eq!(l, vec![("Smoke Deck".to_string(), "Smoke_Deck.json".to_string()), ("Smoke Two".to_string(), "Smoke_Two.json".to_string())]);
@@ -1233,4 +1251,34 @@ pub(super) fn skin_cache_smoke() -> Result<(), String> {
     result?;
     println!("SKIN_CACHE_SMOKE=PASS (the cache is filled by a read; clear empties it; a successful install, delete and restore each empty it; a read fills it again; all in a temporary folder)");
     Ok(())
+}
+
+// ---- round PIC-R2B: ONE limit for the size of the body of a request to /api/f10/ (the outer check of designer_handle_stream and the check in `route` both use it) -------
+/// Largest body of a POST to `path`. The skin import may carry a whole skin file inside its JSON text: a skin with a picture is up to 160 KB, and the text is escaped
+/// inside the request (a quote becomes two characters), so the limit leaves room for twice that. Every other route of the firmware trial stays at 4096 bytes.
+pub(super) fn f10_body_limit(path: &str) -> usize {
+    if path == "/api/f10/skin-import" {
+        400 * 1024
+    } else {
+        4096
+    }
+}
+
+#[cfg(test)]
+mod f10_limit_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_skin_import_may_carry_a_big_body() {
+        assert_eq!(f10_body_limit("/api/f10/skin-import"), 400 * 1024);
+        for p in ["/api/f10/status", "/api/f10/start", "/api/f10/cancel", "/api/f10/skin-delete", "/api/f10/skin-restore", "/api/f10/skin-user-list", "/api/f10/dev-build", ""] {
+            assert_eq!(f10_body_limit(p), 4096, "{}", p);
+        }
+    }
+
+    #[test]
+    fn the_limit_of_the_skin_import_leaves_room_for_the_biggest_skin_file() {
+        let biggest = l99_render::skins::MAX_FILE_BYTES as usize;
+        assert!(f10_body_limit("/api/f10/skin-import") >= 2 * biggest + 1024, "a text of {} bytes with every character escaped, and the token", biggest);
+    }
 }

@@ -16,6 +16,7 @@ struct Args {
     sample: bool,
     skin: String,
     glass: bool,
+    bg_dim: Option<i32>,
     clip_glass: bool,
     status: bool,
     fonts: Option<PathBuf>,
@@ -39,6 +40,7 @@ fn parse_args() -> Result<Args, String> {
         sample: false,
         skin: "Night Circuit".to_string(),
         glass: true,
+        bg_dim: None,
         clip_glass: false,
         status: true,
         fonts: None,
@@ -66,6 +68,7 @@ fn parse_args() -> Result<Args, String> {
             "--layout" => a.layout = Some(PathBuf::from(val)),
             "--skin" => a.skin = val,
             "--glass" => a.glass = on_off("--glass", &val)?,
+            "--bg-dim" => a.bg_dim = Some(val.trim().parse::<i32>().map_err(|_| format!("--bg-dim must be a whole number from 0 to 100, got {}", val))?.max(0).min(100)),
             "--status" => a.status = on_off("--status", &val)?,
             "--fonts" => a.fonts = Some(PathBuf::from(val)),
             "--assets" => a.assets = Some(PathBuf::from(val)),
@@ -94,6 +97,7 @@ fn run() -> Result<i32, String> {
     }
     println!("TEXT_ENGINE={}", fonts.engine());
     println!("SKIN={}", sk.name);
+    let mut layout_bg_dim: i32 = l99_core::pages::DEFAULT_BG_DIM;
     let spec: PageSpec = if a.sample {
         println!("INPUT=built-in sample (4x4)");
         sample_page22_4x4()
@@ -103,6 +107,9 @@ fn run() -> Result<i32, String> {
         let text = text.trim_start_matches('\u{feff}').to_string();
         let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: not valid JSON: {}", path.display(), e))?;
         let (spec, diag) = parse_layout(&v)?;
+        if let Some(d) = v.get("bg_dim").and_then(|x| x.as_i64()) {
+            layout_bg_dim = d.max(0).min(100) as i32;
+        }
         println!("INPUT={}", path.display());
         for n in diag.notes.iter() {
             println!("LAYOUT {}", n);
@@ -112,6 +119,8 @@ fn run() -> Result<i32, String> {
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {}", a.out.display(), e))?;
     let mut opts = RenderOptions::new(a.glass);
     opts.clip_glass = a.clip_glass;
+    opts.bg_dim = a.bg_dim.unwrap_or(layout_bg_dim);
+    println!("BG_DIM={}", opts.bg_dim);
     opts.status_values = a.status;
     opts.assets_dir = a.assets.clone();
     let (cv, rep) = render_page22(&spec, &fonts, &sk, &opts);

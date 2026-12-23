@@ -89,6 +89,8 @@ pub struct HomeLayout {
     pub cols: i32,
     /// the saved Glass switch, if the file has one
     pub glass: Option<bool>,
+    /// the saved Background dimming in percent (0 to 100), if the file has one
+    pub bg_dim: Option<i32>,
     /// one entry per app of `APPS`; None = hidden
     pub rects: Vec<Option<Xywh>>,
     pub headers: Headers,
@@ -221,7 +223,15 @@ pub fn parse_home_layout(layout: &Value) -> Result<HomeLayout, String> {
         Some(Value::Bool(b)) => Some(*b),
         Some(_) => return Err("glass must be true or false".to_string()),
     };
-    Ok(HomeLayout { rows, cols, glass, rects: out, headers })
+    let bg_dim = match layout.get("bg_dim") {
+        None => None,
+        Some(Value::Number(n)) => match n.as_i64() {
+            Some(d) if (0..=100).contains(&d) => Some(d as i32),
+            _ => return Err("bg_dim must be a whole number from 0 to 100".to_string()),
+        },
+        Some(_) => return Err("bg_dim must be a whole number from 0 to 100".to_string()),
+    };
+    Ok(HomeLayout { rows, cols, glass, bg_dim, rects: out, headers })
 }
 
 /// The maintainer's saved layout (4 columns, 3 rows; Play 2 wide; 8 apps), used when no file is given.
@@ -426,5 +436,39 @@ mod tests {
     fn glass_must_be_a_boolean() {
         let v: Value = serde_json::from_str(r#"{"cols":4,"glass":"yes","bricks":[{"app":"play","x":0,"y":0,"w":1,"h":1}]}"#).unwrap();
         assert_eq!(parse_home_layout(&v).expect_err("refused"), "glass must be true or false");
+    }
+}
+
+// ---- round 19b: the Background dimming of the pages, saved with the Home layout (`bg_dim`, whole percent 0 to 100) ------------------------------------
+/// Background dimming when nothing is saved: 30 percent. 0 shows the background picture of a skin at full strength, 100 hides it.
+pub const DEFAULT_BG_DIM: i32 = 30;
+
+#[cfg(test)]
+mod bg_dim_tests {
+    use super::*;
+
+    fn layout(extra: &str) -> Value {
+        serde_json::from_str(&format!("{{\"cols\":4,{}\"bricks\":[{{\"app\":\"play\",\"x\":0,\"y\":0,\"w\":1,\"h\":1}}]}}", extra)).unwrap()
+    }
+
+    #[test]
+    fn the_dimming_is_read_and_a_layout_without_one_has_none() {
+        assert_eq!(parse_home_layout(&layout("")).unwrap().bg_dim, None);
+        assert_eq!(parse_home_layout(&layout("\"bg_dim\":40,")).unwrap().bg_dim, Some(40));
+        assert_eq!(parse_home_layout(&layout("\"bg_dim\":0,")).unwrap().bg_dim, Some(0));
+        assert_eq!(parse_home_layout(&layout("\"bg_dim\":100,")).unwrap().bg_dim, Some(100));
+        assert_eq!(default_home_layout().bg_dim, None);
+    }
+
+    #[test]
+    fn a_dimming_that_is_not_a_whole_number_from_0_to_100_is_refused() {
+        for bad in ["\"bg_dim\":101,", "\"bg_dim\":-1,", "\"bg_dim\":\"30\",", "\"bg_dim\":30.5,", "\"bg_dim\":true,", "\"bg_dim\":null,"] {
+            assert_eq!(parse_home_layout(&layout(bad)).expect_err("refused"), "bg_dim must be a whole number from 0 to 100", "{}", bad);
+        }
+    }
+
+    #[test]
+    fn the_default_is_thirty_percent() {
+        assert_eq!(DEFAULT_BG_DIM, 30);
     }
 }

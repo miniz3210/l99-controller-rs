@@ -66,6 +66,17 @@ fn body_colour(st: &TileStyle, base: Rgb, rim: Rgb, y: usize, h: usize) -> Rgb {
     }
 }
 
+/// The alpha (0 to 255) of the body of a tile with `opacity` percent. 100 gives 255, so a solid tile is drawn exactly as before.
+pub fn body_alpha(st: &TileStyle) -> f32 {
+    let o = st.opacity.max(10).min(100) as f32;
+    (o * 255.0 / 100.0).round()
+}
+
+/// The opacity as a factor from 0.1 to 1.0 (for the glass overlay and for mixing on the page).
+pub fn opacity_factor(st: &TileStyle) -> f32 {
+    st.opacity.max(10).min(100) as f32 / 100.0
+}
+
 /// A tile as an RGBA layer: transparent outside the shape, rim outline, body.
 pub fn styled_tile_layer(w: usize, h: usize, st: &TileStyle, panel: Rgb, rim: Rgb) -> Layer {
     let mut l = Layer::new(w, h);
@@ -73,7 +84,7 @@ pub fn styled_tile_layer(w: usize, h: usize, st: &TileStyle, panel: Rgb, rim: Rg
         for x in 0..w {
             match shape_class(x, y, w, h, st) {
                 1 => l.set_px(x, y, rim, 255.0),
-                2 => l.set_px(x, y, body_colour(st, panel, rim, y, h), 255.0),
+                2 => l.set_px(x, y, body_colour(st, panel, rim, y, h), body_alpha(st)),
                 _ => {}
             }
         }
@@ -156,7 +167,7 @@ pub fn styled_panel_layer(l: &mut Layer, rect: RectI, sk: &SkinParams, st: &Tile
                 continue;
             }
             let col = if c == 1 { sk.rim } else { body_colour(st, base, sk.rim, y, ph) };
-            l.set_px(px as usize, py as usize, col, 255.0);
+            l.set_px(px as usize, py as usize, col, if c == 1 { 255.0 } else { body_alpha(st) });
         }
     }
 }
@@ -186,7 +197,15 @@ pub fn styled_panel_canvas(cv: &mut Canvas, rect: RectI, sk: &SkinParams, st: &T
                 continue;
             }
             let col = if c == 1 { sk.rim } else { body_colour(st, base, sk.rim, y, ph) };
-            cv.fill_rect_incl(px, py, px, py, col);
+            if c == 2 && st.opacity < 100 {
+                // a see-through body: mix with what is on the page now (a picture, or the plain colour)
+                let k = opacity_factor(st);
+                let below = cv.get(px as usize, py as usize);
+                let mixed = [rnd((col[0] * k + below[0] * (1.0 - k)) as f64) as f32, rnd((col[1] * k + below[1] * (1.0 - k)) as f64) as f32, rnd((col[2] * k + below[2] * (1.0 - k)) as f64) as f32];
+                cv.fill_rect_incl(px, py, px, py, mixed);
+            } else {
+                cv.fill_rect_incl(px, py, px, py, col);
+            }
         }
     }
 }
@@ -458,5 +477,147 @@ mod tests {
             let dy = (miny + maxy + 1) as i32 - 708;
             assert!(dx.abs() <= 2 && dy.abs() <= 2, "{:?} cx {}: box x {}..{} y {}..{}", style, cx, minx, maxx, miny, maxy);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod opacity_tests {
+    use super::*;
+
+    fn st(opacity: u8) -> TileStyle {
+        TileStyle { shape: TileShape::Square, corner: 0, border: 2, opacity, ..TileStyle::default() }
+    }
+
+    fn sk_with(op: u8) -> SkinParams {
+        let mut sk = l99_core::skin::by_name("Preset 3").unwrap();
+        sk.tile = Some(st(op));
+        sk
+    }
+
+    #[test]
+    fn the_body_alpha_follows_the_opacity_and_a_solid_tile_is_fully_opaque() {
+        assert_eq!(body_alpha(&st(100)), 255.0);
+        assert_eq!(body_alpha(&st(55)), 140.0);
+        assert_eq!(body_alpha(&st(10)), 26.0);
+        assert_eq!(body_alpha(&st(3)), 26.0, "a value below 10 is read as 10");
+        assert!((opacity_factor(&st(55)) - 0.55).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_tile_layer_has_a_see_through_body_and_a_solid_outline() {
+        let t = styled_tile_layer(20, 20, &st(55), [34.0, 36.0, 54.0], [90.0, 170.0, 220.0]);
+        let body = 10 * 20 + 10;
+        let rim = 10 * 20;
+        assert_eq!(t.a[body], 140.0);
+        assert_eq!(t.a[rim], 255.0);
+        assert_eq!([t.rgb[body * 3], t.rgb[body * 3 + 1], t.rgb[body * 3 + 2]], [34.0, 36.0, 54.0]);
+        let solid = styled_tile_layer(20, 20, &st(100), [34.0, 36.0, 54.0], [90.0, 170.0, 220.0]);
+        assert_eq!(solid.a[body], 255.0);
+    }
+
+    #[test]
+    fn a_panel_on_the_page_mixes_its_body_with_the_picture_behind_it_and_keeps_the_outline() {
+        let sk = sk_with(55);
+        let mut cv = Canvas::new(40, 40, [200.0, 180.0, 160.0]);
+        styled_panel_canvas(&mut cv, (5, 5, 34, 34), &sk, sk.tile.as_ref().unwrap(), false, Some([34.0, 36.0, 54.0]));
+        assert_eq!(cv.get_u8(20, 20), [109u8, 101, 102], "the body is 55 percent panel colour over the picture");
+        assert_eq!(cv.get_u8(5, 20), [sk.rim[0] as u8, sk.rim[1] as u8, sk.rim[2] as u8], "the outline is solid");
+        assert_eq!(cv.get_u8(2, 2), [200u8, 180, 160], "outside the tile nothing changed");
+        let solid = sk_with(100);
+        let mut cv2 = Canvas::new(40, 40, [200.0, 180.0, 160.0]);
+        styled_panel_canvas(&mut cv2, (5, 5, 34, 34), &solid, solid.tile.as_ref().unwrap(), false, Some([34.0, 36.0, 54.0]));
+        assert_eq!(cv2.get_u8(20, 20), [34u8, 36, 54], "a solid tile covers the picture completely");
+    }
+
+    #[test]
+    fn a_panel_layer_over_the_page_gives_the_same_picture_as_the_panel_drawn_on_the_page() {
+        let sk = sk_with(55);
+        let stl = sk.tile.as_ref().unwrap();
+        let mut cv = Canvas::new(40, 40, [200.0, 180.0, 160.0]);
+        let mut l = Layer::new(30, 30);
+        styled_panel_layer(&mut l, (0, 0, 29, 29), &sk, stl, false, Some([34.0, 36.0, 54.0]));
+        cv.over_layer(5, 5, &l);
+        let mut cv2 = Canvas::new(40, 40, [200.0, 180.0, 160.0]);
+        styled_panel_canvas(&mut cv2, (5, 5, 34, 34), &sk, stl, false, Some([34.0, 36.0, 54.0]));
+        let mut worst = 0i32;
+        for y in 0..40 {
+            for x in 0..40 {
+                let (a, b) = (cv.get_u8(x, y), cv2.get_u8(x, y));
+                for k in 0..3 {
+                    worst = worst.max((a[k] as i32 - b[k] as i32).abs());
+                }
+            }
+        }
+        assert!(worst <= 1, "the two ways of drawing differ by {} levels", worst);
+    }
+}
+
+// ---- round R6: a see-through top status bar (skin field `status_opacity`) -----------------------------------------------------------------------------
+/// The status bar opacity as a factor from 0.1 to 1.0.
+pub fn status_factor(sk: &SkinParams) -> f32 {
+    sk.status_opacity.max(10).min(100) as f32 / 100.0
+}
+
+/// The 26 rows of the status bar as they are before the plate is drawn (the picture of the skin, or the plain page colour); None when the bar is solid.
+pub fn status_snapshot(cv: &Canvas, sk: &SkinParams) -> Option<Vec<f32>> {
+    if sk.status_opacity >= 100 {
+        return None;
+    }
+    let rows = 26usize.min(cv.h);
+    Some(cv.px[0..cv.w * rows * 3].to_vec())
+}
+
+/// After the plate is drawn: mixes its rows with the snapshot, so that the picture shows through the bar by 1 - status_opacity. Nothing happens for a solid bar.
+pub fn status_mix(cv: &mut Canvas, snap: &Option<Vec<f32>>, sk: &SkinParams) {
+    if let Some(s) = snap {
+        let k = status_factor(sk);
+        let n = s.len().min(cv.px.len());
+        for i in 0..n {
+            cv.px[i] = rnd((cv.px[i] * k + s[i] * (1.0 - k)) as f64) as f32;
+        }
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    fn sk_with(op: u8) -> SkinParams {
+        let mut sk = l99_core::skin::by_name("Preset 3").unwrap();
+        sk.status_opacity = op;
+        sk
+    }
+
+    #[test]
+    fn a_solid_bar_takes_no_snapshot_and_leaves_the_plate_alone() {
+        let sk = sk_with(100);
+        let mut cv = Canvas::new(40, 40, [200.0, 180.0, 160.0]);
+        let snap = status_snapshot(&cv, &sk);
+        assert!(snap.is_none());
+        cv.fill_rect_incl(0, 0, 39, 25, [34.0, 36.0, 54.0]);
+        status_mix(&mut cv, &snap, &sk);
+        assert_eq!(cv.get_u8(10, 10), [34u8, 36, 54]);
+    }
+
+    #[test]
+    fn a_see_through_bar_mixes_the_plate_with_what_was_there_and_leaves_the_rest_of_the_page() {
+        let sk = sk_with(55);
+        let mut cv = Canvas::new(40, 40, [200.0, 180.0, 160.0]);
+        let snap = status_snapshot(&cv, &sk);
+        assert_eq!(snap.as_ref().map(|s| s.len()), Some(40 * 26 * 3));
+        cv.fill_rect_incl(0, 0, 39, 25, [34.0, 36.0, 54.0]);
+        cv.fill_rect_incl(0, 26, 39, 39, [1.0, 2.0, 3.0]);
+        status_mix(&mut cv, &snap, &sk);
+        assert_eq!(cv.get_u8(10, 10), [109u8, 101, 102], "55 percent plate over the picture");
+        assert_eq!(cv.get_u8(39, 25), [109u8, 101, 102], "the last row of the bar");
+        assert_eq!(cv.get_u8(10, 26), [1u8, 2, 3], "the page below the bar is not touched");
+    }
+
+    #[test]
+    fn the_factor_is_read_from_ten_percent() {
+        assert!((status_factor(&sk_with(55)) - 0.55).abs() < 1e-6);
+        assert!((status_factor(&sk_with(100)) - 1.0).abs() < 1e-6);
+        assert!((status_factor(&sk_with(3)) - 0.10).abs() < 1e-6, "a value below 10 is read as 10");
     }
 }

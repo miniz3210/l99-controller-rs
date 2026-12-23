@@ -2,12 +2,12 @@
 //!
 //! The folder is `%APPDATA%\L99Live\skins`, or the folder named by the environment variable `L99_SKINS_DIR`. Every `*.json` file in it is
 //! read as a Skin Pack and checked by `l99_core::skin::parse_skin_pack`. A file that fails is skipped and the reasons are reported;
-//! a missing folder is not a problem. Files larger than 64 KiB are not read.
+//! a missing folder is not a problem. Files larger than 160 KiB are not read (a skin with a picture is about 90 KiB).
 
 use l99_core::skin::{self, norm_name, parse_skin_pack, SkinParams};
 use std::path::{Path, PathBuf};
 
-pub const MAX_FILE_BYTES: u64 = 64 * 1024;
+pub const MAX_FILE_BYTES: u64 = 160 * 1024;
 
 /// The folder with the user's Skin Pack files.
 pub fn user_dir() -> Option<PathBuf> {
@@ -52,6 +52,17 @@ pub fn load_dir(dir: &Path) -> (Vec<SkinParams>, Vec<String>) {
         };
         match parse_skin_pack(&text) {
             Ok(s) => {
+                if let Some(p) = s.picture {
+                    let readable = match crate::canvas::decode_png(&p.png) {
+                        Ok((w, h, _)) if w == 320 && h == 480 => Ok(()),
+                        Ok((w, h, _)) => Err(format!("the picture is {} x {} pixels, it must be 320 x 480", w, h)),
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = readable {
+                        problems.push(format!("{}: the picture cannot be read: {}", fname, e));
+                        continue;
+                    }
+                }
                 let used = skins.iter().any(|o| norm_name(o.name) == norm_name(s.name));
                 if used {
                     problems.push(format!("{}: the name '{}' is already used by another file, skipped", fname, s.name));
@@ -172,7 +183,7 @@ mod tests {
     #[test]
     fn a_file_that_is_too_large_is_not_read() {
         let d = temp_dir("large");
-        let big = format!("{}{}", GOOD, " ".repeat(70 * 1024));
+        let big = format!("{}{}", GOOD, " ".repeat(170 * 1024));
         std::fs::write(d.join("big.json"), big).unwrap();
         let (s, p) = load_dir(&d);
         assert!(s.is_empty());
@@ -186,5 +197,40 @@ mod tests {
         assert!(v.len() >= 5);
         assert_eq!(v[0].name, "Factory");
         assert_eq!(v[4].name, "Gaming 3D");
+    }
+}
+
+
+#[cfg(test)]
+mod pic_tests {
+    use super::*;
+
+    const HEAD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Pic","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8""##;
+    const PIC: &str = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAHgCAMAAADjUkR2AAAADFBMVEXIHh4eyB4eHsjw8PAVNgmMAAAB8UlEQVR42u3QMQEAIAwDsAH+PfP37c5EQmYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHWoCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECEShQoEAEChQoEIECBQoUiECBAgUiUKBAgQgUKFAgAgUKFIhAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECycBLRaBAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUCACBQoUiECBAgUiUKBAgQgUKFCgQAQKFCgQgQIFCkSgQIECEShQoEAEChQoEIECBQpEoECBAhEoUKBABAoUKBCBAgUKRKBAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUCACBQoUSAY+KgIFChQoEIECBQpEoECBAhEoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECBSJQoECBCBQoUCACBQoUiECBAgUiUKBAgQgUKFAgAgUKFIhAgQIFIlCgQIEIFChQIAIFChQoEIECBQpEoECBAhEoUKBABAoUKBCBAgUKRKBAgQIRKFCgQMIHtXKELqIRWCQAAAAASUVORK5CYII=";
+    const PIC_CUT: &str = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAHgCAMAAADjUkR2AAAADFBMVEXIHh4eyB4eHsjw8PAVNgmMAAAB8UlEQVR42u3QMQEAIAwDsAH+PfP37c5EQmYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHWoCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECEShQoEAEChQoEIECBQoUiECBAgUiUKBAgQgUKFAgAgUKFIhAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECycBLRaBAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUCACBQoUiECBAg==";
+
+    fn pack(name: &str, b64: &str) -> String {
+        format!("{},\"picture\":{{\"png\":\"{}\"}}}}", HEAD.replace("\"Pic\"", &format!("\"{}\"", name)), b64)
+    }
+
+    #[test]
+    fn a_skin_with_a_picture_is_loaded_and_one_whose_picture_cannot_be_read_is_refused() {
+        let d = std::env::temp_dir().join(format!("l99_skins_pic_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Good.json"), pack("Good Pic", PIC)).unwrap();
+        std::fs::write(d.join("Cut.json"), pack("Cut Pic", PIC_CUT)).unwrap();
+        let (skins, problems) = load_dir(&d);
+        assert_eq!(skins.len(), 1, "{:?}", problems);
+        assert_eq!(skins[0].name, "Good Pic");
+        assert!(skins[0].picture.is_some());
+        assert!(problems.iter().any(|p| p.starts_with("Cut.json: the picture cannot be read")), "{:?}", problems);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_size_limit_of_a_skin_file_leaves_room_for_a_picture() {
+        assert!(MAX_FILE_BYTES >= 160 * 1024);
+        assert!((pack("Good Pic", PIC).len() as u64) < MAX_FILE_BYTES);
     }
 }

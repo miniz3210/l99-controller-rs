@@ -20,6 +20,7 @@ struct Args {
     clip: bool,
     text: bool,
     status: bool,
+    bg_dim: Option<i32>,
     name: Option<String>,
 }
 
@@ -42,6 +43,7 @@ fn parse_args() -> Result<Args, String> {
         clip: true,
         text: true,
         status: true,
+        bg_dim: None,
         name: None,
     };
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -59,6 +61,7 @@ fn parse_args() -> Result<Args, String> {
             "--clip-glass" => a.clip = on_off(key, &val)?,
             "--text" => a.text = on_off(key, &val)?,
             "--status" => a.status = on_off(key, &val)?,
+            "--bg-dim" => a.bg_dim = Some(val.trim().parse::<i32>().map_err(|_| format!("--bg-dim must be a whole number from 0 to 100, got {}", val))?.max(0).min(100)),
             "--name" => a.name = Some(val),
             other => return Err(format!("unknown argument {}", other)),
         }
@@ -95,6 +98,8 @@ fn run() -> Result<i32, String> {
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {}", a.out.display(), e))?;
     let mut opts = PageOptions::new();
     opts.glass = a.glass;
+    opts.bg_dim = a.bg_dim.unwrap_or_else(|| lay.bg_dim.unwrap_or(l99_core::pages::DEFAULT_BG_DIM));
+    println!("BG_DIM={}", opts.bg_dim);
     opts.clip_glass = a.clip;
     opts.text = a.text;
     opts.status_values = a.status;

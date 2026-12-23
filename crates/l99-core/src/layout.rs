@@ -63,8 +63,6 @@ pub struct Brick {
     pub label: String,
     pub label_enabled: bool,
     pub label_position: String,
-    /// per-brick Glass flag as saved (the renderer uses the single global Glass switch instead)
-    pub glass_saved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,9 +226,8 @@ pub fn parse_layout(root: &Value) -> Result<(PageSpec, Diagnostics), String> {
         let label = get_s(o, &["static_label", "label"]).unwrap_or_default();
         let label_enabled = get_b(o, &["label_enabled"]).unwrap_or(true);
         let label_position = get_s(o, &["label_position"]).unwrap_or_else(|| "bottom".to_string());
-        let glass_saved = get_b(o, &["glass_enabled"]).unwrap_or(false);
         max_row = max_row.max(y + h);
-        spec.bricks.push(Brick { btn, position, x, y, w, h, icon, label, label_enabled, label_position, glass_saved });
+        spec.bricks.push(Brick { btn, position, x, y, w, h, icon, label, label_enabled, label_position });
     }
     if spec.bricks.is_empty() {
         return Err("the bricks array is empty".to_string());
@@ -304,7 +301,6 @@ mod tests {
         assert_eq!(s.bricks[1].position, 5);
         assert_eq!(s.bricks[0].label, "Open URL");
         assert!(s.bricks[0].icon.starts_with("asset:"));
-        assert!(s.bricks[0].glass_saved);
     }
 
     #[test]

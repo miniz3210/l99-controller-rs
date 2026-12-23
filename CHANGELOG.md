@@ -36,3 +36,10 @@
 - R18 (installed executable D30D1DAEDEED7672DF5E70FC022522CD5BA968589A71502AA7A7BA7B2D18044F): the drawing section of the prompt in crates\l99-plugin\src\bin\aula_l99_opendeck.rs says that the visible area of a drawn picture is the square about -57 to 57. This change and the documents of this update are NOT committed yet; commit only on explicit request, with named files.
 - docs\PROJECT_HANDOVER.md has the rounds table, the findings S1 to S11, the open items and the Git state; docs\SKINS.md the format; docs\PLUGIN.md the dialogs, the delete route and the 30 second skin list cache.
 <!-- L99-DOC-SYNC-R7 END -->
+
+<!-- L99-DOC-SYNC-R8 BEGIN -->
+## 2026-12-23 - Doc Sync R8 (Skin work: rounds R19a to R6)
+- Run L99-DOCSYNC-R8-RELEASE-20261223-184340-01a2a437. Documents written: docs\SKINS.md, docs\PLUGIN.md, docs\ARCHITECTURE.md, README.md, docs\PROJECT_HANDOVER.md and this file in the Rust repository; CHANGELOG.md and docs\AULA_L99_SKIN_WORK_HANDOVER_20261223.md in the project repository. No code, no exe, no git write, no device.
+- Installed exe at the time: BCE09BE6 (first 8); newest installing run: L99-BAR-R6-RELEASE-20261223-125601-01a2a2f9. The rounds table of the handover was generated from the run logs.
+- Not done: modifying an existing skin (R7); the Real-Time Data page positions (S2); the flash readiness report (S3); Effects; the soft edge of the see-through status bar; a flash of a skin with a picture. Commit and push of the Rust repository wait for the owner.
+<!-- L99-DOC-SYNC-R8 END -->

@@ -9,7 +9,7 @@
 
 use l99_core::skin;
 use l99_plugin::designer_render::{default_backend, ensure_fonts, png_size, render_page22_with, render_pages_with, resolve_fonts, Backend};
-use l99_plugin::glass::{effective_page22, home_effective};
+use l99_plugin::glass::{global_or_default, home_effective};
 use l99_plugin::firmware_build::build_trusted;
 use std::path::{Path, PathBuf};
 
@@ -105,8 +105,8 @@ fn run() -> Result<i32, String> {
         }
     }
     if let Some(l) = layout.as_ref() {
-        let v = read_json(l)?;
-        let glass = effective_page22(l.parent().unwrap_or(Path::new(".")), &v);
+        let _ = read_json(l)?;
+        let glass = global_or_default(l.parent().unwrap_or(Path::new(".")));
         let dir = out.join("page22");
         match render_page22_with(default_backend(), &tools_dir, &fonts_dir, &assets, l, &dir, &skin_name, glass) {
             Ok(log) => {

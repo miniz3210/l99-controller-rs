@@ -103,11 +103,19 @@ pub struct SkinParams {
     pub tile: Option<TileStyle>,
     /// Skin Pack v2 static gauge frames of the Real-Time Data page.
     pub gauge: GaugeStyles,
+    /// Skin Pack v2 background picture under every page (a gradient and shapes); None for the five built-in skins, for version 1 files and for packs without one.
+    pub background: Option<&'static Background>,
+    /// Skin Pack v2 picture under every page (a 320 x 480 PNG, drawn first); None for the built-in skins, for version 1 files and for packs without one.
+    pub picture: Option<&'static Picture>,
+    /// Skin Pack v2 colour of the small header lines (the line above the page title, the code at the top right and its underline); None means `secondary`.
+    pub title: Option<Rgb>,
+    /// Skin Pack v2: how much the top status bar covers the picture behind it, in percent (10 to 100); 100 is solid (the default).
+    pub status_opacity: u8,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn builtin(name: &'static str, mode: SkinMode, bar: BarShape, bg: Rgb, panel: Rgb, rim: Rgb, accent: Rgb, secondary: Rgb, text: Rgb, sub: Rgb) -> SkinParams {
-    SkinParams { name, mode, bar, bg, panel, rim, accent, secondary, text, sub, tile: None, gauge: GaugeStyles::default() }
+    SkinParams { name, mode, bar, bg, panel, rim, accent, secondary, text, sub, tile: None, gauge: GaugeStyles::default(), background: None, picture: None, title: None, status_opacity: 100 }
 }
 
 /// The five built-in skins, in the order of the current Skins tab.
@@ -220,7 +228,7 @@ const COLOUR_FIELDS: [&str; 7] = ["bg", "panel", "rim", "accent", "secondary", "
 // ---------------------------------------------------------------------------------------------------- Skin Pack v2
 /// The schema that adds `tile` and `gauge` to a Skin Pack. Version 1 files stay valid and unchanged.
 pub const SCHEMA_V2: &str = "l99-skin-pack-v2";
-const V2_EXTRA: [&str; 2] = ["tile", "gauge"];
+const V2_EXTRA: [&str; 6] = ["tile", "gauge", "background", "picture", "title", "status_opacity"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileShape {
@@ -284,11 +292,14 @@ pub struct TileStyle {
     pub inset: u8,
     /// strength of the Page 22 icon colour in percent (50 to 100): the icons are drawn in a mix of the tile colour and the accent colour; 100 is the accent colour
     pub icon_tone: u8,
+    /// how much of a tile's body covers what is behind it, in percent (10 to 100): 100 is solid (the default), less lets the background picture of the skin show through.
+    /// The outline, the glow, the icons and the text keep their full strength.
+    pub opacity: u8,
 }
 
 impl Default for TileStyle {
     fn default() -> TileStyle {
-        TileStyle { shape: TileShape::Rounded, corner: 8, border: 2, aspect: TileAspect::Fill, fill: TileFill::Flat, shadow: TileShadow::Off, inset: 0, icon_tone: 100 }
+        TileStyle { shape: TileShape::Rounded, corner: 8, border: 2, aspect: TileAspect::Fill, fill: TileFill::Flat, shadow: TileShadow::Off, inset: 0, icon_tone: 100, opacity: 100 }
     }
 }
 
@@ -369,6 +380,10 @@ fn parse_v2_extras(o: &serde_json::Map<String, Value>, problems: &mut Vec<String
                             Some(n) => st.inset = n,
                             None => problems.push("tile.inset must be a whole number from 0 to 8".to_string()),
                         },
+                        "opacity" => match int_in(v, 10, 100) {
+                            Some(n) => st.opacity = n,
+                            None => problems.push("tile.opacity must be a whole number from 10 to 100".to_string()),
+                        },
                         "icon_tone" => match int_in(v, 50, 100) {
                             Some(n) => st.icon_tone = n,
                             None => problems.push("tile.icon_tone must be a whole number from 50 to 100".to_string()),
@@ -388,7 +403,7 @@ fn parse_v2_extras(o: &serde_json::Map<String, Value>, problems: &mut Vec<String
                             Some("glow") => st.shadow = TileShadow::Glow,
                             _ => problems.push("tile.shadow must be none or glow".to_string()),
                         },
-                        other => problems.push(format!("unknown tile field '{}' (known fields: shape, corner, border, inset, aspect, fill, shadow, icon_tone)", other)),
+                        other => problems.push(format!("unknown tile field '{}' (known fields: shape, corner, border, inset, aspect, fill, shadow, icon_tone, opacity)", other)),
                     }
                 }
                 tile = Some(st);
@@ -512,8 +527,51 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
         }
     }
     let (tile, gauge) = if is_v2_schema(o) { parse_v2_extras(o, &mut problems) } else { (None, GaugeStyles::default()) };
+    let background = if is_v2_schema(o) { parse_background_field(o, &mut problems) } else { None };
+    let picture = if is_v2_schema(o) { parse_picture_field(o, &mut problems) } else { None };
+    if picture.is_some() {
+        if let Some(b) = background {
+            if b.gradient.is_some() {
+                problems.push("background.gradient cannot be combined with a picture (the gradient would cover it); use shapes with an alpha instead".to_string());
+            }
+        }
+    }
+    let title: Option<Rgb> = if is_v2_schema(o) {
+        match o.get("title") {
+            None => None,
+            Some(v) => match v.as_str().and_then(parse_hex) {
+                Some(c) => Some(c),
+                None => {
+                    problems.push("title must be a colour like #1a2b3c".to_string());
+                    None
+                }
+            },
+        }
+    } else {
+        None
+    };
+    let status_opacity: u8 = if is_v2_schema(o) {
+        match o.get("status_opacity") {
+            None => 100,
+            Some(v) => match int_in(v, 10, 100) {
+                Some(n) => n,
+                None => {
+                    problems.push("status_opacity must be a whole number from 10 to 100".to_string());
+                    100
+                }
+            },
+        }
+    } else {
+        100
+    };
     if cols.len() == COLOUR_FIELDS.len() {
         problems.extend(rule_problems(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6]));
+        if let Some(t) = title {
+            let r = contrast(t, cols[0]);
+            if r < 3.0 {
+                problems.push(format!("title: contrast {:.2}:1 against bg is below 3.0:1", r));
+            }
+        }
     }
     if !problems.is_empty() || mode.is_none() || cols.len() != COLOUR_FIELDS.len() {
         if problems.is_empty() {
@@ -536,6 +594,10 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
         sub: cols[6],
         tile,
         gauge,
+        background,
+        picture,
+        title,
+        status_opacity,
     })
 }
 
@@ -1251,5 +1313,985 @@ mod v2_tests_r8 {
         assert!(p.iter().any(|x| x.contains("unknown gauge field 'speed' (known fields: cpu, gpu, cpu_art, gpu_art)")), "{:?}", p);
         let dim = pack(GOOD).replace("#f2f5f9", "#6b7d8a");
         assert!(parse_skin_pack(&dim).expect_err("refused").iter().any(|x| x.starts_with("text on panel")));
+    }
+}
+
+// ---- Skin Pack v2, round 19b: a background picture under every page (`background`) -----------------------------------------------------------------
+/// Most shapes in one background.
+pub const BG_MAX_SHAPES: usize = 100;
+/// Most glow shapes in one background (a glow fades out smoothly: every glow adds many shades, which makes the page picture of the screen larger).
+pub const BG_MAX_GLOWS: usize = 6;
+/// Fewest, most and default number of visible bands of a gradient.
+pub const BG_STEPS_MIN: i32 = 2;
+pub const BG_STEPS_MAX: i32 = 64;
+pub const BG_STEPS_DEFAULT: i32 = 24;
+
+/// The direction of a gradient: vertical runs from the top to the bottom, horizontal from the left to the right, diagonal from the top left corner to the
+/// bottom right corner, radial from the middle of the page to the corners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BgGradientKind {
+    Vertical,
+    Horizontal,
+    Diagonal,
+    Radial,
+}
+
+/// A gradient of `steps` visible bands from the colour `from` to the colour `to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BgGradient {
+    pub kind: BgGradientKind,
+    pub from: ArtColour,
+    pub to: ArtColour,
+    pub steps: i32,
+}
+
+/// One shape of a background. Lengths are stored in tenths of a pixel and angles in tenths of a degree (523 is 52.3); (0, 0) is the top left corner of the
+/// 320 x 480 screen, x goes right and y goes down. `alpha` is a whole percent from 5 to 100. A `strength` is stored in tenths of a percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BgShape {
+    Rect { x: i32, y: i32, w: i32, h: i32, radius: i32, fill: bool, line: i32, alpha: i32, c: ArtColour },
+    Line { x1: i32, y1: i32, x2: i32, y2: i32, w: i32, alpha: i32, c: ArtColour },
+    Circle { x: i32, y: i32, r: i32, fill: bool, line: i32, alpha: i32, c: ArtColour },
+    Dots { x: i32, y: i32, w: i32, h: i32, step: i32, size: i32, alpha: i32, c: ArtColour },
+    Hatch { x: i32, y: i32, w: i32, h: i32, step: i32, angle: i32, line: i32, alpha: i32, c: ArtColour },
+    Glow { x: i32, y: i32, r: i32, spread: i32, strength: i32, alpha: i32, c: ArtColour },
+    Polygon { pts: [(i32, i32); 12], n: usize, fill: bool, line: i32, alpha: i32, c: ArtColour },
+}
+
+/// The background of a skin: an optional gradient and a list of shapes drawn on top of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Background {
+    pub gradient: Option<BgGradient>,
+    pub shapes: Vec<BgShape>,
+}
+
+static BG_STORE: std::sync::Mutex<Vec<&'static Background>> = std::sync::Mutex::new(Vec::new());
+
+/// A parsed background is kept for the life of the program (a few kilobytes at most) so that a skin stays cheap to clone; the same background is stored once.
+fn bg_intern(b: Background) -> &'static Background {
+    let mut store = BG_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    for s in store.iter() {
+        if **s == b {
+            return *s;
+        }
+    }
+    let leaked: &'static Background = Box::leak(Box::new(b));
+    store.push(leaked);
+    leaked
+}
+
+/// A colour that is given under any key (from, to) read with the rules of the shape colour.
+fn bg_colour(v: &serde_json::Value, errs: &mut Vec<String>, at: &str) -> ArtColour {
+    let mut m = ArtObject::new();
+    m.insert("color".to_string(), v.clone());
+    art_colour(&m, errs, at)
+}
+
+/// The optional `alpha` of a shape: a whole percent from 5 to 100, default 100.
+fn bg_alpha(o: &ArtObject, errs: &mut Vec<String>, at: &str) -> i32 {
+    match o.get("alpha") {
+        None => 100,
+        Some(v) => match v.as_f64() {
+            Some(x) if x.is_finite() && x.fract() == 0.0 && x >= 5.0 && x <= 100.0 => x as i32,
+            _ => {
+                errs.push(format!("{}: 'alpha' must be a whole number from 5 to 100 (percent)", at));
+                100
+            }
+        },
+    }
+}
+
+fn bg_shape(v: &serde_json::Value, idx: usize, errs: &mut Vec<String>) -> Option<BgShape> {
+    let at = format!("shape {}", idx + 1);
+    let o = match v.as_object() {
+        Some(o) => o,
+        None => {
+            errs.push(format!("{}: must be an object with a 'shape' field", at));
+            return None;
+        }
+    };
+    let kind = match o.get("shape").and_then(|x| x.as_str()) {
+        Some(k) => k.trim().to_lowercase(),
+        None => {
+            errs.push(format!("{}: 'shape' is missing (rect, line, circle, dots, hatch, glow or polygon)", at));
+            return None;
+        }
+    };
+    let before = errs.len();
+    let shape = match kind.as_str() {
+        "rect" => {
+            art_keys(o, &["shape", "x", "y", "w", "h", "radius", "fill", "line", "alpha", "color"], errs, &at);
+            let x = art_num(o, "x", -40.0, 360.0, errs, &at);
+            let y = art_num(o, "y", -40.0, 520.0, errs, &at);
+            let w = art_num(o, "w", 1.0, 400.0, errs, &at);
+            let h = art_num(o, "h", 1.0, 520.0, errs, &at);
+            let radius = art_opt(o, "radius", 0.0, 100.0, 0, errs, &at);
+            let fill = art_bool(o, "fill", true, errs, &at);
+            let line = art_opt(o, "line", 0.5, 40.0, 10, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x, y, w, h) {
+                (Some(x), Some(y), Some(w), Some(h)) => Some(BgShape::Rect { x, y, w, h, radius, fill, line, alpha, c }),
+                _ => None,
+            }
+        }
+        "line" => {
+            art_keys(o, &["shape", "x1", "y1", "x2", "y2", "w", "alpha", "color"], errs, &at);
+            let x1 = art_num(o, "x1", -40.0, 360.0, errs, &at);
+            let y1 = art_num(o, "y1", -40.0, 520.0, errs, &at);
+            let x2 = art_num(o, "x2", -40.0, 360.0, errs, &at);
+            let y2 = art_num(o, "y2", -40.0, 520.0, errs, &at);
+            let w = art_num(o, "w", 0.5, 40.0, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x1, y1, x2, y2, w) {
+                (Some(x1), Some(y1), Some(x2), Some(y2), Some(w)) => Some(BgShape::Line { x1, y1, x2, y2, w, alpha, c }),
+                _ => None,
+            }
+        }
+        "circle" => {
+            art_keys(o, &["shape", "x", "y", "r", "fill", "line", "alpha", "color"], errs, &at);
+            let x = art_num(o, "x", -40.0, 360.0, errs, &at);
+            let y = art_num(o, "y", -40.0, 520.0, errs, &at);
+            let r = art_num(o, "r", 0.5, 400.0, errs, &at);
+            let fill = art_bool(o, "fill", true, errs, &at);
+            let line = art_opt(o, "line", 0.5, 40.0, 10, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x, y, r) {
+                (Some(x), Some(y), Some(r)) => Some(BgShape::Circle { x, y, r, fill, line, alpha, c }),
+                _ => None,
+            }
+        }
+        "dots" => {
+            art_keys(o, &["shape", "x", "y", "w", "h", "step", "size", "alpha", "color"], errs, &at);
+            let x = art_num(o, "x", -40.0, 360.0, errs, &at);
+            let y = art_num(o, "y", -40.0, 520.0, errs, &at);
+            let w = art_num(o, "w", 1.0, 400.0, errs, &at);
+            let h = art_num(o, "h", 1.0, 520.0, errs, &at);
+            let step = art_num(o, "step", 4.0, 200.0, errs, &at);
+            let size = art_num(o, "size", 0.5, 20.0, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x, y, w, h, step, size) {
+                (Some(x), Some(y), Some(w), Some(h), Some(step), Some(size)) => Some(BgShape::Dots { x, y, w, h, step, size, alpha, c }),
+                _ => None,
+            }
+        }
+        "hatch" => {
+            art_keys(o, &["shape", "x", "y", "w", "h", "step", "angle", "line", "alpha", "color"], errs, &at);
+            let x = art_num(o, "x", -40.0, 360.0, errs, &at);
+            let y = art_num(o, "y", -40.0, 520.0, errs, &at);
+            let w = art_num(o, "w", 1.0, 400.0, errs, &at);
+            let h = art_num(o, "h", 1.0, 520.0, errs, &at);
+            let step = art_num(o, "step", 3.0, 200.0, errs, &at);
+            let angle = art_opt(o, "angle", 0.0, 180.0, 450, errs, &at);
+            let line = art_opt(o, "line", 0.5, 40.0, 10, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x, y, w, h, step) {
+                (Some(x), Some(y), Some(w), Some(h), Some(step)) => Some(BgShape::Hatch { x, y, w, h, step, angle, line, alpha, c }),
+                _ => None,
+            }
+        }
+        "glow" => {
+            art_keys(o, &["shape", "x", "y", "r", "spread", "strength", "alpha", "color"], errs, &at);
+            let x = art_num(o, "x", -40.0, 360.0, errs, &at);
+            let y = art_num(o, "y", -40.0, 520.0, errs, &at);
+            let r = art_opt(o, "r", 0.0, 200.0, 0, errs, &at);
+            let spread = art_num(o, "spread", 1.0, 300.0, errs, &at);
+            let strength = art_opt(o, "strength", 5.0, 100.0, 600, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let c = art_colour(o, errs, &at);
+            match (x, y, spread) {
+                (Some(x), Some(y), Some(spread)) => Some(BgShape::Glow { x, y, r, spread, strength, alpha, c }),
+                _ => None,
+            }
+        }
+        "polygon" => {
+            art_keys(o, &["shape", "points", "fill", "line", "alpha", "color"], errs, &at);
+            let c = art_colour(o, errs, &at);
+            let fill = art_bool(o, "fill", true, errs, &at);
+            let line = art_opt(o, "line", 0.5, 40.0, 10, errs, &at);
+            let alpha = bg_alpha(o, errs, &at);
+            let mut pts = [(0i32, 0i32); 12];
+            let mut n = 0usize;
+            let mut ok = false;
+            if let Some(list) = o.get("points").and_then(|p| p.as_array()) {
+                if list.len() >= 3 && list.len() <= 12 {
+                    ok = true;
+                    for p in list.iter() {
+                        let xy = p.as_array().filter(|a| a.len() == 2);
+                        match xy {
+                            Some(a) => {
+                                let x = art_value(&a[0], "points", -40.0, 360.0, errs, &at);
+                                let y = art_value(&a[1], "points", -40.0, 520.0, errs, &at);
+                                match (x, y) {
+                                    (Some(x), Some(y)) => {
+                                        pts[n] = (x, y);
+                                        n += 1;
+                                    }
+                                    _ => ok = false,
+                                }
+                            }
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if !ok {
+                errs.push(format!("{}: 'points' must be a list of 3 to 12 points like [x, y], x from -40 to 360 and y from -40 to 520", at));
+                None
+            } else {
+                Some(BgShape::Polygon { pts, n, fill, line, alpha, c })
+            }
+        }
+        other => {
+            errs.push(format!("{}: unknown shape '{}' (known shapes: rect, line, circle, dots, hatch, glow, polygon)", at, other));
+            None
+        }
+    };
+    if errs.len() != before {
+        None
+    } else {
+        shape
+    }
+}
+
+fn bg_gradient(v: &serde_json::Value, errs: &mut Vec<String>) -> Option<BgGradient> {
+    let at = "background.gradient";
+    let o = match v.as_object() {
+        Some(o) => o,
+        None => {
+            errs.push(format!("{} must be an object like kind, from, to, steps", at));
+            return None;
+        }
+    };
+    let before = errs.len();
+    art_keys(o, &["kind", "from", "to", "steps"], errs, at);
+    let kind = match o.get("kind").and_then(|k| k.as_str()).map(|k| k.trim().to_lowercase()).as_deref() {
+        Some("vertical") => Some(BgGradientKind::Vertical),
+        Some("horizontal") => Some(BgGradientKind::Horizontal),
+        Some("diagonal") => Some(BgGradientKind::Diagonal),
+        Some("radial") => Some(BgGradientKind::Radial),
+        _ => {
+            errs.push(format!("{}: 'kind' must be vertical, horizontal, diagonal or radial", at));
+            None
+        }
+    };
+    let from = match o.get("from") {
+        Some(v) => Some(bg_colour(v, errs, at)),
+        None => {
+            errs.push(format!("{}: 'from' is missing (a colour name or a hex colour)", at));
+            None
+        }
+    };
+    let to = match o.get("to") {
+        Some(v) => Some(bg_colour(v, errs, at)),
+        None => {
+            errs.push(format!("{}: 'to' is missing (a colour name or a hex colour)", at));
+            None
+        }
+    };
+    let steps = match o.get("steps") {
+        None => Some(BG_STEPS_DEFAULT),
+        Some(_) => art_int(o, "steps", BG_STEPS_MIN as i64, BG_STEPS_MAX as i64, errs, at),
+    };
+    if errs.len() != before {
+        return None;
+    }
+    match (kind, from, to, steps) {
+        (Some(kind), Some(from), Some(to), Some(steps)) => Some(BgGradient { kind, from, to, steps }),
+        _ => None,
+    }
+}
+
+/// The `background` object of a version 2 pack. Every problem is added to `problems` (the first twenty).
+fn parse_background_field(o: &serde_json::Map<String, Value>, problems: &mut Vec<String>) -> Option<&'static Background> {
+    let b = o.get("background")?;
+    let m = match b.as_object() {
+        Some(m) => m,
+        None => {
+            problems.push("background must be an object with a gradient and/or a list of shapes".to_string());
+            return None;
+        }
+    };
+    let mut errs: Vec<String> = Vec::new();
+    art_keys(m, &["gradient", "shapes"], &mut errs, "background");
+    if !m.contains_key("gradient") && !m.contains_key("shapes") {
+        errs.push("background: give a 'gradient', a list of 'shapes', or both".to_string());
+    }
+    let mut gradient: Option<BgGradient> = None;
+    if let Some(g) = m.get("gradient") {
+        gradient = bg_gradient(g, &mut errs);
+    }
+    let mut shapes: Vec<BgShape> = Vec::new();
+    if let Some(sv) = m.get("shapes") {
+        match sv.as_array() {
+            None => errs.push("background.shapes must be a list of shapes".to_string()),
+            Some(arr) => {
+                if arr.is_empty() {
+                    errs.push("background.shapes must hold at least one shape (or leave it out)".to_string());
+                } else if arr.len() > BG_MAX_SHAPES {
+                    errs.push(format!("background.shapes has {} shapes, at most {} are allowed", arr.len(), BG_MAX_SHAPES));
+                } else {
+                    for (i, s) in arr.iter().enumerate() {
+                        if let Some(x) = bg_shape(s, i, &mut errs) {
+                            shapes.push(x);
+                        }
+                        if errs.len() >= 20 {
+                            errs.push("more problems follow; only the first ones are listed".to_string());
+                            break;
+                        }
+                    }
+                    let glows = shapes.iter().filter(|s| matches!(s, BgShape::Glow { .. })).count();
+                    if glows > BG_MAX_GLOWS {
+                        errs.push(format!("background has {} glow shapes, at most {} are allowed", glows, BG_MAX_GLOWS));
+                    }
+                }
+            }
+        }
+    }
+    if !errs.is_empty() {
+        for e in errs {
+            if e.starts_with("background") {
+                problems.push(e);
+            } else {
+                problems.push(format!("background.{}", e));
+            }
+        }
+        return None;
+    }
+    Some(bg_intern(Background { gradient, shapes }))
+}
+
+#[cfg(test)]
+mod v2_tests_r19b {
+    use super::*;
+
+    const HEAD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Bg","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8""##;
+
+    fn with(background: &str) -> String {
+        format!("{},\"background\":{}}}", HEAD, background)
+    }
+
+    fn problems_of(text: &str) -> Vec<String> {
+        parse_skin_pack(text).expect_err("must be refused")
+    }
+
+    /// The same example that the prompt of the Skin dialog shows to the AI.
+    const EXAMPLE: &str = r##"{"gradient":{"kind":"vertical","from":"#0b0f14","to":"#1d1233","steps":24},"shapes":[{"shape":"glow","x":260,"y":70,"r":10,"spread":90,"strength":45,"color":"accent"},{"shape":"dots","x":0,"y":120,"w":320,"h":360,"step":20,"size":1,"color":"dim","alpha":50},{"shape":"line","x1":0,"y1":420,"x2":320,"y2":380,"w":1.5,"color":"rim","alpha":40}]}"##;
+
+    #[test]
+    fn the_example_of_the_prompt_is_accepted_and_every_shape_kind_is_read() {
+        let sk = parse_skin_pack(&with(EXAMPLE)).expect("accepted");
+        let b = sk.background.expect("a background");
+        let g = b.gradient.expect("a gradient");
+        assert_eq!(g.kind, BgGradientKind::Vertical);
+        assert_eq!(g.steps, 24);
+        assert_eq!(b.shapes.len(), 3);
+        let all = r##"{"shapes":[{"shape":"rect","x":0,"y":120,"w":320,"h":2,"color":"rim"},{"shape":"line","x1":0,"y1":0,"x2":320,"y2":480,"w":2,"color":"#ff00aa"},{"shape":"circle","x":160,"y":240,"r":120,"fill":false,"line":2,"color":"accent","alpha":30},{"shape":"dots","x":0,"y":0,"w":320,"h":480,"step":16,"size":1,"color":"dim"},{"shape":"hatch","x":0,"y":0,"w":320,"h":480,"step":14,"angle":45,"line":1,"color":"dim"},{"shape":"glow","x":10,"y":10,"spread":50,"color":"bright"},{"shape":"polygon","points":[[10,300],[310,260],[310,480],[10,480]],"color":"panel"}]}"##;
+        let sk2 = parse_skin_pack(&with(all)).expect("accepted");
+        assert_eq!(sk2.background.expect("a background").shapes.len(), 7);
+    }
+
+    #[test]
+    fn a_skin_without_a_background_has_none_and_the_built_in_skins_too() {
+        let plain = format!("{}}}", HEAD);
+        assert!(parse_skin_pack(&plain).expect("accepted").background.is_none());
+        for s in all().iter() {
+            assert!(s.background.is_none(), "{}", s.name);
+        }
+    }
+
+    #[test]
+    fn a_version_1_file_may_not_carry_a_background() {
+        let v1 = with(EXAMPLE).replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = problems_of(&v1);
+        assert!(p.iter().any(|x| x.contains("unknown field 'background'")), "{:?}", p);
+    }
+
+    #[test]
+    fn the_rules_of_a_background_are_checked_and_every_problem_is_named() {
+        let p = problems_of(&with(r##"{}"##));
+        assert!(p.iter().any(|x| x.contains("give a 'gradient', a list of 'shapes', or both")), "{:?}", p);
+        let p = problems_of(&with(r##"{"gradient":{"kind":"vertical","from":"#000000","to":"#111111","steps":1}}"##));
+        assert!(p.iter().any(|x| x.contains("'steps' must be a whole number from 2 to 64")), "{:?}", p);
+        let p = problems_of(&with(r##"{"gradient":{"kind":"sideways","from":"#000000","to":"#111111"}}"##));
+        assert!(p.iter().any(|x| x.contains("'kind' must be vertical, horizontal, diagonal or radial")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":[{"shape":"rect","x":0,"y":0,"w":10,"h":10,"color":"accent","speed":3}]}"##));
+        assert!(p.iter().any(|x| x.contains("unknown field 'speed'")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":[{"shape":"rect","x":0,"y":0,"w":10,"h":10,"color":"accent","alpha":3}]}"##));
+        assert!(p.iter().any(|x| x.contains("'alpha' must be a whole number from 5 to 100")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":[{"shape":"circle","x":0,"y":0,"r":900,"color":"accent"}]}"##));
+        assert!(p.iter().any(|x| x.contains("'r' must be a number from 0.5 to 400")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":[{"shape":"spiral","x":0,"y":0}]}"##));
+        assert!(p.iter().any(|x| x.contains("unknown shape 'spiral'")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":[]}"##));
+        assert!(p.iter().any(|x| x.contains("at least one shape")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":[{"shape":"polygon","points":[[1,1],[2,2]],"color":"accent"}]}"##));
+        assert!(p.iter().any(|x| x.contains("'points' must be a list of 3 to 12 points")), "{:?}", p);
+        let p = problems_of(&with(r##"{"shapes":"none"}"##));
+        assert!(p.iter().any(|x| x.contains("must be a list of shapes")), "{:?}", p);
+    }
+
+    #[test]
+    fn the_size_of_a_background_is_limited() {
+        let one = r##"{"shape":"line","x1":0,"y1":0,"x2":10,"y2":10,"w":1,"color":"accent"}"##;
+        let many = vec![one; BG_MAX_SHAPES + 1].join(",");
+        let p = problems_of(&with(&format!("{{\"shapes\":[{}]}}", many)));
+        assert!(p.iter().any(|x| x.contains("at most 100 are allowed")), "{:?}", p);
+        let ok = vec![one; BG_MAX_SHAPES].join(",");
+        assert!(parse_skin_pack(&with(&format!("{{\"shapes\":[{}]}}", ok))).is_ok());
+        let glow = r##"{"shape":"glow","x":10,"y":10,"spread":50,"color":"accent"}"##;
+        let seven = vec![glow; BG_MAX_GLOWS + 1].join(",");
+        let p = problems_of(&with(&format!("{{\"shapes\":[{}]}}", seven)));
+        assert!(p.iter().any(|x| x.contains("glow shapes, at most 6 are allowed")), "{:?}", p);
+        let six = vec![glow; BG_MAX_GLOWS].join(",");
+        assert!(parse_skin_pack(&with(&format!("{{\"shapes\":[{}]}}", six))).is_ok());
+    }
+
+    #[test]
+    fn the_same_background_is_stored_once_and_the_readability_rules_still_apply() {
+        let a = parse_skin_pack(&with(EXAMPLE)).expect("accepted").background.expect("a background");
+        let b = parse_skin_pack(&with(EXAMPLE)).expect("accepted").background.expect("a background");
+        assert!(std::ptr::eq(a, b), "the same picture must be interned once");
+        let dim = with(EXAMPLE).replace("#f2f5f9", "#6b7d8a");
+        assert!(parse_skin_pack(&dim).expect_err("refused").iter().any(|x| x.starts_with("text on panel")));
+    }
+}
+
+// ---- Skin Pack v2, round PIC-R2: a picture under every page (`picture`) ---------------------------------------------------------------------------
+/// The size of the screen: a picture is exactly this big.
+pub const PIC_W: usize = 320;
+pub const PIC_H: usize = 480;
+/// Most colours in the palette of a picture (the screen picture is RGB565 and one chunk of it holds 256 colours).
+pub const PIC_MAX_COLOURS: usize = 64;
+/// Largest PNG file, in bytes after the base64 text is decoded.
+pub const PIC_MAX_PNG_BYTES: usize = 120_000;
+
+/// The picture of a skin: the bytes of a PNG file (320 x 480 pixels, 8 bits per pixel, a palette of 1 to 64 colours). The pixels are read by the renderer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub png: Vec<u8>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({} bytes)", self.png.len())
+    }
+}
+
+static PIC_STORE: std::sync::Mutex<Vec<&'static Picture>> = std::sync::Mutex::new(Vec::new());
+
+/// A parsed picture is kept for the life of the program so that a skin stays cheap to clone; the same picture is stored once.
+fn pic_intern(p: Picture) -> &'static Picture {
+    let mut store = PIC_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    for s in store.iter() {
+        if **s == p {
+            return *s;
+        }
+    }
+    let leaked: &'static Picture = Box::leak(Box::new(p));
+    store.push(leaked);
+    leaked
+}
+
+fn b64_val(c: u8) -> Option<u8> {
+    match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Standard base64 with the = padding at the end and nothing else (no spaces, no line breaks); None when the text is not exactly that.
+pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() % 4 != 0 {
+        return None;
+    }
+    let groups = b.len() / 4;
+    let mut out: Vec<u8> = Vec::with_capacity(groups * 3);
+    for g in 0..groups {
+        let q = &b[g * 4..g * 4 + 4];
+        let pad = if g + 1 == groups { q.iter().rev().take_while(|c| **c == b'=').count() } else { 0 };
+        if pad > 2 {
+            return None;
+        }
+        let mut v: u32 = 0;
+        for (i, c) in q.iter().enumerate() {
+            let x: u32 = if i >= 4 - pad { 0 } else { b64_val(*c)? as u32 };
+            v = (v << 6) | x;
+        }
+        out.push((v >> 16) as u8);
+        if pad < 2 {
+            out.push((v >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(v as u8);
+        }
+    }
+    Some(out)
+}
+
+fn be32(b: &[u8], o: usize) -> usize {
+    ((b[o] as usize) << 24) | ((b[o + 1] as usize) << 16) | ((b[o + 2] as usize) << 8) | (b[o + 3] as usize)
+}
+
+/// Checks the header and the palette of a picture. The picture data itself is read (and checked) when the skin is loaded by the renderer.
+fn check_picture_png(b: &[u8]) -> Result<(), String> {
+    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if b.len() < 33 || b[..8] != SIG {
+        return Err("is not a PNG file".to_string());
+    }
+    if be32(b, 8) != 13 || &b[12..16] != b"IHDR" {
+        return Err("has no PNG header".to_string());
+    }
+    let (w, h) = (be32(b, 16), be32(b, 20));
+    if w != PIC_W || h != PIC_H {
+        return Err(format!("must be {} x {} pixels, it is {} x {}", PIC_W, PIC_H, w, h));
+    }
+    if b[24] != 8 || b[25] != 3 {
+        return Err("must be an indexed PNG with 8 bits per pixel (a palette picture)".to_string());
+    }
+    if b[28] != 0 {
+        return Err("must not be interlaced".to_string());
+    }
+    let mut pos = 8usize;
+    let mut plte: Option<usize> = None;
+    let mut idat = false;
+    while pos + 8 <= b.len() {
+        let len = be32(b, pos);
+        let kind = &b[pos + 4..pos + 8];
+        if kind == b"PLTE" {
+            plte = Some(len);
+        } else if kind == b"IDAT" {
+            idat = true;
+        }
+        let next = pos.saturating_add(12).saturating_add(len);
+        if next > b.len() {
+            break;
+        }
+        pos = next;
+    }
+    match plte {
+        Some(n) if n % 3 == 0 && n >= 3 && n / 3 <= PIC_MAX_COLOURS => {}
+        Some(n) => return Err(format!("has {} palette colours, 1 to {} are allowed", n / 3, PIC_MAX_COLOURS)),
+        None => return Err("has no palette".to_string()),
+    }
+    if !idat {
+        return Err("has no picture data".to_string());
+    }
+    Ok(())
+}
+
+/// The `picture` object of a version 2 pack: {"png": "<base64 text of a PNG file>"}. Every problem is added to `problems`.
+fn parse_picture_field(o: &serde_json::Map<String, Value>, problems: &mut Vec<String>) -> Option<&'static Picture> {
+    let p = o.get("picture")?;
+    let m = match p.as_object() {
+        Some(m) => m,
+        None => {
+            problems.push("picture must be an object like {\"png\": \"<base64 text of a PNG file>\"}".to_string());
+            return None;
+        }
+    };
+    let mut ok = true;
+    for k in m.keys() {
+        if k != "png" {
+            problems.push(format!("picture: unknown field '{}' (the only field is png)", k));
+            ok = false;
+        }
+    }
+    let text = match m.get("png").and_then(|t| t.as_str()) {
+        Some(t) => t,
+        None => {
+            problems.push("picture.png must be the base64 text of a PNG file".to_string());
+            return None;
+        }
+    };
+    if !ok {
+        return None;
+    }
+    let bytes = match base64_decode(text) {
+        Some(b) => b,
+        None => {
+            problems.push("picture.png is not valid base64 text (letters, digits, + and /, with = at the end, no spaces or line breaks)".to_string());
+            return None;
+        }
+    };
+    if bytes.len() > PIC_MAX_PNG_BYTES {
+        problems.push(format!("picture.png is {} bytes, at most {} are allowed; use fewer colours", bytes.len(), PIC_MAX_PNG_BYTES));
+        return None;
+    }
+    if let Err(e) = check_picture_png(&bytes) {
+        problems.push(format!("picture.png {}", e));
+        return None;
+    }
+    Some(pic_intern(Picture { png: bytes }))
+}
+
+#[cfg(test)]
+mod v2_tests_pic {
+    use super::*;
+
+    const HEAD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Pic","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8""##;
+    const PIC: &str = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAHgCAMAAADjUkR2AAAADFBMVEXIHh4eyB4eHsjw8PAVNgmMAAAB8UlEQVR42u3QMQEAIAwDsAH+PfP37c5EQmYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHWoCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECEShQoEAEChQoEIECBQoUiECBAgUiUKBAgQgUKFAgAgUKFIhAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECycBLRaBAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUCACBQoUiECBAgUiUKBAgQgUKFCgQAQKFCgQgQIFCkSgQIECEShQoEAEChQoEIECBQpEoECBAhEoUKBABAoUKBCBAgUKRKBAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUCACBQoUSAY+KgIFChQoEIECBQpEoECBAhEoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECBSJQoECBCBQoUCACBQoUiECBAgUiUKBAgQgUKFAgAgUKFIhAgQIFIlCgQIEIFChQIAIFChQoEIECBQpEoECBAhEoUKBABAoUKBCBAgUKRKBAgQIRKFCgQMIHtXKELqIRWCQAAAAASUVORK5CYII=";
+    const PIC_SMALL: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAADFBMVEXIHh4eyB4eHsjw8PAVNgmMAAAAGklEQVR42mNgoAJgRAPkCDChAXIEmNEAGQIAeBABgWNCjaoAAAAASUVORK5CYII=";
+    const PIC_65: &str = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAHgCAMAAADjUkR2AAAAw1BMVEUAAAADBQcGCg4JDxUMFBwPGSMSHioVIzEYKDgbLT8eMkYhN00kPFQnQVsqRmItS2kwUHAzVXc2Wn45X4U8ZIw/aZNCbppFc6FIeKhLfa9OgrZRh71UjMRXkctaltJdm9lgoOBjpedmqu5pr/VstPxvuQNyvgp1wxF4yBh7zR9+0iaB1y2E3DSH4TuK5kKN60mQ8FCT9VeW+l6Z/2WcBGyfCXOiDnqlE4GoGIirHY+uIpaxJ520LKS3Mau6NrK9O7nAQMCl9FDEAAAD6UlEQVR42u3c1VUYAAAEsMPdtbi7Q9FC2X8qhrjHXzJIEjoDVDJIJUNUMkwlI1QySiVjVDJOJRNUMkklU1QyTSUzVDJLJXNUMk8lC1SySCVLVLJMJStUskola1SyTiV/qGSDSjapZItKtqlkh0p2qWSPSvap5IBKDqnkiEqOqeSESk6p5IxKzqnkgkouqeSKSq6p5IZKbqnkjkruqeSBSh6p5IlK/lLJM5W8UMkrlbxRyTuVfFDJPyr5pJIvKvlPJd9UBIoCRgGjgFHAiIBRwChgFDAiYBQwChgFjAgYBYwCRgEjAkYBo4BRwIiAUcAoYBQwImAUMAoYBYwIGAWMAkYBIwJGAaOAUcCIgFHAKGAUMCJgFDAKGAWMAkYEjAJGAaOAEQGjgFHAKGBEwChgFDAKGBEwChgFjAJGBIwCRgGjgBEBo4BRwChgRMAoYBQwChgRMAoYBYwCRgSMAkYBo4ARAaOAUcAoYETAKGAUMAoYBYwIGAWMAkYBIwJGAaOAUcCIgFHAKGAUMCJgFDAKGAWMCBgFjAJGASMCRgGjgFHAiIBRwChgFDAiYBQwChgFjAgYBYwCRgEjAkYBo4BRwChgRMAoYBQwChgRMAoYBYwCRgSMAkYBo4ARAaOAUcAoYETAKGAUMAoYETAKGAWMAkYEjAJGAaOAEQGjgFHAKGBEwChgFDAKGBEwChgFjAJGBIwCRgGjgFHAiIBRwChgFDAiYBQwChgFjAgYBYwCRgEjAkYBo4BRwIiAUcAoYBQwImAUMAoYBYwIGAWMAkYBIwJGAaOAUcCIgFHAKGAUMCJgFDAKGAWMAkYEjAJGAaOAEQGjgFHAKGBEwChgFDAKGBEwChgFjAJGBIwCRgGjgBEBo4BRwChgRMAoYBQwChgRMAoYBYwCRgSMAkYBo4ARAaOAUcAoYETAKGAUMAoYBYwIGAWMAkYBIwJGAaOAUcCIgFHAKGAUMCJgFDAKGAWMCBgFjAJGASMCRgGjgFHAiIBRwChgFDAiYBQwChgFjAgYBYwCRgEjAkYBo4BRwChgRMAoYBQwChgRMAoYBYwCRgSMAkYBo4ARAaOAUcAoYETAKGAUMAoYETAKGAWMAkYEjAJGAaOAEQGjgFHAKGBEwChgFDAKGBEwChgFjAJGBIwCRgGjgFHAiIBRwChgFDAiYBQwChgFjAgYBYwCRgEjAkYBo4BRwIiAUcAoYBQwImAUMAoYBYwIGAWMAkYBIwJGAaOAUcCIgFHAKGAUMCJgFDAKGAWMAkYEjAJGAaOAEQGjgFHAKGBEwChgFDAKGBEwChgFjAJGBIwCRgGjgBEBo4BRwChgRMD4S34ALuGTOSP5gGQAAAAASUVORK5CYII=";
+    const PIC_CUT: &str = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAHgCAMAAADjUkR2AAAADFBMVEXIHh4eyB4eHsjw8PAVNgmMAAAB8UlEQVR42u3QMQEAIAwDsAH+PfP37c5EQmYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHWoCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECEShQoEAEChQoEIECBQoUiECBAgUiUKBAgQgUKFAgAgUKFIhAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUKBABAoUKBCBAgUKRKBAgQIRKFCgQAQKFCgQgQIFCkSgQIECycBLRaBAgQIFIlCgQIEIFChQIAIFChSIQIECBSJQoECBCBQoUCACBQoUiECBAg==";
+
+    fn with_picture(b64: &str) -> String {
+        format!("{},\"picture\":{{\"png\":\"{}\"}}}}", HEAD, b64)
+    }
+
+    fn problems_of(text: &str) -> Vec<String> {
+        parse_skin_pack(text).expect_err("must be refused")
+    }
+
+    #[test]
+    fn base64_is_decoded_exactly_and_everything_else_is_refused() {
+        assert_eq!(base64_decode("TWFu").unwrap(), b"Man".to_vec());
+        assert_eq!(base64_decode("TWE=").unwrap(), b"Ma".to_vec());
+        assert_eq!(base64_decode("TQ==").unwrap(), b"M".to_vec());
+        assert_eq!(base64_decode("aGVsbG8gd29ybGQh").unwrap(), b"hello world!".to_vec());
+        assert!(base64_decode("").is_none());
+        assert!(base64_decode("TWF").is_none(), "the length is not a multiple of 4");
+        assert!(base64_decode("TW Fu").is_none(), "a space");
+        assert!(base64_decode("TWF\nu===").is_none());
+        assert!(base64_decode("TW==TWFu").is_none(), "padding in the middle");
+        assert!(base64_decode("T===").is_none(), "three padding characters");
+        assert!(base64_decode("TW-u").is_none(), "the URL alphabet is not accepted");
+    }
+
+    #[test]
+    fn a_picture_of_the_right_size_and_palette_is_accepted_and_kept_once() {
+        let sk = parse_skin_pack(&with_picture(PIC)).expect("accepted");
+        let p = sk.picture.expect("a picture");
+        assert_eq!(p.png, base64_decode(PIC).unwrap());
+        assert_eq!(&p.png[..8], &[0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let again = parse_skin_pack(&with_picture(PIC)).expect("accepted").picture.expect("a picture");
+        assert!(std::ptr::eq(p, again), "the same picture must be interned once");
+        assert!(sk.background.is_none());
+    }
+
+    #[test]
+    fn a_skin_without_a_picture_has_none_and_so_have_the_built_in_skins() {
+        let plain = format!("{}}}", HEAD);
+        assert!(parse_skin_pack(&plain).expect("accepted").picture.is_none());
+        for s in all().iter() {
+            assert!(s.picture.is_none(), "{}", s.name);
+        }
+    }
+
+    #[test]
+    fn a_version_1_file_may_not_carry_a_picture() {
+        let v1 = with_picture(PIC).replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = problems_of(&v1);
+        assert!(p.iter().any(|x| x.contains("unknown field 'picture'")), "{:?}", p);
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_used_is_refused_with_the_reason() {
+        let p = problems_of(&format!("{},\"picture\":\"abc\"}}", HEAD));
+        assert!(p.iter().any(|x| x.contains("picture must be an object")), "{:?}", p);
+        let p = problems_of(&format!("{},\"picture\":{{\"png\":\"{}\",\"x\":1}}}}", HEAD, PIC));
+        assert!(p.iter().any(|x| x.contains("unknown field 'x'")), "{:?}", p);
+        let p = problems_of(&format!("{},\"picture\":{{}}}}", HEAD));
+        assert!(p.iter().any(|x| x.contains("picture.png must be the base64 text")), "{:?}", p);
+        let p = problems_of(&with_picture("%%%%"));
+        assert!(p.iter().any(|x| x.contains("not valid base64")), "{:?}", p);
+        let p = problems_of(&with_picture("aGVsbG8gd29ybGQh"));
+        assert!(p.iter().any(|x| x.contains("is not a PNG file")), "{:?}", p);
+        let p = problems_of(&with_picture(PIC_SMALL));
+        assert!(p.iter().any(|x| x.contains("must be 320 x 480 pixels, it is 16 x 16")), "{:?}", p);
+        let p = problems_of(&with_picture(PIC_65));
+        assert!(p.iter().any(|x| x.contains("has 65 palette colours, 1 to 64 are allowed")), "{:?}", p);
+    }
+
+    #[test]
+    fn a_picture_that_is_too_big_is_refused() {
+        let mut big = base64_decode(PIC).unwrap();
+        big.resize(PIC_MAX_PNG_BYTES + 1, 0);
+        let mut text = String::new();
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for c in big.chunks(3) {
+            let n = ((c[0] as u32) << 16) | ((*c.get(1).unwrap_or(&0) as u32) << 8) | (*c.get(2).unwrap_or(&0) as u32);
+            text.push(A[((n >> 18) & 63) as usize] as char);
+            text.push(A[((n >> 12) & 63) as usize] as char);
+            text.push(if c.len() > 1 { A[((n >> 6) & 63) as usize] as char } else { '=' });
+            text.push(if c.len() > 2 { A[(n & 63) as usize] as char } else { '=' });
+        }
+        let p = problems_of(&with_picture(&text));
+        assert!(p.iter().any(|x| x.contains("at most 120000 are allowed")), "{:?}", p);
+    }
+
+    #[test]
+    fn a_gradient_cannot_be_combined_with_a_picture_but_shapes_can() {
+        let bg_grad = r##""background":{"gradient":{"kind":"vertical","from":"#000000","to":"#111111"}}"##;
+        let bg_shapes = r##""background":{"shapes":[{"shape":"rect","x":0,"y":0,"w":50,"h":50,"color":"accent","alpha":50}]}"##;
+        let both = |bg: &str| format!("{},\"picture\":{{\"png\":\"{}\"}},{}}}", HEAD, PIC, bg);
+        let p = problems_of(&both(bg_grad));
+        assert!(p.iter().any(|x| x.contains("cannot be combined with a picture")), "{:?}", p);
+        let sk = parse_skin_pack(&both(bg_shapes)).expect("accepted");
+        assert!(sk.picture.is_some() && sk.background.is_some());
+    }
+
+    #[test]
+    fn a_picture_that_is_cut_off_passes_the_header_check_but_not_the_decoder_of_the_renderer() {
+        let sk = parse_skin_pack(&with_picture(PIC_CUT));
+        assert!(sk.is_ok(), "the header and the palette are fine; the renderer finds the missing data: {:?}", sk.err());
+    }
+}
+
+// ---- round R4: the automatic suggestion of `tile.opacity` ---------------------------------------------------------------------------------------------
+/// The cells of the Home page that carry a label (x, y, width, height): the eight apps of the saved layout of the owner's keyboard and the four keys of the function bar.
+/// Measured on the pictures of the real renderer (a grid 296 pixels wide from x 12 with 8 pixel gaps, rows from y 90, 281.5 pixels of rows, the bar at y 376).
+pub fn home_label_cells() -> Vec<(usize, usize, usize, usize)> {
+    let (cols, rows) = (12.0f64, 3.0f64);
+    let cw = (296.0 - (cols - 1.0) * 8.0) / cols;
+    let rh = (281.5 - (rows - 1.0) * 8.0) / rows;
+    let bricks: [(f64, f64, f64, f64); 8] = [(0.0, 0.0, 6.0, 1.0), (6.0, 0.0, 6.0, 1.0), (0.0, 1.0, 3.0, 1.0), (3.0, 1.0, 3.0, 1.0), (6.0, 1.0, 3.0, 1.0), (9.0, 1.0, 3.0, 1.0), (0.0, 2.0, 3.0, 1.0), (3.0, 2.0, 3.0, 1.0)];
+    let mut out: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for (x, y, w, h) in bricks.iter() {
+        out.push(((12.0 + x * (cw + 8.0)) as usize, (90.0 + y * (rh + 8.0)) as usize, (w * cw + (w - 1.0) * 8.0) as usize, (h * rh + (h - 1.0) * 8.0) as usize));
+    }
+    for q in 0..4usize {
+        out.push((12 + 74 * q + 3, 376, 68, 88));
+    }
+    out
+}
+
+/// The lowest tile opacity (percent, `lo` to 100) at which light text on every key of the Home page still has a contrast of `target` or more against what shows behind it.
+/// `pic` is the 320 x 480 picture as RGB (153,600 x 3 values), `bg` the page colour, `panel` the tile colour, `text` the text colour, `dim` the Background dimming in percent.
+/// What is behind the label of a key is the picture dimmed towards the page colour, mixed with the panel colour by the opacity. A light text is hardest to read on the
+/// brightest part behind it: the 95th percentile of the lower third of the key is used, so that a single star or glint does not decide.
+/// More see-through is better for showing the picture, so the answer is the smallest opacity that still reads well; when even a solid tile does not (it cannot happen with
+/// a text that passes the rules of the skin), 100 is returned.
+pub fn suggest_opacity(pic: &[f32], bg: Rgb, panel: Rgb, text: Rgb, dim: i32, target: f64, lo: u8) -> u8 {
+    if pic.len() != 320 * 480 * 3 {
+        return 100;
+    }
+    let lo = lo.max(10).min(100);
+    let k = dim.max(0).min(100) as f32 / 100.0;
+    let cells = home_label_cells();
+    let lt = luminance(text);
+    // the lightness of every pixel as shown (picture dimmed towards bg) is needed again for every opacity: compute the dimmed picture once
+    let mut shown = vec![0.0f32; pic.len()];
+    for i in 0..pic.len() / 3 {
+        for c in 0..3 {
+            let (p, b) = (pic[i * 3 + c], [bg[0], bg[1], bg[2]][c]);
+            shown[i * 3 + c] = p * (1.0 - k) + b * k;
+        }
+    }
+    let mut best: u8 = 100;
+    let mut op = 100i32;
+    while op >= lo as i32 {
+        let f = op as f32 / 100.0;
+        let mut worst = f64::MAX;
+        for (x, y, w, h) in cells.iter() {
+            let by = y + (*h as f64 * 0.62) as usize;
+            let bh = ((*h as f64 * 0.33) as usize).max(1);
+            let mut lums: Vec<f64> = Vec::with_capacity(w * bh);
+            for yy in by..(by + bh).min(480) {
+                for xx in *x..(x + w).min(320) {
+                    let i = yy * 320 + xx;
+                    let mix = [shown[i * 3] * (1.0 - f) + panel[0] * f, shown[i * 3 + 1] * (1.0 - f) + panel[1] * f, shown[i * 3 + 2] * (1.0 - f) + panel[2] * f];
+                    lums.push(luminance(mix));
+                }
+            }
+            if lums.is_empty() {
+                continue;
+            }
+            lums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            // the 95th percentile with linear interpolation (the same as numpy.percentile)
+            let pos = 0.95 * (lums.len() - 1) as f64;
+            let (i0, frac) = (pos.floor() as usize, pos - pos.floor());
+            let l95 = if i0 + 1 < lums.len() { lums[i0] + (lums[i0 + 1] - lums[i0]) * frac } else { lums[i0] };
+            let (hi_l, lo_l) = if lt >= l95 { (lt, l95) } else { (l95, lt) };
+            let c = (hi_l + 0.05) / (lo_l + 0.05);
+            if c < worst {
+                worst = c;
+            }
+        }
+        if worst >= target {
+            best = op as u8;
+            op -= 1;
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod v2_tests_suggest {
+    use super::*;
+
+    fn flat_picture(v: f32) -> Vec<f32> {
+        vec![v; 320 * 480 * 3]
+    }
+
+    const BG: Rgb = [20.0, 22.0, 30.0];
+    const PANEL: Rgb = [36.0, 40.0, 54.0];
+    const TEXT: Rgb = [245.0, 247.0, 250.0];
+
+    #[test]
+    fn there_are_twelve_cells_of_the_home_page_inside_the_screen() {
+        let c = home_label_cells();
+        assert_eq!(c.len(), 12);
+        for (x, y, w, h) in c.iter() {
+            assert!(*w > 0 && *h > 0 && x + w <= 320 && y + h <= 480, "{} {} {} {}", x, y, w, h);
+        }
+        assert_eq!(c[0], (12, 90, 144, 88), "Play: the left half of the first row");
+        assert_eq!(c[11], (12 + 74 * 3 + 3, 376, 68, 88), "the last key of the bar");
+    }
+
+    #[test]
+    fn a_dark_picture_may_be_as_see_through_as_allowed() {
+        assert_eq!(suggest_opacity(&flat_picture(30.0), BG, PANEL, TEXT, 30, 4.5, 25), 25);
+        assert_eq!(suggest_opacity(&flat_picture(30.0), BG, PANEL, TEXT, 30, 4.5, 40), 40, "the lower limit is respected");
+    }
+
+    #[test]
+    fn a_bright_picture_needs_a_more_solid_tile_and_the_answer_reads_well_but_one_step_less_does_not() {
+        let pic = flat_picture(230.0);
+        let op = suggest_opacity(&pic, BG, PANEL, TEXT, 16, 4.5, 25);
+        assert!(op > 25 && op < 100, "{}", op);
+        // check the claim with the arithmetic of the contrast itself: at `op` the text reads with 4.5, one percent more see-through it does not
+        let behind = |o: u8| -> Rgb {
+            let f = o as f32 / 100.0;
+            let shown = [230.0 * 0.84 + BG[0] * 0.16, 230.0 * 0.84 + BG[1] * 0.16, 230.0 * 0.84 + BG[2] * 0.16];
+            [shown[0] * (1.0 - f) + PANEL[0] * f, shown[1] * (1.0 - f) + PANEL[1] * f, shown[2] * (1.0 - f) + PANEL[2] * f]
+        };
+        assert!(contrast(TEXT, behind(op)) >= 4.5, "{}", contrast(TEXT, behind(op)));
+        assert!(contrast(TEXT, behind(op - 1)) < 4.5, "{}", contrast(TEXT, behind(op - 1)));
+    }
+
+    #[test]
+    fn a_stronger_dimming_allows_a_more_see_through_tile() {
+        let pic = flat_picture(230.0);
+        let a = suggest_opacity(&pic, BG, PANEL, TEXT, 0, 4.5, 25);
+        let b = suggest_opacity(&pic, BG, PANEL, TEXT, 50, 4.5, 25);
+        let c = suggest_opacity(&pic, BG, PANEL, TEXT, 100, 4.5, 25);
+        assert!(a >= b && b >= c, "{} {} {}", a, b, c);
+        assert_eq!(c, 25, "a picture dimmed to nothing is the page colour");
+    }
+
+    #[test]
+    fn one_bright_spot_does_not_decide_but_a_bright_area_does() {
+        let mut pic = flat_picture(30.0);
+        // one white pixel in the lower third of the first key
+        let i = (90 + 70) * 320 + 40;
+        for c in 0..3 {
+            pic[i * 3 + c] = 255.0;
+        }
+        assert_eq!(suggest_opacity(&pic, BG, PANEL, TEXT, 0, 4.5, 25), 25, "one pixel is below the 95th percentile");
+        // a bright band over the lower third of the first key
+        for y in 90 + 56..90 + 85 {
+            for x in 12..150 {
+                for c in 0..3 {
+                    pic[(y * 320 + x) * 3 + c] = 255.0;
+                }
+            }
+        }
+        assert!(suggest_opacity(&pic, BG, PANEL, TEXT, 0, 4.5, 25) > 25);
+    }
+
+    #[test]
+    fn a_picture_of_the_wrong_size_gives_a_solid_tile() {
+        assert_eq!(suggest_opacity(&[0.0; 10], BG, PANEL, TEXT, 30, 4.5, 25), 100);
+    }
+}
+
+#[cfg(test)]
+mod v2_tests_opacity {
+    use super::*;
+
+    const BASE: &str = r##"{"schema":"l99-skin-pack-v2","name":"Clear","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8","tile":{"shape":"rounded","corner":12,"border":2,"opacity":55}}"##;
+
+    #[test]
+    fn opacity_is_read_checked_and_defaults_to_solid() {
+        assert_eq!(parse_skin_pack(BASE).expect("valid").tile.expect("a tile style").opacity, 55);
+        let none = BASE.replace(",\"opacity\":55", "");
+        assert_eq!(parse_skin_pack(&none).expect("valid").tile.expect("a tile style").opacity, 100);
+        assert_eq!(TileStyle::default().opacity, 100);
+        for ok in [10, 11, 99, 100] {
+            let text = BASE.replace("\"opacity\":55", &format!("\"opacity\":{}", ok));
+            assert_eq!(parse_skin_pack(&text).expect("valid").tile.expect("a tile style").opacity, ok);
+        }
+        for bad in ["9", "0", "101", "-5", "55.5", "\"55\"", "true", "null"] {
+            let text = BASE.replace("\"opacity\":55", &format!("\"opacity\":{}", bad));
+            let p = parse_skin_pack(&text).expect_err("refused");
+            assert!(p.iter().any(|x| x.contains("tile.opacity must be a whole number from 10 to 100")), "{}: {:?}", bad, p);
+        }
+    }
+
+    #[test]
+    fn a_version_1_file_may_not_carry_a_tile_at_all_and_the_known_fields_name_opacity() {
+        let v1 = BASE.replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = parse_skin_pack(&v1).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("unknown field 'tile'")), "{:?}", p);
+        let typo = BASE.replace("\"opacity\":55", "\"opacty\":55");
+        let p = parse_skin_pack(&typo).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("known fields") && x.contains("opacity")), "{:?}", p);
+    }
+}
+
+
+#[cfg(test)]
+mod v2_tests_r6 {
+    use super::*;
+
+    const HEAD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Head","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8""##;
+
+    fn with(extra: &str) -> String {
+        format!("{}{}}}", HEAD, extra)
+    }
+
+    #[test]
+    fn title_is_read_and_is_optional() {
+        let sk = parse_skin_pack(&with(r##","title":"#ffd24a""##)).expect("valid");
+        assert_eq!(sk.title, Some([255.0, 210.0, 74.0]));
+        assert!(parse_skin_pack(&with("")).expect("valid").title.is_none());
+        for s in all().iter() {
+            assert!(s.title.is_none(), "{}", s.name);
+            assert_eq!(s.status_opacity, 100, "{}", s.name);
+        }
+    }
+
+    #[test]
+    fn title_must_be_a_readable_colour_and_a_version_1_file_may_not_carry_it() {
+        for bad in ["\"red\"", "\"#12\"", "12", "null", "\"#gggggg\""] {
+            let p = parse_skin_pack(&with(&format!(",\"title\":{}", bad))).expect_err("refused");
+            assert!(p.iter().any(|x| x.contains("title must be a colour like #1a2b3c")), "{}: {:?}", bad, p);
+        }
+        let p = parse_skin_pack(&with(r##","title":"#0c1016""##)).expect_err("refused");
+        assert!(p.iter().any(|x| x.starts_with("title: contrast")), "{:?}", p);
+        let v1 = with(r##","title":"#ffd24a""##).replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = parse_skin_pack(&v1).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("unknown field 'title'")), "{:?}", p);
+    }
+
+    #[test]
+    fn status_opacity_is_read_checked_and_defaults_to_solid() {
+        assert_eq!(parse_skin_pack(&with(",\"status_opacity\":55")).expect("valid").status_opacity, 55);
+        assert_eq!(parse_skin_pack(&with("")).expect("valid").status_opacity, 100);
+        for ok in [10, 11, 99, 100] {
+            assert_eq!(parse_skin_pack(&with(&format!(",\"status_opacity\":{}", ok))).expect("valid").status_opacity, ok);
+        }
+        for bad in ["9", "0", "101", "-5", "55.5", "\"55\"", "true", "null"] {
+            let p = parse_skin_pack(&with(&format!(",\"status_opacity\":{}", bad))).expect_err("refused");
+            assert!(p.iter().any(|x| x.contains("status_opacity must be a whole number from 10 to 100")), "{}: {:?}", bad, p);
+        }
+        let v1 = with(",\"status_opacity\":55").replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = parse_skin_pack(&v1).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("unknown field 'status_opacity'")), "{:?}", p);
     }
 }

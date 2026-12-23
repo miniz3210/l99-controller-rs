@@ -1,6 +1,15 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # Architecture
 
+<!-- L99-DOC-SYNC-R8 BEGIN -->
+### 2026-12-23: Doc Sync R8, what changed in the crates (rounds R19a to R6)
+
+- **l99-core** `skin.rs`: `Background` and its shapes, `Picture` (base64 reading, header and palette check; the pixels are read by the renderer), `title`, `status_opacity`, `tile.opacity`, `suggest_opacity` and `home_label_cells`; `pages.rs`: `HomeLayout.bg_dim`.
+- **l99-render** `gaugeart.rs`: `draw_background` (picture, gradient, shapes, then the dimming towards the page colour); `tilestyle.rs`: the key body takes the alpha of its opacity, panels written into the page are mixed with what is behind them, `status_snapshot` and `status_mix`; `pages.rs` and `page22.rs`: the glass is scaled by the key opacity, the header lines use `title`, the three status bar plates (Painter::plate, status_bar, status_plate) mix with the picture; `skins.rs`: a skin file may be 160 KB and a skin whose picture cannot be decoded is refused when it is loaded; the tools `render_pages` and `render_page22` take `--bg-dim`.
+- **l99-plugin** `glass.rs`: reads the saved Glass value and `bg_dim`; `fwbuild.rs`: the Page 22 picture and the pressed state of its buttons show the picture, and a Page 22 without a layout keeps the stock picture; `f10_trial`: `f10_body_limit`; the Designer file: the dialogs and the routes above.
+- Order of drawing of a page: the picture, the background gradient, the background shapes, the dimming, the status bar plate (mixed with what is under it), the status bar sprites, the header, the tiles and panels (with their glass).
+<!-- L99-DOC-SYNC-R8 END -->
+
 <!-- L99-DOC-SYNC-R7 BEGIN -->
 ### 2026-12-22: Doc Sync R7 checkpoint (Skin work: rounds R6 to R17 and R14B)
 
