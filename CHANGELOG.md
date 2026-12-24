@@ -43,3 +43,11 @@
 - Installed exe at the time: BCE09BE6 (first 8); newest installing run: L99-BAR-R6-RELEASE-20261223-125601-01a2a2f9. The rounds table of the handover was generated from the run logs.
 - Not done: modifying an existing skin (R7); the Real-Time Data page positions (S2); the flash readiness report (S3); Effects; the soft edge of the see-through status bar; a flash of a skin with a picture. Commit and push of the Rust repository wait for the owner.
 <!-- L99-DOC-SYNC-R8 END -->
+
+<!-- L99-DOC-SYNC-R9 BEGIN -->
+## 2026-12-24 - Doc Sync R9 (Skin work: rounds R9B to R9E) and the commit of their code
+- Run L99-DOCSYNC-R9-RELEASE-20261224-102004-01a2a790. Documents written: docs\SKINS.md, docs\PLUGIN.md, docs\ARCHITECTURE.md, README.md, docs\PROJECT_HANDOVER.md and this file in the Rust repository; CHANGELOG.md and docs\AULA_L99_SKIN_WORK_HANDOVER_20261224.md in the project repository. In the same step the six code files of rounds R9B to R9E and the six documents of the Rust repository were committed (message: Add AI-designed Real-Time Data page styles, bars and status bar lift; sync R9 docs) and pushed to main. No exe, no device, no firmware image; the project repository is not committed.
+- Installed exe at the time: 21D4578A (first 8); newest installing run: L99-P19-DESIGNER-R9E-RELEASE-20261224-095250-01a2a777. The tables of the handover were generated from the run logs.
+- Built in these rounds: Status Bar B in every preview; the data_page validator and its messages; the fix request button; data_style (boxes, rings) and bars; the firmware builder refuses a skin with a Real-Time Data layout.
+- Not done: the Real-Time Data page on the keyboard (art merge, moved readouts, CRC, flash); modifying an existing skin; Effects.
+<!-- L99-DOC-SYNC-R9 END -->

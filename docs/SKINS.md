@@ -1,5 +1,48 @@
 # Adding skins
 
+<!-- L99-DOC-SYNC-R9 BEGIN -->
+### 2026-12-24: Doc Sync R9, the Real-Time Data fields of Skin Pack v2 (rounds R4 to R9E)
+
+Two optional fields, version 2 only, used by the Designer preview (Render pages with skin) only. A skin that has one of them cannot be built into a firmware image (the firmware builder refuses it with a message), because the keyboard draws the readouts of Real-Time Data itself at fixed places. `data_style` and `data_page` cannot be in one file.
+
+**`data_style`: a fixed 2 x 2 arrangement, the AI designs only the look** (the current design)
+
+Arrangement in the preview (pixels of the 320 x 480 screen): the clock box at its stock place; the TEMP box (x 22, y 208, 124 x 76) and the HUMIDITY box (x 174, y 208, 124 x 76) side by side, each with a live bar under its value; the CPU ring and the GPU ring in cells of 124 x 124 (x 22 and x 174, y 292), the centre of a ring is the centre of the stock ring. No position, size or list of items can be written: such a field is refused.
+
+| Object | Field | Values |
+|---|---|---|
+| `boxes` (the clock, TEMP and HUMIDITY boxes) | `shape` | square, rounded, chamfer |
+| | `corner` | 0 to 16 |
+| | `border` | 1 to 4 |
+| | `opacity` | 10 to 100 |
+| | `glow` | none, glow |
+| | `edge` (outline colour) | rim, accent, secondary, text |
+| `bars` (optional; under TEMP and HUMIDITY, both alike) | `style` | solid, segments, slanted, chamfer, ticks |
+| | `count` | 4 to 40 (blocks or marks; no effect for solid) |
+| | `gap` | 1 to 4 |
+| | `height` | 4 to 12 |
+| | `cap` | none, arrow, notch |
+| | `frame` | none, lines, brackets |
+| | `track` (how visible the unlit part is) | 10 to 100 |
+| | `lit` | accent, secondary, rim, text |
+| `rings` (CPU and GPU) | `thickness` | 4 to 14 |
+| | `ticks`, `tick_len` | 0 to 24 scale marks, 2 to 8 px |
+| | `track`, `frame_opacity` | 10 to 100 |
+| | `lit` | accent, secondary, rim, text |
+| | `frame` | none, circle, box |
+| | `glow` | none, glow |
+| | `number` (the percentage in the middle) | text, accent, secondary |
+
+- `boxes` and `rings` must be there; every field inside is optional and a missing one gets a plain default (rounded, corner 12, border 2, opacity 100, no glow, edge rim; ring thickness 8, no ticks, track 30, lit accent, no frame; a plain solid bar of height 8). `bars` may be left out.
+- A bar is 100 px wide, 12 px from the left edge of its box, its bottom 10 px above the bottom of the box. The cap and the lean of slanted blocks are inside the 100 px. Every block is at least 3 px wide and marks are at least 3 px apart: the refusal says how many fit (for example at most 14 blocks with a gap of 4, at most 33 marks). The preview fills the TEMP bar on a scale of 0 to 50 degrees and the HUMIDITY bar from 0 to 100 percent.
+- The outer radius of a ring is 54 px, less the length of the scale marks plus 3 when there are marks.
+- Every refusal names the field and the value that was given.
+
+**`data_page`: the older free layout** (still accepted; the prompt no longer asks for it)
+
+`items` (the seven readouts time, weekday, date, temp, humidity, cpu, gpu, each once; `x`, `y`, `w`, `h`, `align`, `label`, `color`), `meters` (cpu and gpu: bar, segments or arc, with a box), `backing` (up to 8 darkened areas, each behind a readout and at most 40 percent of the page) and `decor` (up to 40 line, rect, bracket or ticks shapes). Rules: every box inside x 8 to 312 and y 86 to 472; readout boxes keep 4 px apart; every box must hold the glyphs that the keyboard draws (time 164 x 32, weekday 70 x 22, date 110 x 18, temperature 20 x 13, humidity 30 x 13, CPU and GPU 42 x 20, each with 2 px of air and room for its unit after the number (22 px for the degree sign, 16 for the percent sign of humidity, 22 for the percent sign of CPU and GPU); 4 px more in width and 12 px more in height with a label); a decor line keeps away from a readout box (the arms of a bracket are a quarter of its shorter side long, at least 4 px); colours need a contrast of 4.5 against bg. `size` is read for older answers and ignored (the glyphs have fixed sizes).
+<!-- L99-DOC-SYNC-R9 END -->
+
 <!-- L99-DOC-SYNC-R8 BEGIN -->
 ### 2026-12-23: Doc Sync R8, Skin Pack v2 as it is now (rounds R19a to R6)
 

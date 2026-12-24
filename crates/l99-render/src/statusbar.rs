@@ -681,6 +681,53 @@ pub fn draw_sprites(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams, st: &TbStat
     }
 }
 
+/// Status Bar B (R7): how far the whole bar moves up so that no ink of any sprite (every state, after the ARGB4444 rounding) reaches
+/// below row 23, two rows above the plate edge at row 25. One value per skin; the firmware build moves the records by the same amount.
+pub fn status_lift(fonts: &Fonts, sk: &SkinParams) -> i32 {
+    // The sprites depend on the drawing mode and the bar shape, not on the colours: one measurement per pair.
+    static CACHE: std::sync::Mutex<Vec<(String, i32)>> = std::sync::Mutex::new(Vec::new());
+    let key = format!("{:?}/{:?}", sk.mode, sk.bar);
+    if let Some((_, v)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) {
+        return *v;
+    }
+    let v = status_lift_measure(fonts, sk);
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).push((key, v));
+    v
+}
+
+fn status_lift_measure(fonts: &Fonts, sk: &SkinParams) -> i32 {
+    let mut top = i32::MAX;
+    let mut bottom = i32::MIN;
+    for p in catalogue(fonts, sk).iter() {
+        let mut layer = p.layer.clone();
+        quantise_argb4444(&mut layer);
+        let rows: Vec<i32> = if (ICON_DIGIT0..ICON_DIGIT0 + 10).contains(&p.icon) { vec![p.y, PCT_Y] } else { vec![p.y] };
+        for (i, &a) in layer.a.iter().enumerate() {
+            if a > 0.0 {
+                let r = (i / layer.w) as i32;
+                for y0 in rows.iter() {
+                    top = top.min(y0 + r);
+                    bottom = bottom.max(y0 + r);
+                }
+            }
+        }
+    }
+    if bottom == i32::MIN {
+        return 0;
+    }
+    (bottom - 23).max(0).min(top - 1).max(0)
+}
+
+/// The sprites as the screen shows them after the Status Bar B lift.
+pub fn draw_sprites_lifted(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams, st: &TbState) {
+    let lift = status_lift(fonts, sk);
+    for p in placed(fonts, sk, st).iter() {
+        let mut layer = p.layer.clone();
+        quantise_argb4444(&mut layer);
+        cv.over_layer(p.x, p.y - lift, &layer);
+    }
+}
+
 /// The same without the rounding (to see what the rounding changes).
 pub fn draw_sprites_raw(cv: &mut Canvas, fonts: &Fonts, sk: &SkinParams, st: &TbState) {
     for p in placed(fonts, sk, st).iter() {

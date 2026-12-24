@@ -2286,12 +2286,15 @@ var boxB=mk('div',{});mkw.appendChild(boxB);
 boxB.appendChild(mk('h4',{text:'B. Ask an AI for the look'}));
 boxB.appendChild(mk('p',{'class':'skp-note',text:'Copies a prompt for any AI chat (attach your picture to the chat too). The AI chooses the look of the keys; the colours stay the ones above. Paste its answer below: the Designer adds your picture and installs it.'}));
 var sty=mk('textarea',{id:'skpStyle',rows:'2','class':'skp-in',placeholder:'Optional: the look you want, in your own words (for example: Gundam, cold steel, red accents)'});boxB.appendChild(sty);
+var p19row=mk('div',{'class':'skp-row'});var p19Box=mk('input',{type:'checkbox',id:'skpP19'});p19Box.checked=true;var p19Lab=mk('label',{'for':'skpP19',text:'Also design the look of the Real-Time Data boxes and rings (Page 19) for this style'});p19row.appendChild(p19Box);p19row.appendChild(p19Lab);boxB.appendChild(p19row);
 var bcopy=mk('button',{type:'button','class':'skp-btn',id:'skpCopy',text:'Copy the prompt for an AI',style:'margin-top:6px'});boxB.appendChild(bcopy);
 var pmsg=mk('p',{'class':'skp-note',id:'skpCopyMsg','aria-live':'polite'});boxB.appendChild(pmsg);
 var ans=mk('textarea',{id:'skpAnswer',rows:'4','class':'skp-in',placeholder:'Paste the answer of the AI here. Text around the JSON and code fences are ignored.'});boxB.appendChild(ans);
 var binst=mk('button',{type:'button','class':'skp-btn pri',id:'skpInstall',text:'Check and install the answer',style:'margin-top:6px'});boxB.appendChild(binst);
 var imsg=mk('p',{'class':'skp-note',id:'skpInstallMsg','aria-live':'polite'});boxB.appendChild(imsg);
 var ipl=mk('ul',{'class':'skp-pl'});boxB.appendChild(ipl);
+var bfix=mk('button',{type:'button','class':'skp-btn',id:'skpFix',text:'Copy the error as a fix request',style:'display:none;margin-top:6px'});boxB.appendChild(bfix);
+var fxmsg=mk('p',{'class':'skp-note',id:'skpFixMsg','aria-live':'polite'});boxB.appendChild(fxmsg);
 document.body.appendChild(ov);
 function $(id){return document.getElementById(id);}
 function layoutOf(id){for(var i=0;i<LAYOUTS.length;i++)if(LAYOUTS[i].id===id)return LAYOUTS[i];return LAYOUTS[0];}
@@ -2511,6 +2514,19 @@ function post(text){
  return fetch('/api/f10/skin-import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:F10_TOKEN,json:text})}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}if(!j){throw new Error('The Designer answered '+r.status+' without a readable reply');}return j;});});}
 function showList(ul,list){ul.textContent='';(list||[]).forEach(function(p){ul.appendChild(mk('li',{text:p}));});}
 function say(el,t,kind){el.textContent=t;el.className='skp-note'+(kind==='ok'?' skp-ok':(kind==='err'?' skp-bad':''));}
+/* a refused answer of an AI: one text to paste back into the chat (the problems, the rule that matters and the refused answer), so that the AI fixes only what is listed */
+function offerFix(answerText,problems){
+ var NL=String.fromCharCode(10),L=[];
+ L.push('My program refused your skin. Fix ONLY the problems listed below and change nothing else: keep the look, the colours, the name and every value that is not mentioned. Reply with ONE JSON object inside ONE code block and nothing else.');
+ L.push('');
+ L.push('PROBLEMS ('+problems.length+'):');
+ problems.forEach(function(p,i){L.push((i+1)+'. '+p);});
+ L.push('');
+ L.push('HOW TO FIX: the numbers in a problem are pixels of the 320 x 480 screen and a box is written (x,y)-(x2,y2). Move or resize only the item that is named. After your change every value must stay inside the allowed list or range that the first instruction gives for it.');
+ L.push('');
+ L.push('YOUR ANSWER THAT WAS REFUSED:');
+ L.push(answerText);
+ PS.lastFix=L.join(NL);bfix.style.display='inline-block';fxmsg.textContent='';fxmsg.className='skp-note';}
 /* after an install: the same steps as the dialog "Create a skin with AI": the skin appears in the list and is selected, the server is asked whether it knows it */
 function afterInstall(j,msgEl,note){
  var ss=document.getElementById('skinSel'),has=false,i;
@@ -2620,15 +2636,28 @@ function buildPrompt(){
   L.push('EXAMPLE OF A VALID FILE (it shows the format only: do not copy its look. Its name Deck Dark is taken):');
   L.push(exampleSkin());
  }
+ if(p19Box.checked){
+ /* L99-P19-STYLE-R9E BEGIN */
+ L.push('');
+ L.push('PAGE 19 (REAL-TIME DATA): DESIGN THE LOOK OF ITS BOXES, BARS AND RINGS. The arrangement of this page is fixed and you do NOT choose any position or size: the clock box on top; below it two boxes side by side (TEMP on the left, HUMIDITY on the right), each with a live bar under its value; below them two rings side by side (CPU on the left, GPU on the right). In addition to the fields above, write a top-level data_style object that makes these boxes, bars and rings fit the picture and the look I asked for, like the loading bars and dials of a sci-fi HUD.');
+ L.push('- data_style.boxes (the clock box and the TEMP and HUMIDITY boxes): {shape, corner, border, opacity, glow, edge}. shape is square, rounded or chamfer (cut corners); corner is a whole number 0 to 16 (how round, or how deeply cut; no effect for square); border is 1 to 4 (outline width in px); opacity is 10 to 100 (how much of the box covers the picture: lower shows more of the picture, 60 to 85 is usual, use more over bright parts); glow is none or glow; edge is the colour of the outline: rim, accent, secondary or text.');
+ L.push('- data_style.bars (the bar under the value of TEMP and of HUMIDITY, both get the same look; it fills as the value rises): {style, count, gap, height, cap, frame, track, lit}. style is solid (one bar), segments (separate blocks), slanted (leaning blocks), chamfer (blocks with a cut corner) or ticks (thin marks); count is 4 to 40 (the number of blocks or marks; no effect for solid); gap is 1 to 4 (px between blocks); height is 4 to 12 (px); cap is the end of the bar: none, arrow or notch; frame is none, lines (a thin line above and below) or brackets (corner brackets at both ends); track is 10 to 100 (how visible the unlit part is); lit is the colour of the lit part: accent, secondary, rim or text. The bar is 100 px wide in all, so the blocks must fit: each block is at least 3 px wide (for example 12 blocks with a gap of 2; with a gap of 4 at most 14 blocks; at most 33 marks). The bars object is optional: a plain solid bar if you leave it out.');
+ L.push('- data_style.rings (the CPU and GPU rings): {thickness, ticks, tick_len, track, lit, frame, frame_opacity, glow, number}. thickness is 4 to 14 (px); ticks is 0 to 24 (scale marks around the ring, 0 = none) and tick_len 2 to 8 (px); track is 10 to 100 (how visible the unlit part of the ring is); lit is the colour of the lit part: accent, secondary, rim or text; frame is none, circle (a dark disc behind the ring) or box (a box like the boxes above, behind the ring); frame_opacity is 10 to 100 (for the circle only); glow is none or glow; number is the colour of the percentage in the middle: text, accent or secondary.');
+ L.push('Boxes and rings must be there; bars is optional; every field inside them is optional (a missing field gets a plain default). Use only the fields and values listed: NO other fields, NO x, y, w, h and NO list of items: the program refuses the skin otherwise. Make one consistent design in which the boxes, the bars and the rings belong together: for example sharp and technical = chamfer boxes, chamfer or slanted blocks with an arrow and a lines frame, ticks around a thin ring; soft and friendly = rounded boxes, a solid bar with a notch and no frame, a thick ring with glow.');
+ L.push('EXAMPLE OF THE data_style FORMAT ONLY (design your own values):');
+ L.push(JSON.stringify({data_style:{boxes:{shape:'chamfer',corner:8,border:2,opacity:70,glow:'none',edge:'accent'},bars:{style:'chamfer',count:12,gap:2,height:10,cap:'arrow',frame:'lines',track:30,lit:'accent'},rings:{thickness:8,ticks:12,tick_len:4,track:30,lit:'accent',frame:'circle',frame_opacity:40,glow:'glow',number:'text'}}}));
+ L.push('Note: this design is shown in the Designer preview (Render pages with skin); the keyboard picture does not use it yet.');
+ /* L99-P19-STYLE-R9E END */
+ }
  return L.join(NL);}
 function copyText(t,done){
  function fb(){var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('style','position:fixed;opacity:0');document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(ta);done(ok);}
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true);},fb);}else{fb();}}
 bcopy.addEventListener('click',function(){var t=buildPrompt();PS.lastPrompt=t;copyText(t,function(ok){say(pmsg,ok?(PS.cols?'Copied. Paste it into the AI chat and attach your picture.':'Copied. Paste it into the AI chat; it will draw the background too.'):'Could not copy automatically; the prompt is in window.L99_PIC.state.lastPrompt.',ok?'ok':'err');});});
 binst.addEventListener('click',function(){
- var raw=ans.value,a=raw.indexOf('{'),b=raw.lastIndexOf('}');showList(ipl,[]);
+ var raw=ans.value,a=raw.indexOf('{'),b=raw.lastIndexOf('}');showList(ipl,[]);bfix.style.display='none';fxmsg.textContent='';PS.lastFix=null;
  if(a<0||b<a){say(imsg,'No JSON object found. Paste the AI answer: it starts with { and ends with }.','err');return;}
- var obj=null,txt=raw.slice(a,b+1);try{obj=JSON.parse(txt);}catch(e0){var BS=String.fromCharCode(92),t2=txt.replace(new RegExp(BS+'s*['+BS+'r'+BS+'n]+'+BS+'s*','g'),'');try{obj=JSON.parse(t2);}catch(e){say(imsg,'That is not valid JSON: '+e0.message,'err');return;}}
+ var obj=null,txt=raw.slice(a,b+1);try{obj=JSON.parse(txt);}catch(e0){var BS=String.fromCharCode(92),t2=txt.replace(new RegExp(BS+'s*['+BS+'r'+BS+'n]+'+BS+'s*','g'),'');try{obj=JSON.parse(t2);}catch(e){say(imsg,'That is not valid JSON: '+e0.message,'err');offerFix(txt,['The JSON cannot be read: '+e0.message]);return;}}
  if(!obj||typeof obj!=='object'||Array.isArray(obj)){say(imsg,'The answer is not one JSON object.','err');return;}
  var hasPic=!!PS.cols,h=function(a){return P.hex(a);};
  if(hasPic&&!PS.png){say(imsg,'The picture file is not ready yet; wait a moment.','err');return;}
@@ -2644,7 +2673,8 @@ binst.addEventListener('click',function(){
  var text;try{text=hasPic?withPicture(obj):JSON.stringify(obj);}catch(e){say(imsg,'Could not build the skin: '+e.message,'err');return;}
  if(text.length>160*1024-1024){say(imsg,'The skin file would be '+Math.round(text.length/1024)+' KB; the limit is 160 KB.','err');return;}
  binst.disabled=true;say(imsg,'Checking...','');
- post(text).then(function(j){checkAll();if(j.error){say(imsg,j.error.replace(/[.]$/,'')+(j.problems&&j.problems.length?':':'.'),'err');showList(ipl,j.problems||[]);return;}ans.value='';afterInstall(j,imsg,how);}).catch(function(e){checkAll();say(imsg,'Could not install: '+e.message,'err');});});
+ post(text).then(function(j){checkAll();if(j.error){say(imsg,j.error.replace(/[.]$/,'')+(j.problems&&j.problems.length?':':'.'),'err');showList(ipl,j.problems||[]);offerFix(txt,(j.problems&&j.problems.length)?j.problems:[j.error]);return;}ans.value='';afterInstall(j,imsg,how);}).catch(function(e){checkAll();say(imsg,'Could not install: '+e.message,'err');});});
+bfix.addEventListener('click',function(){if(!PS.lastFix)return;copyText(PS.lastFix,function(ok){say(fxmsg,ok?'Copied. Paste it into the AI chat: it fixes only the listed problems.':'Could not copy automatically; the text is in window.L99_PIC.state.lastFix.',ok?'ok':'err');});});
 /* ---------- open and close ---------- */
 var opener=mk('button',{type:'button','class':'btn primary',id:'skpOpen',text:'Create a skin...',style:'width:100%'});
 var host=document.getElementById('skaOpen');if(host&&host.parentNode)host.parentNode.insertBefore(opener,host);

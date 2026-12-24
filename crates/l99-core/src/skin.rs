@@ -111,11 +111,15 @@ pub struct SkinParams {
     pub title: Option<Rgb>,
     /// Skin Pack v2: how much the top status bar covers the picture behind it, in percent (10 to 100); 100 is solid (the default).
     pub status_opacity: u8,
+    /// Skin Pack v2 (R4 preview): an AI-designed Real-Time Data layout. Preview only; the firmware image keeps the stock widget positions.
+    pub data_page: Option<&'static DataPageLayout>,
+    /// Skin Pack v2 (R9D): the look of the Real-Time Data boxes and rings in a fixed 2 x 2 arrangement; Designer preview only.
+    pub data_style: Option<&'static DataStyle>,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn builtin(name: &'static str, mode: SkinMode, bar: BarShape, bg: Rgb, panel: Rgb, rim: Rgb, accent: Rgb, secondary: Rgb, text: Rgb, sub: Rgb) -> SkinParams {
-    SkinParams { name, mode, bar, bg, panel, rim, accent, secondary, text, sub, tile: None, gauge: GaugeStyles::default(), background: None, picture: None, title: None, status_opacity: 100 }
+    SkinParams { name, mode, bar, bg, panel, rim, accent, secondary, text, sub, tile: None, gauge: GaugeStyles::default(), background: None, picture: None, title: None, status_opacity: 100, data_page: None, data_style: None }
 }
 
 /// The five built-in skins, in the order of the current Skins tab.
@@ -228,7 +232,7 @@ const COLOUR_FIELDS: [&str; 7] = ["bg", "panel", "rim", "accent", "secondary", "
 // ---------------------------------------------------------------------------------------------------- Skin Pack v2
 /// The schema that adds `tile` and `gauge` to a Skin Pack. Version 1 files stay valid and unchanged.
 pub const SCHEMA_V2: &str = "l99-skin-pack-v2";
-const V2_EXTRA: [&str; 6] = ["tile", "gauge", "background", "picture", "title", "status_opacity"];
+const V2_EXTRA: [&str; 8] = ["tile", "gauge", "background", "picture", "title", "status_opacity", "data_page", "data_style"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileShape {
@@ -564,7 +568,56 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
     } else {
         100
     };
+    let data_style: Option<&'static DataStyle> = if is_v2_schema(o) {
+        match o.get("data_style") {
+            None => None,
+            Some(v) => {
+                if o.contains_key("data_page") {
+                    problems.push("data_style and data_page cannot be used together (data_style is the 2 x 2 design of the Real-Time Data page, data_page the older free layout): keep data_style and remove data_page".to_string());
+                }
+                match parse_data_style(v) {
+                    Ok(s) => Some(ds_intern(s)),
+                    Err(e) => {
+                        problems.extend(e);
+                        None
+                    }
+                }
+            }
+        }
+    } else {
+        None
+    };
+    let data_page: Option<&'static DataPageLayout> = if is_v2_schema(o) {
+        match o.get("data_page") {
+            None => None,
+            Some(v) => match parse_data_page(v) {
+                Ok(l) => Some(dp_intern(l)),
+                Err(e) => {
+                    problems.extend(e);
+                    None
+                }
+            },
+        }
+    } else {
+        None
+    };
     if cols.len() == COLOUR_FIELDS.len() {
+        if let Some(l) = data_page {
+            for it in l.items.iter() {
+                let c = match it.color {
+                    DataColor::Accent => cols[3],
+                    DataColor::Secondary => cols[4],
+                    DataColor::Rim => cols[2],
+                    DataColor::Text => cols[5],
+                    DataColor::Sub => cols[6],
+                    DataColor::Title => title.unwrap_or(cols[4]),
+                };
+                let r = contrast(c, cols[0]);
+                if r < 4.5 {
+                    problems.push(format!("data_page.items {}: colour contrast {:.2}:1 against bg is below 4.5:1", it.item.name(), r));
+                }
+            }
+        }
         problems.extend(rule_problems(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6]));
         if let Some(t) = title {
             let r = contrast(t, cols[0]);
@@ -598,6 +651,8 @@ pub fn parse_skin_pack(text: &str) -> Result<SkinParams, Vec<String>> {
         picture,
         title,
         status_opacity,
+        data_page,
+        data_style,
     })
 }
 
@@ -2293,5 +2348,1169 @@ mod v2_tests_r6 {
         let v1 = with(",\"status_opacity\":55").replace("l99-skin-pack-v2", "l99-skin-pack-v1");
         let p = parse_skin_pack(&v1).expect_err("refused");
         assert!(p.iter().any(|x| x.contains("unknown field 'status_opacity'")), "{:?}", p);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------- Page 19 layout (R4 preview)
+static DP_STORE: std::sync::Mutex<Vec<&'static DataPageLayout>> = std::sync::Mutex::new(Vec::new());
+
+/// A parsed layout is kept for the life of the program; the same layout is stored once (a skin is read again every time the list is refreshed).
+fn dp_intern(l: DataPageLayout) -> &'static DataPageLayout {
+    let mut store = DP_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    for s in store.iter() {
+        if **s == l {
+            return *s;
+        }
+    }
+    let leaked: &'static DataPageLayout = Box::leak(Box::new(l));
+    store.push(leaked);
+    leaked
+}
+
+/// Safe area of the Real-Time Data readouts: below the header, inside the side margins.
+pub const DATA_SAFE: (i32, i32, i32, i32) = (8, 86, 312, 472);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataItem { Time, Weekday, Date, Temp, Humidity, Cpu, Gpu }
+
+pub const DATA_ITEM_NAMES: [&str; 7] = ["time", "weekday", "date", "temp", "humidity", "cpu", "gpu"];
+
+impl DataItem {
+    pub fn from_name(s: &str) -> Option<DataItem> {
+        match s {
+            "time" => Some(DataItem::Time),
+            "weekday" => Some(DataItem::Weekday),
+            "date" => Some(DataItem::Date),
+            "temp" => Some(DataItem::Temp),
+            "humidity" => Some(DataItem::Humidity),
+            "cpu" => Some(DataItem::Cpu),
+            "gpu" => Some(DataItem::Gpu),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        DATA_ITEM_NAMES[self as usize]
+    }
+    /// (smallest size, largest size, characters of the longest sample text)
+    fn limits(self) -> (i64, i64, usize) {
+        match self {
+            DataItem::Time => (28, 48, 8),
+            DataItem::Weekday => (14, 32, 3),
+            DataItem::Date => (14, 32, 10),
+            DataItem::Temp => (14, 32, 4),
+            DataItem::Humidity => (14, 32, 3),
+            DataItem::Cpu | DataItem::Gpu => (18, 40, 4),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataAlign { Left, Center, Right }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataColor { Accent, Secondary, Rim, Text, Sub, Title }
+
+fn data_color(s: &str) -> Option<DataColor> {
+    match s {
+        "accent" => Some(DataColor::Accent),
+        "secondary" => Some(DataColor::Secondary),
+        "rim" => Some(DataColor::Rim),
+        "text" => Some(DataColor::Text),
+        "sub" => Some(DataColor::Sub),
+        "title" => Some(DataColor::Title),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataBox { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+impl DataBox {
+    pub fn overlaps(&self, o: &DataBox, gap: i32) -> bool {
+        self.x < o.x + o.w + gap && o.x < self.x + self.w + gap && self.y < o.y + o.h + gap && o.y < self.y + self.h + gap
+    }
+    pub fn holds(&self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+    fn in_safe(&self) -> bool {
+        let (x0, y0, x1, y1) = DATA_SAFE;
+        self.x >= x0 && self.y >= y0 && self.x + self.w <= x1 && self.y + self.h <= y1
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataReadout { pub item: DataItem, pub r: DataBox, pub size: i32, pub align: DataAlign, pub label: bool, pub color: DataColor }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeterKind { Bar, Arc, Segments }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataMeter { pub kind: MeterKind, pub r: DataBox }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataBacking { pub r: DataBox, pub alpha: i32, pub frame: bool }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecorKind { Line, Rect, Bracket, Ticks }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataDecor { pub kind: DecorKind, pub x1: i32, pub y1: i32, pub x2: i32, pub y2: i32, pub color: DataColor, pub alpha: i32, pub width: i32, pub count: i32 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DataPageLayout {
+    pub items: Vec<DataReadout>,
+    pub cpu: DataMeter,
+    pub gpu: DataMeter,
+    pub backing: Vec<DataBacking>,
+    pub decor: Vec<DataDecor>,
+}
+
+impl DataPageLayout {
+    pub fn item(&self, it: DataItem) -> Option<&DataReadout> {
+        self.items.iter().find(|r| r.item == it)
+    }
+}
+
+fn dp_keys(m: &serde_json::Map<String, Value>, known: &[&str], ctx: &str, errs: &mut Vec<String>) {
+    for k in m.keys() {
+        if !known.contains(&k.as_str()) {
+            errs.push(format!("{}: unknown field '{}' (known fields: {})", ctx, k, known.join(", ")));
+        }
+    }
+}
+
+fn dp_int(m: &serde_json::Map<String, Value>, key: &str, lo: i64, hi: i64, ctx: &str, errs: &mut Vec<String>) -> Option<i32> {
+    match m.get(key).and_then(Value::as_i64) {
+        Some(n) if n >= lo && n <= hi => Some(n as i32),
+        _ => {
+            errs.push(format!("{}.{} must be a whole number from {} to {}", ctx, key, lo, hi));
+            None
+        }
+    }
+}
+
+fn dp_box(m: &serde_json::Map<String, Value>, ctx: &str, errs: &mut Vec<String>) -> Option<DataBox> {
+    let x = dp_int(m, "x", 0, 320, ctx, errs);
+    let y = dp_int(m, "y", 0, 480, ctx, errs);
+    let w = dp_int(m, "w", 8, 320, ctx, errs);
+    let h = dp_int(m, "h", 8, 480, ctx, errs);
+    let b = DataBox { x: x?, y: y?, w: w?, h: h? };
+    if !b.in_safe() {
+        let (x0, y0, x1, y1) = DATA_SAFE;
+        errs.push(format!("{}: the box x {}..{}, y {}..{} must stay inside x {}..{} and y {}..{}", ctx, b.x, b.x + b.w, b.y, b.y + b.h, x0, x1, y0, y1));
+    }
+    Some(b)
+}
+
+/// Points along a segment, one per pixel.
+fn dp_points(x1: i32, y1: i32, x2: i32, y2: i32) -> Vec<(i32, i32)> {
+    let n = (x2 - x1).abs().max((y2 - y1).abs()).max(1);
+    (0..=n).map(|i| (x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n)).collect()
+}
+
+/// The segments a decor shape draws (for the readout check and for the renderer).
+pub fn decor_segments(d: &DataDecor) -> Vec<(i32, i32, i32, i32)> {
+    let (x1, y1, x2, y2) = (d.x1.min(d.x2), d.y1.min(d.y2), d.x1.max(d.x2), d.y1.max(d.y2));
+    match d.kind {
+        DecorKind::Line => vec![(d.x1, d.y1, d.x2, d.y2)],
+        DecorKind::Rect => vec![(x1, y1, x2, y1), (x2, y1, x2, y2), (x1, y2, x2, y2), (x1, y1, x1, y2)],
+        DecorKind::Bracket => {
+            let l = ((x2 - x1).min(y2 - y1) / 4).max(4);
+            vec![
+                (x1, y1, x1 + l, y1), (x1, y1, x1, y1 + l),
+                (x2 - l, y1, x2, y1), (x2, y1, x2, y1 + l),
+                (x1, y2, x1 + l, y2), (x1, y2 - l, x1, y2),
+                (x2 - l, y2, x2, y2), (x2, y2 - l, x2, y2),
+            ]
+        }
+        DecorKind::Ticks => {
+            let mut v = vec![(d.x1, d.y1, d.x2, d.y2)];
+            let n = d.count.max(2);
+            for i in 0..n {
+                let tx = d.x1 + (d.x2 - d.x1) * i / (n - 1);
+                let ty = d.y1 + (d.y2 - d.y1) * i / (n - 1);
+                if d.y1 == d.y2 { v.push((tx, ty - 6, tx, ty + 6)); } else { v.push((tx - 6, ty, tx + 6, ty)); }
+            }
+            v
+        }
+    }
+}
+
+/// Reads and checks a `data_page` object. Every rule is checked; all problems are returned together.
+pub fn parse_data_page(v: &Value) -> Result<DataPageLayout, Vec<String>> {
+    let mut errs: Vec<String> = Vec::new();
+    let o = match v.as_object() {
+        Some(o) => o,
+        None => return Err(vec!["data_page must be an object".to_string()]),
+    };
+    dp_keys(o, &["items", "meters", "backing", "decor"], "data_page", &mut errs);
+    // ---- items
+    let mut items: Vec<DataReadout> = Vec::new();
+    match o.get("items").and_then(Value::as_array) {
+        None => errs.push("data_page.items must be a list of the 7 readouts".to_string()),
+        Some(a) => {
+            for (n, e) in a.iter().enumerate() {
+                let ctx = format!("data_page.items[{}]", n);
+                let m = match e.as_object() {
+                    Some(m) => m,
+                    None => {
+                        errs.push(format!("{} must be an object", ctx));
+                        continue;
+                    }
+                };
+                dp_keys(m, &["item", "x", "y", "w", "h", "size", "align", "label", "color"], &ctx, &mut errs);
+                let item = match m.get("item").and_then(Value::as_str).and_then(DataItem::from_name) {
+                    Some(i) => i,
+                    None => {
+                        errs.push(format!("{}.item must be one of {}", ctx, DATA_ITEM_NAMES.join(", ")));
+                        continue;
+                    }
+                };
+                let ctx = format!("data_page.items {}", item.name());
+                if items.iter().any(|r| r.item == item) {
+                    errs.push(format!("{}: listed twice", ctx));
+                    continue;
+                }
+                let (lo, hi, chars) = item.limits();
+                let _ = chars;
+                // size is kept for older answers; the keyboard draws fixed glyphs, so it only has to be in range.
+                let size = if m.contains_key("size") { dp_int(m, "size", lo, hi, &ctx, &mut errs) } else { Some(lo as i32) };
+                let align = match m.get("align").map(|a| a.as_str()) {
+                    None | Some(Some("left")) => Some(DataAlign::Left),
+                    Some(Some("center")) => Some(DataAlign::Center),
+                    Some(Some("right")) => Some(DataAlign::Right),
+                    _ => {
+                        errs.push(format!("{}.align must be left, center or right", ctx));
+                        None
+                    }
+                };
+                let label = match m.get("label") {
+                    None => false,
+                    Some(Value::Bool(b)) => *b,
+                    _ => {
+                        errs.push(format!("{}.label must be true or false", ctx));
+                        false
+                    }
+                };
+                let color = match m.get("color").map(|c| c.as_str().and_then(data_color)) {
+                    None => Some(DataColor::Text),
+                    Some(Some(c)) => Some(c),
+                    Some(None) => {
+                        errs.push(format!("{}.color must be text, sub, accent, secondary, rim or title", ctx));
+                        None
+                    }
+                };
+                let r = dp_box(m, &ctx, &mut errs);
+                if let (Some(size), Some(align), Some(color), Some(r)) = (size, align, color, r) {
+                    items.push(DataReadout { item, r, size, align, label, color });
+                }
+            }
+            for name in DATA_ITEM_NAMES.iter() {
+                let it = DataItem::from_name(name).unwrap();
+                if !a.iter().any(|e| e.get("item").and_then(Value::as_str) == Some(*name)) {
+                    errs.push(format!("data_page.items: {} is missing", it.name()));
+                }
+            }
+        }
+    }
+    for i in 0..items.len() {
+        for j in (i + 1)..items.len() {
+            if items[i].r.overlaps(&items[j].r, 4) {
+                let (a, b) = (items[i].r, items[j].r);
+                let gx = (b.x - (a.x + a.w)).max(a.x - (b.x + b.w));
+                let gy = (b.y - (a.y + a.h)).max(a.y - (b.y + b.h));
+                errs.push(format!("data_page.items {} and {} overlap or are closer than 4 px: {} box ({},{})-({},{}), {} box ({},{})-({},{}); the gap is {} px across and {} px down (a negative number is an overlap); move one box so that one of the two gaps is at least 4 px",
+                    items[i].item.name(), items[j].item.name(), items[i].item.name(), a.x, a.y, a.x + a.w, a.y + a.h, items[j].item.name(), b.x, b.y, b.x + b.w, b.y + b.h, gx, gy));
+            }
+        }
+    }
+    // ---- meters
+    let mut meters: Vec<Option<DataMeter>> = vec![None, None];
+    match o.get("meters").and_then(Value::as_object) {
+        None => errs.push("data_page.meters must be an object with cpu and gpu".to_string()),
+        Some(mo) => {
+            dp_keys(mo, &["cpu", "gpu"], "data_page.meters", &mut errs);
+            for (k, key) in ["cpu", "gpu"].iter().enumerate() {
+                let ctx = format!("data_page.meters.{}", key);
+                let m = match mo.get(*key).and_then(Value::as_object) {
+                    Some(m) => m,
+                    None => {
+                        errs.push(format!("{} is missing", ctx));
+                        continue;
+                    }
+                };
+                dp_keys(m, &["kind", "x", "y", "w", "h"], &ctx, &mut errs);
+                let kind = match m.get("kind").and_then(Value::as_str) {
+                    Some("bar") => Some(MeterKind::Bar),
+                    Some("arc") => Some(MeterKind::Arc),
+                    Some("segments") => Some(MeterKind::Segments),
+                    _ => {
+                        errs.push(format!("{}.kind must be bar, arc or segments", ctx));
+                        None
+                    }
+                };
+                let r = dp_box(m, &ctx, &mut errs);
+                if let (Some(kind), Some(r)) = (kind, r) {
+                    match kind {
+                        MeterKind::Arc => {
+                            if r.w.min(r.h) < 48 { errs.push(format!("{}: an arc needs w and h of 48 or more", ctx)); }
+                        }
+                        _ => {
+                            if r.w < 40 || r.h < 4 || r.h > 24 { errs.push(format!("{}: a bar needs w 40 or more and h 4 to 24", ctx)); }
+                        }
+                    }
+                    let own = if k == 0 { DataItem::Cpu } else { DataItem::Gpu };
+                    for it in items.iter() {
+                        if it.item == own {
+                            if !r.overlaps(&it.r, 12) {
+                                errs.push(format!("{}: the meter box ({},{})-({},{}) must be inside or within 12 px of the {} readout box ({},{})-({},{})", ctx, r.x, r.y, r.x + r.w, r.y + r.h, own.name(), it.r.x, it.r.y, it.r.x + it.r.w, it.r.y + it.r.h));
+                            }
+                        } else if r.overlaps(&it.r, 2) {
+                            errs.push(format!("{}: the meter box ({},{})-({},{}) overlaps the {} readout box ({},{})-({},{}); keep it at least 2 px away", ctx, r.x, r.y, r.x + r.w, r.y + r.h, it.item.name(), it.r.x, it.r.y, it.r.x + it.r.w, it.r.y + it.r.h));
+                        }
+                    }
+                    meters[k] = Some(DataMeter { kind, r });
+                }
+            }
+        }
+    }
+    // ---- backing
+    let mut backing: Vec<DataBacking> = Vec::new();
+    if let Some(bv) = o.get("backing") {
+        match bv.as_array() {
+            Some(a) if a.len() <= 8 => {
+                for (n, e) in a.iter().enumerate() {
+                    let ctx = format!("data_page.backing[{}]", n);
+                    let m = match e.as_object() {
+                        Some(m) => m,
+                        None => {
+                            errs.push(format!("{} must be an object", ctx));
+                            continue;
+                        }
+                    };
+                    dp_keys(m, &["x", "y", "w", "h", "alpha", "frame"], &ctx, &mut errs);
+                    let alpha = dp_int(m, "alpha", 20, 90, &ctx, &mut errs);
+                    let frame = m.get("frame").and_then(Value::as_bool).unwrap_or(false);
+                    if let (Some(r), Some(alpha)) = (dp_box(m, &ctx, &mut errs), alpha) {
+                        let (x0, y0, x1, y1) = DATA_SAFE;
+                        if r.w * r.h * 10 > (x1 - x0) * (y1 - y0) * 4 {
+                            errs.push(format!("{}: too large: {} x {} covers {} percent of the page area (at most 40 percent; no full plates)", ctx, r.w, r.h, r.w * r.h * 100 / ((x1 - x0) * (y1 - y0))));
+                        }
+                        if !items.iter().any(|it| r.overlaps(&it.r, 0)) {
+                            errs.push(format!("{}: the backing box ({},{})-({},{}) must sit behind at least one readout box", ctx, r.x, r.y, r.x + r.w, r.y + r.h));
+                        }
+                        backing.push(DataBacking { r, alpha, frame });
+                    }
+                }
+            }
+            _ => errs.push("data_page.backing must be a list of at most 8 areas".to_string()),
+        }
+    }
+    // ---- decor
+    let mut decor: Vec<DataDecor> = Vec::new();
+    if let Some(dv) = o.get("decor") {
+        match dv.as_array() {
+            Some(a) if a.len() <= 40 => {
+                for (n, e) in a.iter().enumerate() {
+                    let ctx = format!("data_page.decor[{}]", n);
+                    let m = match e.as_object() {
+                        Some(m) => m,
+                        None => {
+                            errs.push(format!("{} must be an object", ctx));
+                            continue;
+                        }
+                    };
+                    dp_keys(m, &["kind", "x1", "y1", "x2", "y2", "color", "alpha", "width", "count"], &ctx, &mut errs);
+                    let kind = match m.get("kind").and_then(Value::as_str) {
+                        Some("line") => Some(DecorKind::Line),
+                        Some("rect") => Some(DecorKind::Rect),
+                        Some("bracket") => Some(DecorKind::Bracket),
+                        Some("ticks") => Some(DecorKind::Ticks),
+                        _ => {
+                            errs.push(format!("{}.kind must be line, rect, bracket or ticks", ctx));
+                            None
+                        }
+                    };
+                    let x1 = dp_int(m, "x1", 0, 320, &ctx, &mut errs);
+                    let y1 = dp_int(m, "y1", 82, 480, &ctx, &mut errs);
+                    let x2 = dp_int(m, "x2", 0, 320, &ctx, &mut errs);
+                    let y2 = dp_int(m, "y2", 82, 480, &ctx, &mut errs);
+                    let color = match m.get("color").map(|c| c.as_str().and_then(data_color)) {
+                        None => Some(DataColor::Accent),
+                        Some(Some(c)) => Some(c),
+                        Some(None) => {
+                            errs.push(format!("{}.color must be text, sub, accent, secondary, rim or title", ctx));
+                            None
+                        }
+                    };
+                    let alpha = if m.contains_key("alpha") { dp_int(m, "alpha", 10, 100, &ctx, &mut errs) } else { Some(100) };
+                    let width = if m.contains_key("width") { dp_int(m, "width", 1, 4, &ctx, &mut errs) } else { Some(1) };
+                    let count = if m.contains_key("count") { dp_int(m, "count", 2, 24, &ctx, &mut errs) } else { Some(8) };
+                    if let (Some(kind), Some(x1), Some(y1), Some(x2), Some(y2), Some(color), Some(alpha), Some(width), Some(count)) = (kind, x1, y1, x2, y2, color, alpha, width, count) {
+                        if kind == DecorKind::Ticks && x1 != x2 && y1 != y2 {
+                            errs.push(format!("{}: ticks must run horizontally or vertically", ctx));
+                            continue;
+                        }
+                        let d = DataDecor { kind, x1, y1, x2, y2, color, alpha, width, count };
+                        let pad = (width + 1) / 2;
+                        let mut hits: Vec<(DataItem, (i32, i32, i32, i32), (i32, i32))> = Vec::new();
+                        for (sa, sb, sc, se) in decor_segments(&d) {
+                            for (px, py) in dp_points(sa, sb, sc, se) {
+                                for it in items.iter() {
+                                    if hits.iter().any(|h| h.0 == it.item) {
+                                        continue;
+                                    }
+                                    let r = DataBox { x: it.r.x - pad, y: it.r.y - pad, w: it.r.w + 2 * pad, h: it.r.h + 2 * pad };
+                                    if r.holds(px, py) {
+                                        hits.push((it.item, (sa, sb, sc, se), (px, py)));
+                                    }
+                                }
+                            }
+                        }
+                        let kname = match kind {
+                            DecorKind::Line => "line",
+                            DecorKind::Rect => "rect",
+                            DecorKind::Bracket => "bracket",
+                            DecorKind::Ticks => "ticks",
+                        };
+                        let arm = ((x2 - x1).abs().min((y2 - y1).abs()) / 4).max(4);
+                        for (item, seg, pt) in hits.iter() {
+                            let r = items.iter().find(|x| x.item == *item).map(|x| x.r).unwrap_or(DataBox { x: 0, y: 0, w: 0, h: 0 });
+                            let extra = if kind == DecorKind::Bracket {
+                                format!("; a bracket has an arm of {} px (a quarter of its shorter side, at least 4) along both edges of every corner, so a bracket must lie outside every readout box or be at least {} px bigger than the readouts it surrounds on every side", arm, pad + 4)
+                            } else {
+                                String::new()
+                            };
+                            errs.push(format!("{}: the {} draws a line ({},{})->({},{}) that crosses the {} readout box ({},{})-({},{}) at ({},{}) (decor must not touch text; keep every decor line at least {} px away from a readout box){}",
+                                ctx, kname, seg.0, seg.1, seg.2, seg.3, item.name(), r.x, r.y, r.x + r.w, r.y + r.h, pt.0, pt.1, pad + 1, extra));
+                        }
+                        decor.push(d);
+                    }
+                }
+            }
+            _ => errs.push("data_page.decor must be a list of at most 40 shapes".to_string()),
+        }
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    let lay = match (meters[0], meters[1]) {
+        (Some(cpu), Some(gpu)) => DataPageLayout { items, cpu, gpu, backing, decor },
+        _ => return Err(vec!["data_page.meters is incomplete".to_string()]),
+    };
+    device_placements(&lay)?;
+    Ok(lay)
+}
+
+// ---------------------------------------------------------------------------------------------------- Page 19 device placement (R6)
+/// Drawn size (w, h) of each live readout in the CN 1.0.1.4 screen image (icon table measured in run 58):
+/// time HH:MM:SS 6 x 21 + 2 x 19, weekday one 70 px word, date YYYY/MM/DD 10 x 11, temp 2 x 10, humidity 3 x 10, cpu and gpu 3 x 14.
+pub fn device_glyph(it: DataItem) -> (i32, i32) {
+    match it {
+        DataItem::Time => (164, 32),
+        DataItem::Weekday => (70, 22),
+        DataItem::Date => (110, 18),
+        DataItem::Temp => (20, 13),
+        DataItem::Humidity => (30, 13),
+        DataItem::Cpu | DataItem::Gpu => (42, 20),
+    }
+}
+
+/// The unit drawn into the page art after a number, its font size and the width kept for it.
+pub fn device_unit(it: DataItem) -> (&'static str, f32, i32) {
+    match it {
+        DataItem::Temp => ("\u{b0}C", 15.0, 22),
+        DataItem::Humidity => ("%", 15.0, 16),
+        DataItem::Cpu | DataItem::Gpu => ("%", 20.0, 22),
+        _ => ("", 0.0, 0),
+    }
+}
+
+/// Stock live bar sprites: track 314 is 45 x 8, the fill sits 2 px inside it.
+pub const DEVICE_BAR: (i32, i32) = (45, 8);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DevicePlacement {
+    pub item: DataItem,
+    /// top-left of the glyph run
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    /// what the display record stores: top-left for the clocks, the right edge for the numbers
+    pub record_x: i32,
+    pub record_y: i32,
+    /// where the unit art starts (0 when the item has none)
+    pub unit_x: i32,
+}
+
+pub fn device_placements(l: &DataPageLayout) -> Result<Vec<DevicePlacement>, Vec<String>> {
+    let mut out = Vec::new();
+    let mut errs = Vec::new();
+    for it in l.items.iter() {
+        let (gw, gh) = device_glyph(it.item);
+        let (unit, _, uw) = device_unit(it.item);
+        let total = gw + if unit.is_empty() { 0 } else { 2 + uw };
+        let top = it.r.y + if it.label { 12 } else { 0 };
+        let avail_h = it.r.y + it.r.h - top;
+        if total + 4 > it.r.w || gh > avail_h {
+            errs.push(format!("data_page.items {}: the keyboard draws it {} x {}{}; the box is {} x {} and needs at least w {} and h {}",
+                it.item.name(), total, gh, if unit.is_empty() { "" } else { " with its unit" }, it.r.w, it.r.h, total + 4, gh + if it.label { 12 } else { 0 }));
+            continue;
+        }
+        let x = match it.align {
+            DataAlign::Left => it.r.x + 2,
+            DataAlign::Center => it.r.x + (it.r.w - total) / 2,
+            DataAlign::Right => it.r.x + it.r.w - 2 - total,
+        };
+        let y = top + (avail_h - gh) / 2;
+        let digits = matches!(it.item, DataItem::Temp | DataItem::Humidity | DataItem::Cpu | DataItem::Gpu);
+        out.push(DevicePlacement {
+            item: it.item, x, y, w: gw, h: gh,
+            record_x: if digits { x + gw } else { x },
+            record_y: y,
+            unit_x: if unit.is_empty() { 0 } else { x + gw + 2 },
+        });
+    }
+    if errs.is_empty() { Ok(out) } else { Err(errs) }
+}
+
+/// Where the live bar of a meter goes on the keyboard (bar and segments only; arc is preview only).
+pub fn device_bar(m: &DataMeter) -> Result<(i32, i32), String> {
+    match m.kind {
+        MeterKind::Arc => Err("arc has no live equivalent on the keyboard; use bar or segments".to_string()),
+        _ => {
+            if m.r.w < DEVICE_BAR.0 || m.r.h < DEVICE_BAR.1 {
+                Err(format!("the live bar is {} x {}; the meter box is {} x {}", DEVICE_BAR.0, DEVICE_BAR.1, m.r.w, m.r.h))
+            } else {
+                Ok((m.r.x, m.r.y + (m.r.h - DEVICE_BAR.1) / 2))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod data_page_r4_tests {
+    use super::*;
+
+    pub fn sample_split() -> Value {
+        serde_json::json!({
+            "items": [
+                {"item":"time","x":16,"y":96,"w":176,"h":56,"size":40},
+                {"item":"weekday","x":224,"y":96,"w":80,"h":26,"size":20,"align":"right","color":"accent"},
+                {"item":"date","x":196,"y":128,"w":114,"h":24,"size":16,"align":"right","color":"sub"},
+                {"item":"temp","x":16,"y":176,"w":96,"h":44,"size":24,"label":true},
+                {"item":"humidity","x":16,"y":228,"w":96,"h":44,"size":24,"label":true},
+                {"item":"cpu","x":40,"y":350,"w":84,"h":44,"size":28,"align":"center","label":true},
+                {"item":"gpu","x":196,"y":350,"w":84,"h":44,"size":28,"align":"center","label":true}
+            ],
+            "meters": {"cpu":{"kind":"segments","x":22,"y":400,"w":120,"h":10},"gpu":{"kind":"segments","x":178,"y":400,"w":120,"h":10}},
+            "backing": [{"x":10,"y":92,"w":300,"h":66,"alpha":55},{"x":10,"y":172,"w":108,"h":104,"alpha":60,"frame":true}],
+            "decor": [
+                {"kind":"bracket","x1":10,"y1":92,"x2":312,"y2":158},
+                {"kind":"line","x1":124,"y1":276,"x2":304,"y2":196,"width":2,"alpha":70},
+                {"kind":"ticks","x1":16,"y1":300,"x2":304,"y2":300,"count":16,"color":"sub","alpha":80},
+                {"kind":"line","x1":160,"y1":310,"x2":160,"y2":460,"color":"sub","alpha":50},
+                {"kind":"line","x1":8,"y1":464,"x2":312,"y2":464,"color":"rim","alpha":60}
+            ]
+        })
+    }
+
+    pub fn sample_center() -> Value {
+        serde_json::json!({
+            "items": [
+                {"item":"weekday","x":40,"y":110,"w":240,"h":28,"size":18,"align":"center","color":"accent"},
+                {"item":"time","x":40,"y":150,"w":240,"h":64,"size":48,"align":"center"},
+                {"item":"date","x":40,"y":222,"w":240,"h":26,"size":16,"align":"center","color":"sub"},
+                {"item":"cpu","x":16,"y":300,"w":72,"h":48,"size":24,"label":true},
+                {"item":"gpu","x":16,"y":364,"w":72,"h":48,"size":24,"label":true},
+                {"item":"temp","x":16,"y":424,"w":120,"h":40,"size":18,"label":true},
+                {"item":"humidity","x":184,"y":424,"w":120,"h":40,"size":18,"label":true,"align":"right"}
+            ],
+            "meters": {"cpu":{"kind":"bar","x":96,"y":322,"w":208,"h":12},"gpu":{"kind":"segments","x":96,"y":386,"w":208,"h":12}},
+            "backing": [{"x":32,"y":104,"w":256,"h":150,"alpha":40}],
+            "decor": [
+                {"kind":"rect","x1":28,"y1":100,"x2":292,"y2":256,"color":"sub","alpha":50},
+                {"kind":"ticks","x1":16,"y1":284,"x2":304,"y2":284,"count":20,"alpha":80},
+                {"kind":"line","x1":8,"y1":418,"x2":312,"y2":418,"color":"rim","alpha":60}
+            ]
+        })
+    }
+
+    #[test]
+    fn the_answer_of_the_owner_is_refused_for_the_bracket_only_and_the_message_says_where() {
+        let v = serde_json::json!({
+            "items": [
+                {"item":"time","x":16,"y":94,"w":196,"h":46,"align":"left","label":true,"color":"title"},
+                {"item":"weekday","x":220,"y":94,"w":88,"h":34,"align":"right","label":true,"color":"accent"},
+                {"item":"date","x":194,"y":144,"w":118,"h":30,"align":"right","label":true,"color":"sub"},
+                {"item":"cpu","x":16,"y":312,"w":76,"h":36,"align":"left","label":true,"color":"accent"},
+                {"item":"gpu","x":16,"y":360,"w":76,"h":36,"align":"left","label":true,"color":"secondary"},
+                {"item":"temp","x":16,"y":416,"w":124,"h":38,"align":"left","label":true,"color":"text"},
+                {"item":"humidity","x":156,"y":416,"w":152,"h":38,"align":"right","label":true,"color":"rim"}
+            ],
+            "meters": {"cpu":{"kind":"segments","x":100,"y":324,"w":208,"h":14},"gpu":{"kind":"bar","x":100,"y":372,"w":208,"h":14}},
+            "backing": [{"x":12,"y":90,"w":300,"h":88,"alpha":45,"frame":true},{"x":12,"y":308,"w":220,"h":150,"alpha":40,"frame":false}],
+            "decor": [
+                {"kind":"line","x1":16,"y1":186,"x2":304,"y2":186,"color":"rim","alpha":45,"width":1},
+                {"kind":"ticks","x1":16,"y1":298,"x2":304,"y2":298,"color":"sub","alpha":65,"width":1,"count":18},
+                {"kind":"bracket","x1":12,"y1":90,"x2":312,"y2":178,"color":"accent","alpha":55,"width":2}
+            ]
+        });
+        let e = parse_data_page(&v).unwrap_err();
+        assert_eq!(e.len(), 1, "{:?}", e);
+        let m = &e[0];
+        assert!(m.starts_with("data_page.decor[2]: the bracket draws a line (312,156)->(312,178)"), "{}", m);
+        assert!(m.contains("crosses the date readout box (194,144)-(312,174) at (312,156)"), "{}", m);
+        assert!(m.contains("an arm of 22 px"), "{}", m);
+        assert!(m.contains("at least 2 px away"), "{}", m);
+    }
+
+    #[test]
+    fn the_same_answer_with_the_date_moved_four_pixels_is_accepted() {
+        let mut v = serde_json::json!({
+            "items": [
+                {"item":"time","x":16,"y":94,"w":196,"h":46,"align":"left","label":true,"color":"title"},
+                {"item":"weekday","x":220,"y":94,"w":88,"h":34,"align":"right","label":true,"color":"accent"},
+                {"item":"date","x":194,"y":144,"w":118,"h":30,"align":"right","label":true,"color":"sub"},
+                {"item":"cpu","x":16,"y":312,"w":76,"h":36,"align":"left","label":true,"color":"accent"},
+                {"item":"gpu","x":16,"y":360,"w":76,"h":36,"align":"left","label":true,"color":"secondary"},
+                {"item":"temp","x":16,"y":416,"w":124,"h":38,"align":"left","label":true,"color":"text"},
+                {"item":"humidity","x":156,"y":416,"w":152,"h":38,"align":"right","label":true,"color":"rim"}
+            ],
+            "meters": {"cpu":{"kind":"segments","x":100,"y":324,"w":208,"h":14},"gpu":{"kind":"bar","x":100,"y":372,"w":208,"h":14}},
+            "backing": [{"x":12,"y":90,"w":300,"h":88,"alpha":45,"frame":true},{"x":12,"y":308,"w":220,"h":150,"alpha":40,"frame":false}],
+            "decor": [
+                {"kind":"line","x1":16,"y1":186,"x2":304,"y2":186,"color":"rim","alpha":45,"width":1},
+                {"kind":"ticks","x1":16,"y1":298,"x2":304,"y2":298,"color":"sub","alpha":65,"width":1,"count":18},
+                {"kind":"bracket","x1":12,"y1":90,"x2":312,"y2":178,"color":"accent","alpha":55,"width":2}
+            ]
+        });
+        v["items"][2]["x"] = serde_json::json!(190);
+        assert!(parse_data_page(&v).is_ok(), "{:?}", parse_data_page(&v).err());
+        let mut w = v.clone();
+        w["decor"][2]["x2"] = serde_json::json!(314);
+        assert!(parse_data_page(&w).is_ok());
+    }
+
+    #[test]
+    fn the_messages_of_the_other_rules_carry_the_boxes_and_the_gaps() {
+        let mut v = sample_center();
+        v["items"][2]["y"] = serde_json::json!(200);
+        let e = parse_data_page(&v).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("time box (40,150)-(280,214), date box (40,200)-(280,226)") && x.contains("the gap is") && x.contains("a negative number is an overlap")), "{:?}", e);
+        let mut v = sample_center();
+        v["backing"][0] = serde_json::json!({"x":8,"y":86,"w":304,"h":386,"alpha":50});
+        assert!(parse_data_page(&v).unwrap_err().iter().any(|x| x.contains("covers 100 percent of the page area")));
+        let mut v = sample_center();
+        v["items"][1]["w"] = serde_json::json!(160);
+        assert!(parse_data_page(&v).unwrap_err().iter().any(|x| x.contains("the box is 160 x 64 and needs at least w 168")));
+        let mut v = sample_center();
+        v["meters"]["cpu"]["y"] = serde_json::json!(140);
+        assert!(parse_data_page(&v).unwrap_err().iter().any(|x| x.contains("the meter box (96,140)-(304,152)")));
+    }
+
+    #[test]
+    fn the_same_layout_is_kept_once() {
+        let a = parse_data_page(&sample_center()).unwrap();
+        let p1 = dp_intern(a.clone());
+        let p2 = dp_intern(a);
+        assert!(std::ptr::eq(p1, p2));
+    }
+
+    #[test]
+    fn two_different_samples_are_valid() {
+        let a = parse_data_page(&sample_split()).unwrap();
+        let b = parse_data_page(&sample_center()).unwrap();
+        assert_ne!(a.item(DataItem::Time).unwrap().r, b.item(DataItem::Time).unwrap().r);
+        assert_eq!(a.items.len(), 7);
+    }
+
+    #[test]
+    fn device_placement_matches_the_stock_record_rules() {
+        let l = parse_data_page(&sample_center()).unwrap();
+        let p = device_placements(&l).unwrap();
+        let t = p.iter().find(|x| x.item == DataItem::Time).unwrap();
+        assert_eq!((t.x, t.record_x, t.w), (78, 78, 164));
+        let c = p.iter().find(|x| x.item == DataItem::Cpu).unwrap();
+        assert_eq!((c.x, c.record_x, c.unit_x), (18, 60, 62));
+        assert_eq!(device_bar(&l.cpu).unwrap(), (96, 324));
+        let a = parse_data_page(&sample_split()).unwrap();
+        assert!(device_bar(&a.gpu).is_ok());
+        let mut arc = a.cpu;
+        arc.kind = MeterKind::Arc;
+        assert!(device_bar(&arc).is_err());
+    }
+
+    #[test]
+    fn overlapping_readouts_are_rejected() {
+        let mut v = sample_center();
+        v["items"][2]["y"] = serde_json::json!(200);
+        let e = parse_data_page(&v).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("overlap")), "{:?}", e);
+    }
+
+    #[test]
+    fn decor_through_text_is_rejected() {
+        let mut v = sample_center();
+        v["decor"][0] = serde_json::json!({"kind":"line","x1":8,"y1":180,"x2":312,"y2":180});
+        let e = parse_data_page(&v).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("crosses the time")), "{:?}", e);
+    }
+
+    #[test]
+    fn missing_items_small_time_and_full_plates_are_rejected() {
+        let mut v = sample_center();
+        v["items"].as_array_mut().unwrap().pop();
+        assert!(parse_data_page(&v).unwrap_err().iter().any(|x| x.contains("humidity is missing")));
+        let mut v = sample_center();
+        v["items"][1]["w"] = serde_json::json!(160);
+        assert!(parse_data_page(&v).unwrap_err().iter().any(|x| x.contains("the keyboard draws it 164 x 32")));
+        let mut v = sample_center();
+        v["backing"][0] = serde_json::json!({"x":8,"y":86,"w":304,"h":386,"alpha":50});
+        assert!(parse_data_page(&v).unwrap_err().iter().any(|x| x.contains("too large")));
+        let mut v = sample_center();
+        v["widget_id"] = serde_json::json!(5);
+        assert!(parse_data_page(&v).is_err());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------- Page 19 style (R9D)
+/// The fixed 2 x 2 arrangement of the Real-Time Data page in the Designer preview (x, y, w, h): TEMP and HUMIDITY boxes side by side,
+/// above the CPU and GPU cells (124 x 124, their centres are the centres of the stock rings, 84,354 and 236,354).
+pub const DS_ENV_TEMP: (i32, i32, i32, i32) = (22, 208, 124, 76);
+pub const DS_ENV_HUM: (i32, i32, i32, i32) = (174, 208, 124, 76);
+pub const DS_RING_CPU: (i32, i32, i32, i32) = (22, 292, 124, 124);
+pub const DS_RING_GPU: (i32, i32, i32, i32) = (174, 292, 124, 124);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DsColour {
+    Rim,
+    Accent,
+    Secondary,
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingFrame {
+    Off,
+    Circle,
+    Panel,
+}
+
+/// The look of the clock box and of the TEMP and HUMIDITY boxes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DsBoxes {
+    pub shape: TileShape,
+    pub corner: u8,
+    pub border: u8,
+    pub opacity: u8,
+    pub glow: bool,
+    pub edge: DsColour,
+}
+
+/// The look of the CPU and GPU rings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DsRings {
+    pub thickness: u8,
+    pub ticks: u8,
+    pub tick_len: u8,
+    pub track: u8,
+    pub lit: DsColour,
+    pub frame: RingFrame,
+    pub frame_opacity: u8,
+    pub glow: bool,
+    pub number: DsColour,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataStyle {
+    pub boxes: DsBoxes,
+    pub rings: DsRings,
+    pub bars: DsBars,
+}
+
+static DS_STORE: std::sync::Mutex<Vec<&'static DataStyle>> = std::sync::Mutex::new(Vec::new());
+
+/// A parsed style is kept for the life of the program; the same style is stored once (the skin list is read again and again).
+fn ds_intern(s: DataStyle) -> &'static DataStyle {
+    let mut store = DS_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    for x in store.iter() {
+        if **x == s {
+            return *x;
+        }
+    }
+    let leaked: &'static DataStyle = Box::leak(Box::new(s));
+    store.push(leaked);
+    leaked
+}
+
+fn ds_pick(m: &serde_json::Map<String, Value>, key: &str, names: &[&str], def: usize, ctx: &str, errs: &mut Vec<String>) -> usize {
+    match m.get(key) {
+        None => def,
+        Some(v) => match v.as_str().and_then(|s| names.iter().position(|n| *n == s)) {
+            Some(i) => i,
+            None => {
+                errs.push(format!("{}.{} must be one of {} (it is {})", ctx, key, names.join(", "), v));
+                def
+            }
+        },
+    }
+}
+
+fn ds_num(m: &serde_json::Map<String, Value>, key: &str, lo: i64, hi: i64, def: i64, ctx: &str, errs: &mut Vec<String>) -> u8 {
+    match m.get(key) {
+        None => def as u8,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= lo && n <= hi => n as u8,
+            _ => {
+                errs.push(format!("{}.{} must be a whole number from {} to {} (it is {})", ctx, key, lo, hi, v));
+                def as u8
+            }
+        },
+    }
+}
+
+/// Reads and checks a `data_style` object: only the look of the boxes and the rings; no position, no size, no list of items.
+/// Every field is optional (a plain default); every value is checked and every problem is returned together with the value that was given.
+pub fn parse_data_style(v: &Value) -> Result<DataStyle, Vec<String>> {
+    let mut errs: Vec<String> = Vec::new();
+    let o = match v.as_object() {
+        Some(o) => o,
+        None => return Err(vec!["data_style must be an object with boxes and rings".to_string()]),
+    };
+    dp_keys(o, &["boxes", "rings", "bars"], "data_style", &mut errs);
+    let mut boxes = DsBoxes { shape: TileShape::Rounded, corner: 12, border: 2, opacity: 100, glow: false, edge: DsColour::Rim };
+    let mut rings = DsRings { thickness: 8, ticks: 0, tick_len: 4, track: 30, lit: DsColour::Accent, frame: RingFrame::Off, frame_opacity: 40, glow: false, number: DsColour::Text };
+    match o.get("boxes") {
+        None => errs.push("data_style.boxes is missing".to_string()),
+        Some(b) => match b.as_object() {
+            None => errs.push("data_style.boxes must be an object".to_string()),
+            Some(m) => {
+                let ctx = "data_style.boxes";
+                dp_keys(m, &["shape", "corner", "border", "opacity", "glow", "edge"], ctx, &mut errs);
+                let i = ds_pick(m, "shape", &["square", "rounded", "chamfer"], 1, ctx, &mut errs);
+                boxes.shape = [TileShape::Square, TileShape::Rounded, TileShape::Chamfer][i];
+                boxes.corner = ds_num(m, "corner", 0, 16, 12, ctx, &mut errs);
+                boxes.border = ds_num(m, "border", 1, 4, 2, ctx, &mut errs);
+                boxes.opacity = ds_num(m, "opacity", 10, 100, 100, ctx, &mut errs);
+                boxes.glow = ds_pick(m, "glow", &["none", "glow"], 0, ctx, &mut errs) == 1;
+                let e = ds_pick(m, "edge", &["rim", "accent", "secondary", "text"], 0, ctx, &mut errs);
+                boxes.edge = [DsColour::Rim, DsColour::Accent, DsColour::Secondary, DsColour::Text][e];
+            }
+        },
+    }
+    match o.get("rings") {
+        None => errs.push("data_style.rings is missing".to_string()),
+        Some(r) => match r.as_object() {
+            None => errs.push("data_style.rings must be an object".to_string()),
+            Some(m) => {
+                let ctx = "data_style.rings";
+                dp_keys(m, &["thickness", "ticks", "tick_len", "track", "lit", "frame", "frame_opacity", "glow", "number"], ctx, &mut errs);
+                rings.thickness = ds_num(m, "thickness", 4, 14, 8, ctx, &mut errs);
+                rings.ticks = ds_num(m, "ticks", 0, 24, 0, ctx, &mut errs);
+                rings.tick_len = ds_num(m, "tick_len", 2, 8, 4, ctx, &mut errs);
+                rings.track = ds_num(m, "track", 10, 100, 30, ctx, &mut errs);
+                let l = ds_pick(m, "lit", &["accent", "secondary", "rim", "text"], 0, ctx, &mut errs);
+                rings.lit = [DsColour::Accent, DsColour::Secondary, DsColour::Rim, DsColour::Text][l];
+                let f = ds_pick(m, "frame", &["none", "circle", "box"], 0, ctx, &mut errs);
+                rings.frame = [RingFrame::Off, RingFrame::Circle, RingFrame::Panel][f];
+                rings.frame_opacity = ds_num(m, "frame_opacity", 10, 100, 40, ctx, &mut errs);
+                rings.glow = ds_pick(m, "glow", &["none", "glow"], 0, ctx, &mut errs) == 1;
+                let n = ds_pick(m, "number", &["text", "accent", "secondary"], 0, ctx, &mut errs);
+                rings.number = [DsColour::Text, DsColour::Accent, DsColour::Secondary][n];
+            }
+        },
+    }
+    let mut bars = DsBars { style: DsBarStyle::Solid, count: 12, gap: 2, height: 8, cap: DsBarCap::None, frame: DsBarFrame::None, track: 30, lit: DsColour::Accent };
+    if let Some(bv) = o.get("bars") {
+        match bv.as_object() {
+            None => errs.push("data_style.bars must be an object".to_string()),
+            Some(m) => {
+                let ctx = "data_style.bars";
+                dp_keys(m, &["style", "count", "gap", "height", "cap", "frame", "track", "lit"], ctx, &mut errs);
+                let st = ds_pick(m, "style", &["solid", "segments", "slanted", "chamfer", "ticks"], 0, ctx, &mut errs);
+                bars.style = [DsBarStyle::Solid, DsBarStyle::Segments, DsBarStyle::Slanted, DsBarStyle::Chamfer, DsBarStyle::Ticks][st];
+                bars.count = ds_num(m, "count", 4, 40, 12, ctx, &mut errs);
+                bars.gap = ds_num(m, "gap", 1, 4, 2, ctx, &mut errs);
+                bars.height = ds_num(m, "height", 4, 12, 8, ctx, &mut errs);
+                let cp = ds_pick(m, "cap", &["none", "arrow", "notch"], 0, ctx, &mut errs);
+                bars.cap = [DsBarCap::None, DsBarCap::Arrow, DsBarCap::Notch][cp];
+                let fr = ds_pick(m, "frame", &["none", "lines", "brackets"], 0, ctx, &mut errs);
+                bars.frame = [DsBarFrame::None, DsBarFrame::Lines, DsBarFrame::Brackets][fr];
+                bars.track = ds_num(m, "track", 10, 100, 30, ctx, &mut errs);
+                let li = ds_pick(m, "lit", &["accent", "secondary", "rim", "text"], 0, ctx, &mut errs);
+                bars.lit = [DsColour::Accent, DsColour::Secondary, DsColour::Rim, DsColour::Text][li];
+            }
+        }
+    }
+    if errs.is_empty() {
+        if let Err(e) = ds_bar_layout(&bars) {
+            errs.push(format!("data_style.bars: {}", e));
+        }
+    }
+    if errs.is_empty() {
+        Ok(DataStyle { boxes, rings, bars })
+    } else {
+        Err(errs)
+    }
+}
+
+/// Outer radius of a ring inside its 124 px cell: 54, less the room that the scale marks need (their length and 3 px of air).
+pub fn ds_ring_outer_radius(ticks: u8, tick_len: u8) -> i32 {
+    54 - if ticks > 0 { tick_len as i32 + 3 } else { 0 }
+}
+
+/// The scale marks around a ring of outer radius `r` and centre (cx, cy): `ticks` short lines across the 270 degree sweep (135 to 405 degrees, clockwise from east, y down).
+pub fn ds_tick_segments(cx: f64, cy: f64, r: i32, ticks: u8, len: u8) -> Vec<(i32, i32, i32, i32)> {
+    let mut v: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let n = ticks as i32;
+    for i in 0..n {
+        let deg = if n == 1 { 270.0 } else { 135.0 + 270.0 * (i as f64) / ((n - 1) as f64) };
+        let a = deg.to_radians();
+        let (c, s) = (a.cos(), a.sin());
+        let r0 = r as f64 + 3.0;
+        let r1 = r0 + len as f64;
+        v.push(((cx + r0 * c).round() as i32, (cy + r0 * s).round() as i32, (cx + r1 * c).round() as i32, (cy + r1 * s).round() as i32));
+    }
+    v
+}
+
+#[cfg(test)]
+mod data_style_tests {
+    use super::*;
+
+    const HEAD: &str = r##"{"schema":"l99-skin-pack-v2","name":"Style","mode":"flat","bg":"#0b0f14","panel":"#1a2029","rim":"#7b8aa0","accent":"#3ddc97","secondary":"#7cc4ff","text":"#f2f5f9","sub":"#9aa7b8""##;
+    const EXAMPLE: &str = r##","data_style":{"boxes":{"shape":"chamfer","corner":8,"border":2,"opacity":70,"glow":"none","edge":"accent"},"rings":{"thickness":8,"ticks":12,"tick_len":4,"track":30,"lit":"accent","frame":"circle","frame_opacity":40,"glow":"glow","number":"text"}}}"##;
+
+    #[test]
+    fn the_example_of_the_prompt_is_accepted_and_kept_once() {
+        let t = format!("{}{}", HEAD, EXAMPLE);
+        let a = parse_skin_pack(&t).expect("accepted");
+        let s = a.data_style.expect("a style");
+        assert_eq!(s.boxes.shape, TileShape::Chamfer);
+        assert_eq!(s.boxes.corner, 8);
+        assert_eq!(s.boxes.opacity, 70);
+        assert_eq!(s.rings.ticks, 12);
+        assert_eq!(s.rings.frame, RingFrame::Circle);
+        assert!(s.rings.glow);
+        let b = parse_skin_pack(&t).expect("accepted").data_style.expect("a style");
+        assert!(std::ptr::eq(s, b), "the same style must be kept once");
+    }
+
+    #[test]
+    fn missing_fields_get_plain_defaults() {
+        let s = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}})).unwrap();
+        assert_eq!(s.boxes.shape, TileShape::Rounded);
+        assert_eq!(s.boxes.opacity, 100);
+        assert_eq!(s.rings.thickness, 8);
+        assert_eq!(s.rings.ticks, 0);
+        assert_eq!(s.rings.frame, RingFrame::Off);
+    }
+
+    #[test]
+    fn positions_unknown_values_and_out_of_range_numbers_are_refused_with_the_value() {
+        let e = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}, "items": []})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("unknown field 'items'")), "{:?}", e);
+        let e = parse_data_style(&serde_json::json!({"boxes": {"x": 5}, "rings": {}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.boxes: unknown field 'x'")), "{:?}", e);
+        let e = parse_data_style(&serde_json::json!({"rings": {}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.boxes is missing")), "{:?}", e);
+        let e = parse_data_style(&serde_json::json!({"boxes": {"shape": "circle"}, "rings": {}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.boxes.shape must be one of square, rounded, chamfer (it is \"circle\")")), "{:?}", e);
+        let e = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {"thickness": 20, "ticks": 2.5}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.rings.thickness must be a whole number from 4 to 14 (it is 20)")), "{:?}", e);
+        assert!(e.iter().any(|x| x.contains("data_style.rings.ticks must be a whole number from 0 to 24 (it is 2.5)")), "{:?}", e);
+        assert!(parse_data_style(&serde_json::json!("plain")).is_err());
+    }
+
+    #[test]
+    fn ring_geometry_leaves_room_for_the_ticks() {
+        assert_eq!(ds_ring_outer_radius(0, 4), 54);
+        assert_eq!(ds_ring_outer_radius(12, 4), 47);
+        assert_eq!(ds_ring_outer_radius(24, 8), 43);
+        let segs = ds_tick_segments(62.0, 62.0, 47, 18, 4);
+        assert_eq!(segs.len(), 18);
+        for (x1, y1, x2, y2) in segs.iter() {
+            for v in [*x1, *y1, *x2, *y2] {
+                assert!(v >= 0 && v <= 124, "{:?}", segs);
+            }
+        }
+        assert_eq!(ds_tick_segments(62.0, 62.0, 47, 1, 4)[0], (62, 12, 62, 8));
+        assert!(ds_tick_segments(62.0, 62.0, 47, 0, 4).is_empty());
+    }
+
+    #[test]
+    fn a_style_cannot_be_combined_with_data_page_and_a_version_1_file_may_not_carry_it() {
+        let t = format!("{}{}", HEAD, EXAMPLE.replace("}}}", "}},\"data_page\":{}}"));
+        let p = parse_skin_pack(&t).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("cannot be used together")), "{:?}", p);
+        let v1 = format!("{}{}", HEAD, EXAMPLE).replace("l99-skin-pack-v2", "l99-skin-pack-v1");
+        let p = parse_skin_pack(&v1).expect_err("refused");
+        assert!(p.iter().any(|x| x.contains("unknown field 'data_style'")), "{:?}", p);
+        for s in all().iter() {
+            assert!(s.data_style.is_none(), "{}", s.name);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------- Page 19 bars (R9E)
+/// The live bar under the value of TEMP and HUMIDITY in the 2 x 2 arrangement: always 100 px wide (the end cap and the lean of slanted blocks are inside
+/// that width), 12 px from the left edge of its box, and its bottom 10 px above the bottom edge of the box.
+pub const DS_BAR_W: i32 = 100;
+pub const DS_BAR_X: i32 = 12;
+
+pub fn ds_bar_top(box_y: i32, box_h: i32, height: i32) -> i32 {
+    box_y + box_h - 10 - height
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DsBarStyle {
+    Solid,
+    Segments,
+    Slanted,
+    Chamfer,
+    Ticks,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DsBarCap {
+    None,
+    Arrow,
+    Notch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DsBarFrame {
+    None,
+    Lines,
+    Brackets,
+}
+
+/// The look of the TEMP and HUMIDITY bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DsBars {
+    pub style: DsBarStyle,
+    pub count: u8,
+    pub gap: u8,
+    pub height: u8,
+    pub cap: DsBarCap,
+    pub frame: DsBarFrame,
+    pub track: u8,
+    pub lit: DsColour,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DsBarLayout {
+    /// width that the blocks use (100 less the end cap and the lean)
+    pub width: i32,
+    /// how far the top of a slanted block leans to the right (0 for the other styles)
+    pub slant: i32,
+    /// (x offset, width) of every block or mark; a solid bar is one cell
+    pub cells: Vec<(i32, i32)>,
+}
+
+pub fn ds_bar_layout(b: &DsBars) -> Result<DsBarLayout, String> {
+    let cap = match b.cap {
+        DsBarCap::None => 0,
+        DsBarCap::Arrow => 10,
+        DsBarCap::Notch => 6,
+    };
+    let slant = if b.style == DsBarStyle::Slanted { ((b.height as i32) / 3).max(2).min(4) } else { 0 };
+    let width = DS_BAR_W - cap - slant;
+    let n = b.count as i32;
+    let g = b.gap as i32;
+    let cells: Vec<(i32, i32)> = match b.style {
+        DsBarStyle::Solid => vec![(0, width)],
+        DsBarStyle::Ticks => {
+            if (width - 2) / (n - 1) < 3 {
+                return Err(format!("the bar has room for at most {} marks (they must be 3 px apart at least); count is {}", (width - 2) / 3 + 1, n));
+            }
+            (0..n).map(|i| (i * (width - 2) / (n - 1), 2)).collect()
+        }
+        _ => {
+            let cw = (width - g * (n - 1)) / n;
+            if cw < 3 {
+                return Err(format!("the bar has room for at most {} blocks with a gap of {} px (each block must be 3 px wide at least); count is {}", (width + g) / (3 + g), g, n));
+            }
+            (0..n).map(|i| (i * (cw + g), cw)).collect()
+        }
+    };
+    Ok(DsBarLayout { width, slant, cells })
+}
+
+/// How much of the bar is lit at `pct` percent: the width in px for a solid bar, the number of blocks or marks for the others.
+pub fn ds_bar_fill(l: &DsBarLayout, style: DsBarStyle, pct: i32) -> i32 {
+    let p = pct.max(0).min(100);
+    if style == DsBarStyle::Solid {
+        l.width * p / 100
+    } else {
+        (p * l.cells.len() as i32 + 50) / 100
+    }
+}
+
+#[cfg(test)]
+mod data_bars_tests {
+    use super::*;
+
+    fn bars(style: DsBarStyle, count: u8, gap: u8, height: u8, cap: DsBarCap) -> DsBars {
+        DsBars { style, count, gap, height, cap, frame: DsBarFrame::None, track: 30, lit: DsColour::Accent }
+    }
+
+    #[test]
+    fn a_missing_bars_object_is_a_plain_solid_bar_and_a_given_one_is_read() {
+        let s = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}})).unwrap();
+        assert_eq!(s.bars, bars(DsBarStyle::Solid, 12, 2, 8, DsBarCap::None));
+        let v = serde_json::json!({"boxes": {}, "rings": {}, "bars": {"style": "slanted", "count": 10, "gap": 3, "height": 10, "cap": "arrow", "frame": "brackets", "track": 50, "lit": "secondary"}});
+        let s = parse_data_style(&v).unwrap();
+        assert_eq!(s.bars.style, DsBarStyle::Slanted);
+        assert_eq!((s.bars.count, s.bars.gap, s.bars.height, s.bars.track), (10, 3, 10, 50));
+        assert_eq!((s.bars.cap, s.bars.frame, s.bars.lit), (DsBarCap::Arrow, DsBarFrame::Brackets, DsColour::Secondary));
+    }
+
+    #[test]
+    fn bar_values_are_checked_and_a_refusal_names_the_value() {
+        let e = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}, "bars": {"style": "wave", "count": 3, "x": 4}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.bars.style must be one of solid, segments, slanted, chamfer, ticks (it is \"wave\")")), "{:?}", e);
+        assert!(e.iter().any(|x| x.contains("data_style.bars.count must be a whole number from 4 to 40 (it is 3)")), "{:?}", e);
+        assert!(e.iter().any(|x| x.contains("data_style.bars: unknown field 'x'")), "{:?}", e);
+        let e = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}, "bars": "plain"})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.bars must be an object")), "{:?}", e);
+    }
+
+    #[test]
+    fn the_blocks_must_fit_the_width_of_the_bar() {
+        let e = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}, "bars": {"style": "segments", "count": 24, "gap": 4}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("data_style.bars: the bar has room for at most 14 blocks with a gap of 4 px") && x.contains("count is 24")), "{:?}", e);
+        let e = parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}, "bars": {"style": "ticks", "count": 40}})).unwrap_err();
+        assert!(e.iter().any(|x| x.contains("at most 33 marks") && x.contains("count is 40")), "{:?}", e);
+        assert!(parse_data_style(&serde_json::json!({"boxes": {}, "rings": {}, "bars": {"style": "ticks", "count": 33}})).is_ok());
+    }
+
+    #[test]
+    fn the_layout_of_the_cells() {
+        let l = ds_bar_layout(&bars(DsBarStyle::Solid, 12, 2, 8, DsBarCap::None)).unwrap();
+        assert_eq!((l.width, l.slant, l.cells.clone()), (100, 0, vec![(0, 100)]));
+        let l = ds_bar_layout(&bars(DsBarStyle::Segments, 12, 2, 8, DsBarCap::None)).unwrap();
+        assert_eq!((l.cells[0], l.cells[11]), ((0, 6), (88, 6)));
+        let l = ds_bar_layout(&bars(DsBarStyle::Chamfer, 12, 2, 10, DsBarCap::Arrow)).unwrap();
+        assert_eq!((l.width, l.cells[0].1), (90, 5));
+        let l = ds_bar_layout(&bars(DsBarStyle::Slanted, 10, 2, 8, DsBarCap::None)).unwrap();
+        assert_eq!((l.width, l.slant), (98, 2));
+        let last = *l.cells.last().unwrap();
+        assert!(last.0 + last.1 + l.slant <= DS_BAR_W);
+        let l = ds_bar_layout(&bars(DsBarStyle::Ticks, 20, 2, 8, DsBarCap::Notch)).unwrap();
+        assert_eq!((l.width, l.cells[0], l.cells[19]), (94, (0, 2), (92, 2)));
+        assert_eq!(ds_bar_top(208, 76, 8), 266);
+    }
+
+    #[test]
+    fn the_fill_follows_the_percentage() {
+        let solid = ds_bar_layout(&bars(DsBarStyle::Solid, 12, 2, 8, DsBarCap::None)).unwrap();
+        assert_eq!((ds_bar_fill(&solid, DsBarStyle::Solid, 0), ds_bar_fill(&solid, DsBarStyle::Solid, 37), ds_bar_fill(&solid, DsBarStyle::Solid, 100)), (0, 37, 100));
+        let seg = ds_bar_layout(&bars(DsBarStyle::Segments, 12, 2, 8, DsBarCap::None)).unwrap();
+        assert_eq!((ds_bar_fill(&seg, DsBarStyle::Segments, 0), ds_bar_fill(&seg, DsBarStyle::Segments, 4), ds_bar_fill(&seg, DsBarStyle::Segments, 50), ds_bar_fill(&seg, DsBarStyle::Segments, 100)), (0, 0, 6, 12));
+        assert_eq!(ds_bar_fill(&seg, DsBarStyle::Segments, 250), 12);
+        assert_eq!(ds_bar_fill(&seg, DsBarStyle::Segments, -5), 0);
     }
 }

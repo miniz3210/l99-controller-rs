@@ -554,6 +554,9 @@ pub fn build_pages(f: &mut InterfaceFile, sk: &SkinParams, fonts: &Fonts, home: 
             return refuse(format!("page 19 sprite {} is not ARGB4444. Stopped.", i));
         }
     }
+    if sk.data_page.is_some() || sk.data_style.is_some() {
+        return refuse("this skin has a Real-Time Data layout (data_page or data_style): it is shown in the Designer preview only. The firmware builder does not move the Page 19 readouts yet, so the skin cannot be built into an image. Remove data_page from the skin or wait for the next round. Stopped.");
+    }
     let data = painter.render_data_firmware(&hd);
     let mut sprites: Vec<(usize, Vec<u16>)> = Vec::new();
     for i in 314..317usize {

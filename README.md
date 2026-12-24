@@ -1,6 +1,14 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # l99-controller-rs
 
+<!-- L99-DOC-SYNC-R9 BEGIN -->
+### 2026-12-24: Doc Sync R9 (Skin work)
+
+- Skins can carry a `data_style` that designs the Real-Time Data page (a fixed 2 x 2 arrangement: TEMP and HUMIDITY boxes with a bar each, CPU and GPU rings; the AI designs the look). The older free layout `data_page` still works. Both are shown in the Designer preview only; the firmware builder refuses a skin that has one. See docs\SKINS.md.
+- The previews of every page show Status Bar B (the status bar sprites moved up together).
+- Nothing in these rounds touched the keyboard. See docs\PROJECT_HANDOVER.md for the state, the open items and the rules.
+<!-- L99-DOC-SYNC-R9 END -->
+
 <!-- L99-DOC-SYNC-R8 BEGIN -->
 ### 2026-12-23: Doc Sync R8 (Skin work)
 

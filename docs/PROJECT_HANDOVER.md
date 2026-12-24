@@ -1,5 +1,103 @@
 # Project handover
 
+<!-- L99-DOC-SYNC-R9 BEGIN -->
+### 2026-12-24: Doc Sync R9 checkpoint (Skin work: Status Bar B and the Real-Time Data page, rounds R9B to R9E)
+
+Written by L99-DOCSYNC-R9 at 2026-12-24 10:20, in the same step as the commit and push of the code of these rounds. This text cannot name its own commit: it is the commit that follows `0414b9b` on main (`git log -1 --format=%H -- docs/PROJECT_HANDOVER.md` shows it). Where this block and an older block below (Doc Sync R8 and earlier) disagree, this block is the newer one. The figures that come from the machine (the tables, the hashes, the git state) were read by the script from the run logs, the installed exe and git; the text around them is the assistant's.
+
+#### Installed plug-in executable
+- Installed: `21D4578ABE94858E7F01A18682A5780F49FFB80AD9CB938EFBE259546ACD7F21` (`%APPDATA%\opendeck\plugins\com.aula.l99.sdPlugin\x86_64-pc-windows-msvc\bin\com.aula.l99.exe`). Newest run that installed it: `L99-P19-DESIGNER-R9E-RELEASE-20261224-095250-01a2a777`.
+- No device I/O, no firmware image and no flash in any of these rounds. Flash 3 stays paused.
+
+#### Rounds installed since Doc Sync R8 (generated from the run logs in local_analysis; runs after 20261223-184340)
+| When | Round | Result | Installed exe (first 8) | What it did | Run folder |
+|---|---|---|---|---|---|
+| 2026-12-23 21:25 | P19-DESIGNER-R9B | PASS_P19_DESIGNER_R9B | 30D8A290 | data_page (free AI layout) with its validator, Status Bar B in every preview, the Page 19 prompt section, the firmware builder refuses data_page | L99-P19-DESIGNER-R9B-RELEASE-20261223-212512-01a2a4cb |
+| 2026-12-23 21:47 | P19-DESIGNER-R9C | PASS_P19_DESIGNER_R9C | D883DC0E | Refusals that say where (shape, line, box, point), a stricter prompt, the button Copy the error as a fix request | L99-P19-DESIGNER-R9C-RELEASE-20261223-214714-01a2a4df |
+| 2026-12-24 09:33 | P19-DESIGNER-R9D | PASS_P19_DESIGNER_R9D | E9FF9A1F | The free layout given up: a fixed 2 x 2 Real-Time Data page, data_style with boxes and rings (AI designed look) | L99-P19-DESIGNER-R9D-RELEASE-20261224-093343-01a2a766 |
+| 2026-12-24 09:52 | P19-DESIGNER-R9E | PASS_P19_DESIGNER_R9E | 21D4578A | The bar under TEMP and HUMIDITY comes back: data_style.bars (style, count, gap, height, cap, frame, track, lit) | L99-P19-DESIGNER-R9E-RELEASE-20261224-095250-01a2a777 |
+
+Release attempts that did not install (a run that stops before the install changes nothing; runs of the stage only are not listed):
+- none found
+
+#### Offline runs of the same period (generated from local_analysis; nothing installed, no device)
+- 2026-12-23 20:06 P19-BASELINE: no run.log (L99-P19-BASELINE-20261223-200658-313-0c5b1440)
+- 2026-12-23 21:18 P19-DESIGNER-R9-STAGE: BLOCKED_SCRIPT_ERROR (L99-P19-DESIGNER-R9-STAGE-20261223-211810-01a2a4c4)
+- 2026-12-23 21:22 P19-DESIGNER-R9B-STAGE: PASS_P19_DESIGNER_R9B_STAGE (L99-P19-DESIGNER-R9B-STAGE-20261223-212250-01a2a4c9)
+- 2026-12-23 21:45 P19-DESIGNER-R9C-STAGE: PASS_P19_DESIGNER_R9C_STAGE (L99-P19-DESIGNER-R9C-STAGE-20261223-214538-01a2a4dd)
+- 2026-12-24 09:30 P19-DESIGNER-R9D-STAGE: PASS_P19_DESIGNER_R9D_STAGE (L99-P19-DESIGNER-R9D-STAGE-20261224-093034-01a2a763)
+- 2026-12-24 09:50 P19-DESIGNER-R9E-STAGE: PASS_P19_DESIGNER_R9E_STAGE (L99-P19-DESIGNER-R9E-STAGE-20261224-095056-01a2a775)
+- 2026-12-23 20:32 P19-DEVICE-R6: PASS_OFFLINE_P19_DEVICE_R6 (L99-P19-DEVICE-R6-20261223-203234-043e901d)
+- 2026-12-23 20:39 P19-DEVICE-R7: PASS_OFFLINE_P19_DEVICE_R7 (L99-P19-DEVICE-R7-20261223-203909-0c1a4798)
+- 2026-12-23 19:47 P19-LAYOUT-R4: PASS_OFFLINE_P19_LAYOUT (L99-P19-LAYOUT-R4-20261223-194759-0b51a96e)
+- 2026-12-23 20:52 P19-R8: PASS_R8_RECORDS_ON_BASE (L99-P19-R8-20261223-205214-d4ccb70b)
+- 2026-12-23 20:12 P19-RELOCATE-DRYRUN-R5: BLOCKED_LAYOUT (L99-P19-RELOCATE-DRYRUN-R5-20261223-201246-6325814f)
+- 2026-12-23 20:12 P19-RELOCATE-DRYRUN-R5: PASS_DRYRUN_P19_RELOCATE (L99-P19-RELOCATE-DRYRUN-R5-20261223-201247-076d94a4)
+- 2026-12-23 19:22 P19-TELEMETRY-GRID-R3: PASS_OFFLINE_PREVIEW (L99-P19-TELEMETRY-GRID-R3-20261223-192219-7961ee84)
+
+These are the studies for moving the live readouts of Real-Time Data on the keyboard (the owner's request of 2026-12-23): the records of the screen image, a dry run, an offline candidate with the readouts, the two stock bars and the 189 status bar records moved, and the same on the BASE image. They wrote only files in local_analysis and C:\temp\l99-work. Their scripts exist only as chat deliveries and in local_analysis: the repository holds none of their tools (the record patcher and the p19_place tool).
+
+#### What was built (Designer and renderer only; none of it reaches a firmware image)
+1. **Status Bar B** (round R9B). The clock, the badges, the percentage and the battery of the status bar move up together so that no ink reaches below row 23 (the plate ends at row 25); the owner confirmed that the icons then sit inside the plate. One lift value per drawing mode and bar shape, measured from the real sprites of every state after the ARGB4444 rounding (`statusbar.rs`, `status_lift`, cached); it is 8 px for the owner's skins. It is used by the previews of every page (`Painter::page_base`, the Page 22 previews). The status bar sprites are not part of any firmware picture (`status_values` is false in all three builder paths), so no image changes. The offline records candidate lifts the 189 status records (9 on each of 21 pages) by the same value; it was never applied.
+2. **A free AI layout of Real-Time Data, skin field `data_page`** (rounds R4 to R9C, then given up). The AI placed the seven readouts, two meters, backing areas and decor shapes by coordinates; a validator checked the rules (safe area, 4 px between readouts, the glyph sizes of the keyboard, decor never touching a readout, no full plates). Round R9C made every refusal say where (the shape, the line, the box, the point) and added the button Copy the error as a fix request. The owner's own AI answers kept being refused one number at a time and the arrangements were odd; on 2026-12-23 21:55 the owner gave the free layout up. The field is still accepted (skins that have it keep working) but the prompt no longer asks for it. The sample layouts of rounds R4 to R7 were hand written JSON, not AI output.
+3. **A fixed 2 x 2 arrangement with an AI designed look, skin field `data_style`** (round R9D) and **bars** (round R9E). Owner decision 2026-12-23 21:58: TEMP and HUMIDITY on the top row as boxes, CPU and GPU on the bottom row as rings, the AI designs only the look; 2026-12-24 09:38: the bar under TEMP and HUMIDITY comes back and the prompt designs it from the style (the owner's reference: a picture of HUD loading bars with blocks, leaning blocks, thin marks, end caps and frames). The AI chooses no position and no size; every value is in a list or a range (docs\SKINS.md). The owner's screenshot of 2026-12-24 10:01 shows the preview of a skin with the 2 x 2 page, bars under TEMP and HUMIDITY and two rings.
+4. **The firmware builder refuses a skin with `data_page` or `data_style`** (`fwbuild.rs`): the keyboard draws the readouts of Real-Time Data itself at fixed places, so the new page art would stand behind readouts at the wrong places.
+
+#### What the Skin tab offers now (changes since the R8 block)
+- `Create a skin...`, box B: the tick box `Also design the look of the Real-Time Data boxes and rings (Page 19) for this style` (on by default; its label was not changed when the bars came in, the prompt asks for the bars too). With it on, the prompt for an AI gets the section between the markers `L99-P19-STYLE-R9E BEGIN` and `END` (inside the dialog region `L99-SKIN-PIC-R2 BEGIN` and `END` of `aula_l99_opendeck.rs`): the fixed arrangement, boxes, bars, rings, the rules, one example, and the instruction to make one consistent design. The brightness map of the picture belonged to the data_page prompt and is gone.
+- After a refused answer (and after an answer that is not readable JSON) the button `Copy the error as a fix request` appears under the list of problems. It copies one text: the problems, how to read the numbers, the rule that every value must stay inside the allowed list or range, and the refused answer, with the order to change only what is listed. It disappears when the next answer is checked or installed.
+- A refusal of `data_style` names the field and the value that was given (for example `data_style.bars.count must be a whole number from 4 to 40 (it is 3)`); a refusal of `data_page` names the item, the boxes, the gaps or the point (for example the line of a bracket and the readout box that it crosses).
+- Render pages with skin: Real-Time Data is drawn from `data_style` (or `data_page`); every page shows Status Bar B.
+- Nothing else of the tab changed.
+
+#### Facts read from source or measured (not assumptions)
+- Page 19 of the CN 1.0.1.4 screen image (`screen_v1.23`, SHA-256 903A4FBA..., 95,473,788 bytes): the page table is at 0x21DD0, the display list of Page 19 at 0x247F9, 465 bytes. The live readouts are 8 records: three clock records (formats 4, 7 and 1: time, weekday, date), digits records with the variables 0x0103 (temperature), 0x0104 (humidity), 0x0106 (CPU, two identical records) and 0x0108 (GPU); two Type 11 bars (variables 0x0104 and 0x0102, track sprite 314, 45 x 8). The reset image that the gregbrunk project starts from (4CB3FA5C..., 127,599,044 bytes) has identical Page 19 records.
+- The glyphs that the keyboard draws (icon table at offset 48 of the image header): time 6 digits of 21 px and 2 colons of 19 px (164 x 32), the weekday one 70 x 22 word, the date 10 glyphs of 11 px (110 x 18), digits 10 px wide (temperature and humidity, 13 high), 14 px wide (CPU and GPU, 20 high). A digits record stores the right edge of the number as x, a clock record the left edge.
+- The status bar has 9 records on each of 21 pages (189), all at the stock rows (10, 12, 11 and 14).
+- The runtime image of the plug-in (`%APPDATA%\L99Live\firmware\base`) is the 4 x 4 verification image of 2026-12-11 (prefix 77C3FAA6); it has the same size as the stock image and a different hash, and the same Page 19 records. `firmware\history` is empty, so no earlier Flash 2 image is kept there (see the report P19-R8-report.txt in the run folder L99-P19-R8-20261223-205214-d4ccb70b).
+- The gregbrunk project moves the readouts by editing the display records (clock, digits, progress bar) and keeps the stock widgets; its Effects are the music analyser and the key lights, not styles of the screen. The Play page below its visualiser box stays a black box that the screen draws.
+- Tests at round R9E: 103 in l99-core and 141 in l99-render passed, none failed; the five smokes passed before and after the install.
+
+#### Decisions of the owner (2026-12-23 and 2026-12-24)
+- Status Bar B with a lift of 8 px: accepted.
+- Real-Time Data: no free layout from the AI; the old arrangement, 2 x 2, TEMP and HUMIDITY on top as boxes, CPU and GPU below as rings, bars under TEMP and HUMIDITY; the AI designs the look from the style. Designer only: no flash for this (2026-12-23 21:07).
+- Effects: recorded for later, nothing built.
+- Commit and push of the Rust repository with named files (done in this step, 2026-12-24 10:01); the project repository is documentation only and is never committed.
+
+#### Corrections to earlier statements (assistant)
+- The first copy of round R9 stopped in its stage: Git for Windows has core.autocrlf=true on the owner's machine and git apply wrote CRLF into the patched files (the assistant had tested with the default setting). From R9B patches are applied with `-c core.autocrlf=false -c core.eol=lf -c core.safecrlf=false` and the result is checked for CR. Nothing was installed or changed.
+- On 2026-12-23 21:01 the assistant answered a request to integrate the Page 19 design into the Designer with the steps of a flash rollback. That was a misreading: nothing is flashed.
+- The free layout (data_page) was offered as the way to let the AI design the whole page. It was too free: a refusal for one number was followed by the next one. The fixed arrangement with an AI designed look replaces it.
+- The stage of round R9E skipped its pictures: it looks for a skin file whose name is Gundam2 in `%APPDATA%\L99Live\skins` and found none (use `-Skin` with a skin that exists). The previews of the three styles were therefore not produced by the stage; what exists is the owner's screenshot of 2026-12-24 10:01 and the unit tests.
+
+#### Open items
+1. Real-Time Data on the keyboard: not done. The page of the keyboard does not look like the preview. It needs the page art merged into the image through the firmware builder, the readouts and the two stock bars moved (offline pieces exist, see the offline runs), the status bar records lifted, the screen CRC and a flash (Flash 3 is paused). The firmware builder refuses a skin with `data_page` or `data_style` until then.
+2. Modify or update an existing skin (a route that reads an installed skin, an option on the import that replaces it with the old file going to skins_trash): not done.
+3. Effects (music visualiser and key lights): not started; needs device I/O and an explicit authorisation from the owner; the first step would be an offline FFT check on recorded audio.
+4. Never seen on the keyboard: a skin with a picture, see-through keys and bar, Status Bar B, the moved readouts. Whether the screen's own widgets show a see-through bar is unknown (the owner's notes: the Main page bar is solid on the device, the others are outlines; the reason is unconfirmed).
+5. `data_style` has only been tried with fixtures and unit tests, not with an AI answer written from the new prompt. The stage pictures of round R9E were skipped (see the corrections).
+6. The label of the tick box in box B names boxes and rings but not the bars (cosmetic).
+7. An automatic correction of an AI answer was not built on purpose (it would change the design of the AI).
+8. The LT size and the chunk count of pages with a photograph are not measured.
+
+#### Rules (unchanged, and what this session added)
+- Only the Rust repository is committed or pushed, only with named files (never `git add -A`), only when the owner says so. The project repository is documentation only and is never committed.
+- Flash 3 and any device I/O need an explicit go from the owner. Nothing in the Skin work touches the keyboard.
+- Patches for the Rust repository are applied with `-c core.autocrlf=false -c core.eol=lf -c core.safecrlf=false`. PowerShell variable names are not case sensitive (a table and a text with the same name in different case broke round R5).
+- The assistant's working folder is reset between turns: scripts that need old files read their facts from the machine (logs, git, hashes), not from memory, and the gates stop the script when a file is not the one it was written for.
+
+#### Uncommitted files of the Rust repository when this block was written (before the commit that carries this text)
+- `M crates/l99-core/src/skin.rs`
+- `M crates/l99-plugin/src/bin/aula_l99_opendeck.rs`
+- `M crates/l99-plugin/src/fwbuild.rs`
+- `M crates/l99-render/src/page22.rs`
+- `M crates/l99-render/src/pages.rs`
+- `M crates/l99-render/src/statusbar.rs`
+
+#### Next chat: first task
+Read this block and the newest run folders in local_analysis. Ask the owner which comes first: the Real-Time Data page on the keyboard (art merge, readouts, CRC: offline first), modifying an existing skin, or something new. Do not start Effects or any device work without an explicit go.
+<!-- L99-DOC-SYNC-R9 END -->
+
 <!-- L99-DOC-SYNC-R8 BEGIN -->
 ### 2026-12-23: Doc Sync R8 checkpoint (Skin work, rounds R19a to R6)
 

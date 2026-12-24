@@ -376,7 +376,7 @@ pub fn render_page22(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts: &Ren
     crate::gaugeart::draw_background(&mut cv, sk, opts.bg_dim);
     top_plate(&mut cv, sk);
     if opts.status_values {
-        crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
+        crate::statusbar::draw_sprites_lifted(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
     }
     header(&mut cv, fonts, sk, &spec.header_top, &spec.header_title, &spec.header_code);
     let rows = if spec.rows == 0 { 4 } else { spec.rows };
@@ -434,7 +434,7 @@ pub fn render_page22_tiles(spec: &PageSpec, fonts: &Fonts, sk: &SkinParams, opts
     crate::gaugeart::draw_background(&mut cv, sk, opts.bg_dim);
     status_plate(&mut cv, sk);
     if opts.status_values {
-        crate::statusbar::draw_sprites(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
+        crate::statusbar::draw_sprites_lifted(&mut cv, fonts, sk, &crate::statusbar::TbState::default());
     }
     header(&mut cv, fonts, sk, &spec.header_top, &spec.header_title, &spec.header_code);
     let rows = if spec.rows == 0 { 4 } else { spec.rows };

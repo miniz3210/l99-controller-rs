@@ -1,5 +1,15 @@
 # The OpenDeck plugin and Designer (crate l99-plugin)
 
+<!-- L99-DOC-SYNC-R9 BEGIN -->
+### 2026-12-24: Doc Sync R9, the Designer (rounds R9B to R9E)
+
+- `Create a skin...`, box B (Ask an AI for the look): the tick box `Also design the look of the Real-Time Data boxes and rings (Page 19) for this style` (on by default) adds a Page 19 section to the prompt: the fixed 2 x 2 arrangement, `data_style.boxes`, `data_style.bars`, `data_style.rings`, the rule that every field is optional and that no position or size may be written, one consistent design, and an example. The section sits between the markers `L99-P19-STYLE-R9E BEGIN` and `END` inside the dialog region of `aula_l99_opendeck.rs`; it replaces the data_page section of round R9B (markers `L99-P19-LAYOUT-R9`) that asked for coordinates and a brightness map.
+- A refused answer (or one that is not readable JSON) shows the list of problems and the button `Copy the error as a fix request`: one text with the problems, how to read the numbers, the rule that every value stays inside the allowed list or range, and the refused answer, with the order to change only what is listed. It disappears when the next answer is checked. The answer of an AI is never corrected by the program.
+- The checks run on the server (`/api/f10/skin-import`, the validator in l99-core); a refusal of `data_style` names the field and the value, a refusal of `data_page` the item, the boxes, the gaps or the point. A skin with a `data_page` or a `data_style` installs and can be previewed, and is refused by the Firmware tab: `this skin has a Real-Time Data layout (data_page or data_style): it is shown in the Designer preview only ...`.
+- Render pages with skin: the Real-Time Data page is drawn from `data_style` (or `data_page`); all pages show Status Bar B (the status bar sprites moved up together by the lift measured from the sprites: 8 px for the owner's skins).
+- The previews are stand-ins: the keyboard draws the clock, the readouts and its own bars at the stock places. Whether and how the readouts can be moved in an image is the open item 1 of the handover.
+<!-- L99-DOC-SYNC-R9 END -->
+
 <!-- L99-DOC-SYNC-R8 BEGIN -->
 ### 2026-12-23: Doc Sync R8, the Designer (rounds R19a to R6)
 

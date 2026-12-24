@@ -1,6 +1,15 @@
 <!-- DOC-SYNC: 20261215-FULL-R3 -->
 # Architecture
 
+<!-- L99-DOC-SYNC-R9 BEGIN -->
+### 2026-12-24: Doc Sync R9, what changed in the crates (rounds R9B to R9E)
+
+- **l99-core** `skin.rs`: `data_page` (`DataPageLayout` and its parts, `parse_data_page` with messages that carry boxes, gaps and points, `device_glyph`, `device_unit`, `device_placements` and `device_bar` for the glyph sizes of the keyboard), `data_style` (`DataStyle` with `DsBoxes`, `DsRings` and `DsBars`, `parse_data_style`, `ds_bar_layout`, `ds_bar_fill`, `ds_bar_top`, `ds_ring_outer_radius`, `ds_tick_segments`, the constants `DS_ENV_TEMP`, `DS_ENV_HUM`, `DS_RING_CPU`, `DS_RING_GPU`); a parsed layout or style is stored once per distinct value (`dp_intern`, `ds_intern`) because the skin list is read again and again. Tests: `data_page_r4_tests` (9), `data_style_tests` (5), `data_bars_tests` (5).
+- **l99-render** `pages.rs`: `render_data` takes `data_page` (`render_data_layout`) or `data_style` (`render_data_style`, `draw_ds_bar`) before the stock drawing; `render_data_firmware` draws the art of a `data_page` only (`data_layout_art`), which no build uses. `statusbar.rs`: `status_lift` (measured from the real sprites of every state, cached per drawing mode and bar shape) and `draw_sprites_lifted`; `pages.rs` and `page22.rs` use them in the previews.
+- **l99-plugin** `fwbuild.rs`: the builder refuses a skin with `data_page` or `data_style`; the status bar sprites are not part of any firmware picture. The Designer file: the dialog, the prompt section and the fix request button (docs\PLUGIN.md).
+- Order of drawing of Real-Time Data with a `data_style`: the page picture, the background, the dimming, the status bar plate (mixed with what is under it), the sprites of the status bar (lifted), the header, the boxes (with the glass of the page), the clock, weekday and date, the icons, captions, values and bars of TEMP and HUMIDITY, then the rings with their scale marks, number and caption.
+<!-- L99-DOC-SYNC-R9 END -->
+
 <!-- L99-DOC-SYNC-R8 BEGIN -->
 ### 2026-12-23: Doc Sync R8, what changed in the crates (rounds R19a to R6)
 

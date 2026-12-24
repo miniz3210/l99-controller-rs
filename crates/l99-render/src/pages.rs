@@ -334,7 +334,7 @@ impl<'a> Painter<'a> {
         crate::gaugeart::draw_background(&mut cv, self.sk, self.opts.bg_dim);
         self.plate(&mut cv);
         if self.opts.status_values {
-            crate::statusbar::draw_sprites(&mut cv, self.fonts, self.sk, &crate::statusbar::TbState::default());
+            crate::statusbar::draw_sprites_lifted(&mut cv, self.fonts, self.sk, &crate::statusbar::TbState::default());
         }
         if let Some((top, title, code)) = header {
             self.header(&mut cv, top, title, code);
@@ -415,6 +415,10 @@ impl<'a> Painter<'a> {
     pub fn render_data_firmware(&mut self, headers: &Headers) -> Canvas {
         let sk = self.sk;
         let mut cv = self.page_base(Some(("< HOME", headers.p19.title.as_str(), headers.p19.code.as_str())));
+        if let Some(lay) = sk.data_page {
+            let _ = self.data_layout_art(&mut cv, lay);
+            return cv;
+        }
         // The gauge rings sit at y 302 and the 3D tile has its accent bar about 5 px below its top edge, so a panel that starts at y 300
         // puts the bar on the ring (seen on the device 2026-12-18). The CPU and GPU panels of the firmware picture start 8 px higher
         // (bar at y 296..298); their bottom edge, the rings, the arcs and the labels stay where the firmware's widgets expect them.
@@ -502,6 +506,14 @@ impl<'a> Painter<'a> {
         let sk = self.sk;
         let d = self.opts.data.clone();
         let mut cv = self.page_base(Some(("< HOME", headers.p19.title.as_str(), headers.p19.code.as_str())));
+        if let Some(lay) = sk.data_page {
+            self.render_data_layout(&mut cv, lay, &d);
+            return cv;
+        }
+        if let Some(st) = sk.data_style {
+            self.render_data_style(&mut cv, st, &d);
+            return cv;
+        }
         for r in [DATA_HERO, DATA_ENV, DATA_CPU, DATA_GPU].iter() {
             let sqr = data_square_rect(r.x, r.y, r.w, r.h);
             let sqd = sqr.4 && data_square(sk);
@@ -541,6 +553,243 @@ impl<'a> Painter<'a> {
         self.text_cv(&mut cv, &format!("{}%", d.gpu), 236.0, 354.0, 25.0, t, Anchor::Middle, true);
         cv
     }
+}
+
+
+// ---------------------------------------------------------------------------------------------------- Page 19 layout (R4 preview)
+fn blend_px(cv: &mut Canvas, x: i32, y: i32, c: Rgb, a: f32) {
+    if x < 0 || y < 0 || x >= cv.w as i32 || y >= cv.h as i32 {
+        return;
+    }
+    let o = (y as usize * cv.w + x as usize) * 3;
+    for k in 0..3 {
+        cv.px[o + k] = (cv.px[o + k] * (1.0 - a) + c[k] * a).round();
+    }
+}
+
+fn blend_box(cv: &mut Canvas, x: i32, y: i32, w: i32, h: i32, c: Rgb, a: f32) {
+    for yy in y..y + h {
+        for xx in x..x + w {
+            blend_px(cv, xx, yy, c, a);
+        }
+    }
+}
+
+/// Strokes segments into one mask first, so that crossings are not blended twice.
+fn stroke_segments(cv: &mut Canvas, segs: &[(i32, i32, i32, i32)], width: i32, c: Rgb, a: f32) {
+    let (w, h) = (cv.w as i32, cv.h as i32);
+    let mut m = vec![false; (w * h) as usize];
+    let lo = -(width - 1) / 2;
+    let hi = lo + width - 1;
+    for &(x1, y1, x2, y2) in segs {
+        let n = (x2 - x1).abs().max((y2 - y1).abs()).max(1);
+        for i in 0..=n {
+            let px = x1 + (x2 - x1) * i / n;
+            let py = y1 + (y2 - y1) * i / n;
+            for dy in lo..=hi {
+                for dx in lo..=hi {
+                    let (qx, qy) = (px + dx, py + dy);
+                    if qx >= 0 && qy >= 0 && qx < w && qy < h {
+                        m[(qy * w + qx) as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    for (i, on) in m.iter().enumerate() {
+        if *on {
+            blend_px(cv, i as i32 % w, i as i32 / w, c, a);
+        }
+    }
+}
+
+fn region_mean(cv: &Canvas, x: i32, y: i32, w: i32, h: i32) -> Rgb {
+    let mut s = [0.0f64; 3];
+    let mut n = 0.0f64;
+    for yy in y.max(0)..(y + h).min(cv.h as i32) {
+        for xx in x.max(0)..(x + w).min(cv.w as i32) {
+            let o = (yy as usize * cv.w + xx as usize) * 3;
+            for k in 0..3 {
+                s[k] += cv.px[o + k] as f64;
+            }
+            n += 1.0;
+        }
+    }
+    if n == 0.0 {
+        return [0.0, 0.0, 0.0];
+    }
+    [(s[0] / n) as f32, (s[1] / n) as f32, (s[2] / n) as f32]
+}
+
+impl<'a> Painter<'a> {
+    fn data_colour(&self, c: l99_core::skin::DataColor) -> Rgb {
+        use l99_core::skin::DataColor;
+        let sk = self.sk;
+        match c {
+            DataColor::Accent => sk.accent,
+            DataColor::Secondary => sk.secondary,
+            DataColor::Rim => sk.rim,
+            DataColor::Text => sk.text,
+            DataColor::Sub => sk.sub,
+            DataColor::Title => sk.title.unwrap_or(sk.secondary),
+        }
+    }
+
+    fn draw_meter(&self, cv: &mut Canvas, m: &l99_core::skin::DataMeter, pct: i32) {
+        use l99_core::skin::MeterKind;
+        let sk = self.sk;
+        let pct = pct.clamp(0, 100);
+        let off = mix(sk.panel, sk.accent, 0.22);
+        let r = m.r;
+        match m.kind {
+            MeterKind::Bar => {
+                blend_box(cv, r.x, r.y, r.w, r.h, off, 0.9);
+                let fill = r.w * pct / 100;
+                if fill > 0 {
+                    cv.fill_rect_incl(r.x, r.y, r.x + fill - 1, r.y + r.h - 1, sk.accent);
+                }
+                stroke_segments(cv, &[(r.x, r.y, r.x + r.w - 1, r.y), (r.x, r.y + r.h - 1, r.x + r.w - 1, r.y + r.h - 1)], 1, sk.rim, 0.6);
+            }
+            MeterKind::Segments => {
+                let n = 10;
+                let gap = 3;
+                let sw = (r.w - gap * (n - 1)) / n;
+                let lit = (pct as f64 / 10.0).round() as i32;
+                for i in 0..n {
+                    let x = r.x + i * (sw + gap);
+                    if i < lit {
+                        cv.fill_rect_incl(x, r.y, x + sw - 1, r.y + r.h - 1, sk.accent);
+                    } else {
+                        blend_box(cv, x, r.y, sw, r.h, off, 0.9);
+                    }
+                }
+            }
+            MeterKind::Arc => {
+                let (w, h) = (cv.w, cv.h);
+                let d = r.w.min(r.h) as f64;
+                let cx = r.x as f64 + r.w as f64 / 2.0;
+                let cy = r.y as f64 + r.h as f64 / 2.0;
+                let th = ((d / 14.0).round() as i32).max(4);
+                let (x0, y0, x1, y1) = (cx - d / 2.0, cy - d / 2.0, cx + d / 2.0, cy + d / 2.0);
+                let back = p_arc(w, h, x0, y0, x1, y1, 135.0, 405.0, th as _);
+                stamp_cv(cv, &back, off);
+                if pct > 0 {
+                    let lit = p_arc(w, h, x0, y0, x1, y1, 135.0, 135.0 + 270.0 * pct as f64 / 100.0, th as _);
+                    stamp_cv(cv, &lit, sk.accent);
+                }
+            }
+        }
+    }
+
+    /// The static art of an AI-designed Real-Time Data page: backing, decor, captions and units. The firmware image uses exactly this;
+    /// the live readouts and bars are drawn on top by the screen at `device_placements` and `device_bar`.
+    fn data_layout_art(&mut self, cv: &mut Canvas, lay: &l99_core::skin::DataPageLayout) -> Vec<l99_core::skin::DevicePlacement> {
+        use l99_core::skin::{device_placements, device_unit, DataAlign, DataItem};
+        let sk = self.sk;
+        for b in lay.backing.iter() {
+            blend_box(cv, b.r.x, b.r.y, b.r.w, b.r.h, sk.panel, b.alpha as f32 / 100.0);
+            if b.frame {
+                let (x0, y0, x1, y1) = (b.r.x, b.r.y, b.r.x + b.r.w - 1, b.r.y + b.r.h - 1);
+                stroke_segments(cv, &[(x0, y0, x1, y0), (x1, y0, x1, y1), (x0, y1, x1, y1), (x0, y0, x0, y1)], 1, sk.rim, 0.8);
+            }
+        }
+        for dc in lay.decor.iter() {
+            let segs = l99_core::skin::decor_segments(dc);
+            let c = self.data_colour(dc.color);
+            stroke_segments(cv, &segs, dc.width, c, dc.alpha as f32 / 100.0);
+        }
+        let places = device_placements(lay).unwrap_or_default();
+        for it in lay.items.iter() {
+            let caption = match it.item {
+                DataItem::Time => "TIME",
+                DataItem::Weekday => "DAY",
+                DataItem::Date => "DATE",
+                DataItem::Temp => "TEMP",
+                DataItem::Humidity => "HUMIDITY",
+                DataItem::Cpu => "CPU",
+                DataItem::Gpu => "GPU",
+            };
+            let r = it.r;
+            if it.label {
+                let (x, anchor) = match it.align {
+                    DataAlign::Left => ((r.x + 2) as f32, Anchor::Left),
+                    DataAlign::Center => (r.x as f32 + r.w as f32 / 2.0, Anchor::Middle),
+                    DataAlign::Right => ((r.x + r.w - 2) as f32, Anchor::Right),
+                };
+                self.text_cv(cv, caption, x, r.y as f32 + 6.0, 10.0, sk.sub, anchor, true);
+            }
+            if let Some(p) = places.iter().find(|p| p.item == it.item) {
+                let (unit, size, room) = device_unit(it.item);
+                if !unit.is_empty() {
+                    let uw = self.fonts.width(unit, size, true);
+                    if uw > room as f32 {
+                        let msg = format!("P19_UNIT_WIDER_THAN_ROOM item={} unit={:.0} room={}", it.item.name(), uw, room);
+                        eprintln!("{}", msg);
+                        self.warnings.push(msg);
+                    }
+                    self.text_cv(cv, unit, p.unit_x as f32, p.y as f32 + p.h as f32 / 2.0, size, self.data_colour(it.color), Anchor::Left, true);
+                }
+            }
+        }
+        places
+    }
+
+    /// Real-Time Data drawn from an AI-designed layout: the firmware art plus sample values at the keyboard's own glyph places and sizes.
+    fn render_data_layout(&mut self, cv: &mut Canvas, lay: &l99_core::skin::DataPageLayout, d: &DataSample) {
+        use l99_core::skin::{device_bar, DataItem, DEVICE_BAR};
+        let sk = self.sk;
+        let places = self.data_layout_art(cv, lay);
+        for (m, pct) in [(&lay.cpu, d.cpu), (&lay.gpu, d.gpu)] {
+            match device_bar(m) {
+                Ok((x, y)) => {
+                    let off = mix(sk.panel, sk.accent, 0.22);
+                    blend_box(cv, x, y, DEVICE_BAR.0, DEVICE_BAR.1, off, 0.9);
+                    let fill = (DEVICE_BAR.0 - 4) * pct.clamp(0, 100) / 100;
+                    if fill > 0 {
+                        cv.fill_rect_incl(x + 2, y + 2, x + 1 + fill, y + DEVICE_BAR.1 - 3, sk.accent);
+                    }
+                }
+                Err(e) => {
+                    let msg = format!("P19_METER_PREVIEW_ONLY {}", e);
+                    eprintln!("{}", msg);
+                    self.warnings.push(msg);
+                    self.draw_meter(cv, m, pct);
+                }
+            }
+        }
+        // sample values in the stock preview sizes, which match the screen's glyph sprites
+        for p in places.iter() {
+            let (txt, size) = match p.item {
+                DataItem::Time => (d.time.clone(), 41.0),
+                DataItem::Weekday => (d.weekday.to_uppercase(), 22.0),
+                DataItem::Date => (d.date.clone(), 20.0),
+                DataItem::Temp => (format!("{}", d.temp), 15.0),
+                DataItem::Humidity => (format!("{}", d.humidity), 15.0),
+                DataItem::Cpu => (format!("{}", d.cpu), 25.0),
+                DataItem::Gpu => (format!("{}", d.gpu), 25.0),
+            };
+            let colour = lay.item(p.item).map(|i| self.data_colour(i.color)).unwrap_or(sk.text);
+            let under = region_mean(cv, p.x, p.y, p.w, p.h);
+            let ratio = l99_core::skin::contrast(colour, under);
+            if ratio < 4.5 {
+                let msg = format!("P19_LOW_CONTRAST item={} ratio={:.2}", p.item.name(), ratio);
+                eprintln!("{}", msg);
+                self.warnings.push(msg);
+            }
+            let mid = p.y as f32 + p.h as f32 / 2.0;
+            match p.item {
+                DataItem::Time | DataItem::Weekday | DataItem::Date => self.text_cv(cv, &txt, p.x as f32, mid, size, colour, Anchor::Left, true),
+                _ => self.text_cv(cv, &txt, p.record_x as f32, mid, size, colour, Anchor::Right, true),
+            }
+        }
+        eprintln!("P19_LAYOUT_PREVIEW items={} backing={} decor={}", lay.items.len(), lay.backing.len(), lay.decor.len());
+    }
+}
+
+/// Width, height and 8-bit RGB rows of a canvas (for tools outside this crate).
+pub fn canvas_rgb8(cv: &Canvas) -> (usize, usize, Vec<u8>) {
+    let v: Vec<u8> = cv.px.iter().map(|x| x.round().clamp(0.0, 255.0) as u8).collect();
+    (cv.w, cv.h, v)
 }
 
 /// Four pages side by side with 4 px gaps (Home, Play, Real-Time Data, Numpad), for a quick look.
@@ -1004,5 +1253,204 @@ mod opacity_page_tests {
         let peak = |l: &Layer| l.a.iter().cloned().fold(0.0f32, f32::max);
         assert!(peak(&full) > 0.0);
         assert!((peak(&half) - (peak(&full) * 0.5).round()).abs() <= 1.0);
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------------------- Page 19 style (R9D)
+impl<'a> Painter<'a> {
+    fn ds_colour(&self, c: l99_core::skin::DsColour) -> Rgb {
+        use l99_core::skin::DsColour;
+        let sk = self.sk;
+        match c {
+            DsColour::Rim => sk.rim,
+            DsColour::Accent => sk.accent,
+            DsColour::Secondary => sk.secondary,
+            DsColour::Text => sk.text,
+        }
+    }
+
+    /// Real-Time Data in the fixed 2 x 2 arrangement: the clock box, TEMP and HUMIDITY boxes side by side, CPU and GPU rings side by side.
+    /// The look (box shape, outline, opacity, glow, ring thickness, scale marks, frame, colours) comes from the skin's `data_style`.
+    /// Designer preview only: the keyboard draws its readouts at the stock places, so the firmware builder refuses a skin with a data_style.
+    fn render_data_style(&mut self, cv: &mut Canvas, st: &l99_core::skin::DataStyle, d: &DataSample) {
+        use l99_core::skin::{ds_ring_outer_radius, ds_tick_segments, RingFrame, TileShadow, TileStyle, DS_ENV_HUM, DS_ENV_TEMP, DS_RING_CPU, DS_RING_GPU};
+        let sk = self.sk;
+        let mut frame_skin = (*sk).clone();
+        let mut tile: TileStyle = sk.tile.unwrap_or_default();
+        tile.shape = st.boxes.shape;
+        tile.corner = st.boxes.corner;
+        tile.border = st.boxes.border;
+        tile.opacity = st.boxes.opacity;
+        tile.shadow = if st.boxes.glow { TileShadow::Glow } else { TileShadow::Off };
+        frame_skin.tile = Some(tile);
+        frame_skin.rim = self.ds_colour(st.boxes.edge);
+        // the boxes: the clock box of the stock page, then TEMP and HUMIDITY (and the two ring cells when the frame of the rings is a box)
+        let mut rects: Vec<(i32, i32, i32, i32)> = vec![(DATA_HERO.x, DATA_HERO.y, DATA_HERO.w, DATA_HERO.h), DS_ENV_TEMP, DS_ENV_HUM];
+        if st.rings.frame == RingFrame::Panel {
+            rects.push(DS_RING_CPU);
+            rects.push(DS_RING_GPU);
+        }
+        {
+            let mut p2 = Painter::new(self.fonts, &frame_skin, self.opts);
+            for (x, y, w, h) in rects.iter().copied() {
+                let rect = inc(x, y, w, h);
+                draw_panel_canvas(cv, rect, &frame_skin, true, None);
+                if self.opts.glass {
+                    p2.paste_glass(cv, x, y, w, h, rect);
+                }
+            }
+        }
+        // the clock, weekday and date at the places and sizes of the keyboard's own glyphs
+        self.text_cv(cv, &d.time, 164.0, 117.0, 41.0, sk.text, Anchor::Middle, true);
+        self.text_cv(cv, &d.weekday.to_uppercase(), 200.0, 175.0, 22.0, sk.text, Anchor::Left, true);
+        self.text_cv(cv, &d.date, 51.0, 176.0, 20.0, sk.text, Anchor::Left, true);
+        // TEMP and HUMIDITY: icon, caption, value and the live bar (the preview fills the temperature bar on a scale of 0 to 50 degrees)
+        let num = |s: String| -> i32 { s.trim().parse::<f64>().map(|v| v.round() as i32).unwrap_or(0) };
+        let temp_pct = (num(format!("{}", d.temp)) * 2).clamp(0, 100);
+        let hum_pct = num(format!("{}", d.humidity)).clamp(0, 100);
+        let il = self.icon_layer("bright", 18);
+        cv.over_layer(DS_ENV_TEMP.0 + 8, DS_ENV_TEMP.1 + 6, &il);
+        let il = self.icon_layer("cloud", 18);
+        cv.over_layer(DS_ENV_HUM.0 + 8, DS_ENV_HUM.1 + 6, &il);
+        for ((x, y, w, h), label, value, pct) in [(DS_ENV_TEMP, "TEMP", format!("{}\u{b0}C", d.temp), temp_pct), (DS_ENV_HUM, "HUMIDITY", format!("{}%", d.humidity), hum_pct)] {
+            self.text_cv(cv, label, (x + 32) as f32, (y + 13) as f32, 10.0, sk.sub, Anchor::Left, true);
+            self.text_cv(cv, &value, (x + w / 2) as f32, (y + 37) as f32, 24.0, sk.text, Anchor::Middle, true);
+            self.draw_ds_bar(cv, &st.bars, x + l99_core::skin::DS_BAR_X, l99_core::skin::ds_bar_top(y, h, st.bars.height as i32), pct);
+        }
+        // CPU and GPU rings
+        let lit = self.ds_colour(st.rings.lit);
+        let number = self.ds_colour(st.rings.number);
+        let off = mix(sk.panel, lit, 0.22);
+        let r_out = ds_ring_outer_radius(st.rings.ticks, st.rings.tick_len);
+        let th = st.rings.thickness as i32;
+        let (w, h) = (cv.w, cv.h);
+        for (cell, label, pct) in [(DS_RING_CPU, "CPU", d.cpu), (DS_RING_GPU, "GPU", d.gpu)] {
+            let pct = pct.clamp(0, 100);
+            let cx = (cell.0 + cell.2 / 2) as f64;
+            let cy = (cell.1 + cell.3 / 2) as f64;
+            let rr = r_out as f64;
+            if st.rings.frame == RingFrame::Circle {
+                let a = st.rings.frame_opacity as f32 / 100.0;
+                let r2 = ((r_out + 6) * (r_out + 6)) as f64;
+                for yy in cell.1..(cell.1 + cell.3) {
+                    for xx in cell.0..(cell.0 + cell.2) {
+                        let dx = xx as f64 + 0.5 - cx;
+                        let dy = yy as f64 + 0.5 - cy;
+                        if dx * dx + dy * dy <= r2 {
+                            blend_px(cv, xx, yy, sk.panel, a);
+                        }
+                    }
+                }
+            }
+            let (x0, y0, x1, y1) = (cx - rr, cy - rr, cx + rr, cy + rr);
+            let end = 135.0 + 270.0 * pct as f64 / 100.0;
+            if st.rings.glow && pct > 0 {
+                let halo = p_arc(w, h, x0 - 3.0, y0 - 3.0, x1 + 3.0, y1 + 3.0, 135.0, end, (th + 6) as _);
+                for (i, on) in halo.iter().enumerate() {
+                    if *on {
+                        blend_px(cv, (i % w) as i32, (i / w) as i32, lit, 0.22);
+                    }
+                }
+            }
+            let track = p_arc(w, h, x0, y0, x1, y1, 135.0, 405.0, th as _);
+            for (i, on) in track.iter().enumerate() {
+                if *on {
+                    blend_px(cv, (i % w) as i32, (i / w) as i32, off, st.rings.track as f32 / 100.0);
+                }
+            }
+            if pct > 0 {
+                let lit_arc = p_arc(w, h, x0, y0, x1, y1, 135.0, end, th as _);
+                stamp_cv(cv, &lit_arc, lit);
+            }
+            if st.rings.ticks > 0 {
+                let segs = ds_tick_segments(cx, cy, r_out, st.rings.ticks, st.rings.tick_len);
+                stroke_segments(cv, &segs, 1, sk.sub, 0.9);
+            }
+            self.text_cv(cv, &format!("{}%", pct), cx as f32, cy as f32, 26.0, number, Anchor::Middle, true);
+            self.text_cv(cv, label, cx as f32, 430.0, 13.0, sk.text, Anchor::Middle, true);
+        }
+        eprintln!("P19_STYLE_PREVIEW boxes={:?} rings={:?}", st.boxes, st.rings);
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------------------- Page 19 bars (R9E)
+impl<'a> Painter<'a> {
+    /// One live bar of the 2 x 2 page (TEMP or HUMIDITY). (bx, by) is the top left of the bar; the look comes from `data_style.bars`.
+    /// Designer preview only: the keyboard draws its own fixed bars at the stock places.
+    fn draw_ds_bar(&self, cv: &mut Canvas, b: &l99_core::skin::DsBars, bx: i32, by: i32, pct: i32) {
+        use l99_core::skin::{ds_bar_fill, ds_bar_layout, DsBarCap, DsBarFrame, DsBarStyle, DsColour, DS_BAR_W};
+        let sk = self.sk;
+        let lay = match ds_bar_layout(b) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("P19_BAR_LAYOUT_ERROR {}", e);
+                return;
+            }
+        };
+        let lit = self.ds_colour(b.lit);
+        let rim = self.ds_colour(DsColour::Rim);
+        let off = mix(sk.panel, lit, 0.22);
+        let a_track = b.track as f32 / 100.0;
+        let h = b.height as i32;
+        let fill = ds_bar_fill(&lay, b.style, pct);
+        for (i, (cx, cw)) in lay.cells.iter().enumerate() {
+            let x0 = bx + *cx;
+            let x1 = x0 + *cw - 1;
+            for r in 0..h {
+                let y = by + r;
+                let (mut xa, mut xb) = (x0, x1);
+                if b.style == DsBarStyle::Slanted && h > 1 {
+                    let shift = lay.slant * (h - 1 - r) / (h - 1);
+                    xa += shift;
+                    xb += shift;
+                }
+                if b.style == DsBarStyle::Chamfer {
+                    let c = (*cw - 1).min(3);
+                    if r < c {
+                        xb -= c - r;
+                    }
+                }
+                if b.style == DsBarStyle::Solid {
+                    if fill > 0 {
+                        cv.fill_rect_incl(xa, y, xa + fill - 1, y, lit);
+                    }
+                    if fill < *cw {
+                        blend_box(cv, xa + fill, y, *cw - fill, 1, off, a_track);
+                    }
+                } else if (i as i32) < fill {
+                    cv.fill_rect_incl(xa, y, xb, y, lit);
+                } else {
+                    blend_box(cv, xa, y, xb - xa + 1, 1, off, a_track);
+                }
+            }
+        }
+        let cy = by + h / 2;
+        let end = bx + lay.width + lay.slant + 2;
+        match b.cap {
+            DsBarCap::None => {}
+            DsBarCap::Arrow => {
+                for c in 0..8 {
+                    let half = (h / 2 + 2) * (7 - c) / 7;
+                    blend_box(cv, end + c, cy - half, 1, 2 * half + 1, rim, 0.9);
+                }
+            }
+            DsBarCap::Notch => {
+                blend_box(cv, end, cy - (h / 4).max(1), 4, 2 * (h / 4).max(1) + 1, rim, 0.9);
+            }
+        }
+        let (fx0, fx1, fy0, fy1) = (bx - 3, bx + DS_BAR_W + 2, by - 3, by + h + 2);
+        match b.frame {
+            DsBarFrame::None => {}
+            DsBarFrame::Lines => stroke_segments(cv, &[(fx0, fy0, fx1, fy0), (fx0, fy1, fx1, fy1)], 1, rim, 0.75),
+            DsBarFrame::Brackets => stroke_segments(
+                cv,
+                &[(fx0, fy0, fx0, fy1), (fx0, fy0, fx0 + 4, fy0), (fx0, fy1, fx0 + 4, fy1), (fx1, fy0, fx1, fy1), (fx1 - 4, fy0, fx1, fy0), (fx1 - 4, fy1, fx1, fy1)],
+                1,
+                rim,
+                0.85,
+            ),
+        }
     }
 }
